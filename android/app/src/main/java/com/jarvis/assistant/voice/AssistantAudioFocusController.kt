@@ -26,6 +26,8 @@ class AssistantAudioFocusController private constructor(context: Context) {
     private val activeTags = LinkedHashSet<String>()
     private var focusRequest: AudioFocusRequest? = null
     private var hasAudioFocus = false
+    @Volatile
+    private var backgroundGraceActive = false
 
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         synchronized(lock) {
@@ -96,6 +98,12 @@ class AssistantAudioFocusController private constructor(context: Context) {
 
     fun isDuckingActive(): Boolean = synchronized(lock) { activeTags.isNotEmpty() && hasAudioFocus }
 
+    fun isBackgroundGraceActive(): Boolean = backgroundGraceActive
+
+    fun isPlaybackPermitted(): Boolean = synchronized(lock) {
+        activeTags.isNotEmpty() && (hasAudioFocus || backgroundGraceActive)
+    }
+
     fun isExternalMediaPlaying(): Boolean {
         val am = audioManager ?: return false
         return try {
@@ -145,14 +153,25 @@ class AssistantAudioFocusController private constructor(context: Context) {
             }
             hasAudioFocus = (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED ||
                 result == AudioManager.AUDIOFOCUS_REQUEST_DELAYED)
+            if (!hasAudioFocus && (JarvisLiveForegroundService.running || JarvisLiveForegroundService.liveVoiceSessionActive)) {
+                backgroundGraceActive = true
+                JarvisPipelineDiagnostics.recordAudioFocusBackgroundGraceFallback()
+            } else {
+                backgroundGraceActive = false
+            }
         } catch (_: Exception) {
             hasAudioFocus = false
+            if (JarvisLiveForegroundService.running || JarvisLiveForegroundService.liveVoiceSessionActive) {
+                backgroundGraceActive = true
+                JarvisPipelineDiagnostics.recordAudioFocusBackgroundGraceFallback()
+            }
         }
         JarvisPipelineDiagnostics.recordSpeechGatedDuckState(hasAudioFocus)
     }
 
     private fun abandonDuckFocusLocked() {
         hasAudioFocus = false
+        backgroundGraceActive = false
         val am = audioManager ?: run {
             JarvisPipelineDiagnostics.recordSpeechGatedDuckState(false)
             return

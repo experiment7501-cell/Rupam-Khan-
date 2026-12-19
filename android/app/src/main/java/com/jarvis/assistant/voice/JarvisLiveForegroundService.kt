@@ -12,6 +12,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.jarvis.assistant.MainActivity
@@ -22,9 +23,36 @@ import com.jarvis.assistant.MainActivity
  */
 class JarvisLiveForegroundService : Service() {
 
+    private var liveWakeLock: PowerManager.WakeLock? = null
+
     override fun onCreate() {
         super.onCreate()
         ensureChannel()
+    }
+
+    private fun acquireBoundedWakeLock() {
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+            val existing = liveWakeLock
+            if (existing != null && existing.isHeld) return
+            val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "jarvis:live_voice_wakelock").apply {
+                setReferenceCounted(false)
+            }
+            wl.acquire(MAX_WAKELOCK_TIMEOUT_MS)
+            liveWakeLock = wl
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun releaseBoundedWakeLock() {
+        val wl = liveWakeLock
+        liveWakeLock = null
+        try {
+            if (wl != null && wl.isHeld) {
+                wl.release()
+            }
+        } catch (_: Exception) {
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -62,6 +90,11 @@ class JarvisLiveForegroundService : Service() {
                 liveVoiceSessionActive = !playbackOnly
                 currentStatusText = status
                 running = true
+                if (!playbackOnly) {
+                    acquireBoundedWakeLock()
+                } else {
+                    releaseBoundedWakeLock()
+                }
                 startForegroundSafely(
                     buildNotification(status, currentMuted),
                     withCamera = withCamera && !playbackOnly,
@@ -183,6 +216,7 @@ class JarvisLiveForegroundService : Service() {
         running = false
         liveVoiceSessionActive = false
         currentMuted = false
+        releaseBoundedWakeLock()
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -197,6 +231,7 @@ class JarvisLiveForegroundService : Service() {
     override fun onDestroy() {
         running = false
         liveVoiceSessionActive = false
+        releaseBoundedWakeLock()
         super.onDestroy()
     }
 
@@ -212,6 +247,7 @@ class JarvisLiveForegroundService : Service() {
         const val EXTRA_WITH_CAMERA = "withCamera"
         const val EXTRA_WITH_SCREEN_PROJECTION = "withScreenProjection"
         const val EXTRA_PLAYBACK_ONLY = "playbackOnly"
+        const val MAX_WAKELOCK_TIMEOUT_MS = 20L * 60L * 1000L
 
         @Volatile
         var running: Boolean = false

@@ -689,7 +689,7 @@ class NativeAudioEngine(private val appContext: Context) {
                             val currentExpectedTrack = synchronized(audioSwapLock) { audioTrack }
                             if (currentExpectedTrack !== activeTrack) break
                             val stepBytes = minOf(PLAYBACK_LOCK_SLICE_BYTES, processedPcm.size - offset)
-                            val written = synchronized(audioTrackIoLock) {
+                            var written = synchronized(audioTrackIoLock) {
                                 if (!running.get() || playbackResetPending.get()) {
                                     0
                                 } else {
@@ -703,8 +703,38 @@ class NativeAudioEngine(private val appContext: Context) {
                                             stepBytes,
                                             AudioTrack.WRITE_BLOCKING
                                         )
-                                    }.getOrElse { -1 }
+                                    }.getOrElse { AudioTrack.ERROR_DEAD_OBJECT }
                                 }
+                            }
+                            if (written == AudioTrack.ERROR_DEAD_OBJECT ||
+                                written == AudioTrack.ERROR_INVALID_OPERATION ||
+                                written == AudioTrack.ERROR_BAD_VALUE
+                            ) {
+                                val rebuilt = rebuildAudioTrackOnWriteFailure(activeTrack)
+                                if (rebuilt != null) {
+                                    // Replay the pending chunk once onto the fresh AudioTrack
+                                    written = synchronized(audioTrackIoLock) {
+                                        if (!running.get() || playbackResetPending.get()) {
+                                            0
+                                        } else {
+                                            runCatching { rebuilt.play() }
+                                            runCatching {
+                                                rebuilt.write(
+                                                    processedPcm,
+                                                    offset,
+                                                    stepBytes,
+                                                    AudioTrack.WRITE_BLOCKING
+                                                )
+                                            }.getOrElse { -1 }
+                                        }
+                                    }
+                                    if (written > 0) {
+                                        drainTracker.onFramesWritten(written)
+                                        offset += written
+                                        break
+                                    }
+                                }
+                                break
                             }
                             if (written <= 0) break
                             drainTracker.onFramesWritten(written)
@@ -756,6 +786,42 @@ class NativeAudioEngine(private val appContext: Context) {
             drainTracker.resetForNewUtterance(safeReadPlaybackHeadPosition(activeTrack))
         }
         onPlaybackDrainedCallback?.invoke(activeRouteProfile.postSpeechEchoLockoutMs)
+    }
+
+    private fun rebuildAudioTrackOnWriteFailure(deadTrack: AudioTrack): AudioTrack? {
+        return synchronized(audioSwapLock) {
+            if (!running.get()) return@synchronized null
+            val current = audioTrack
+            if (current !== deadTrack && current != null && current.state == AudioTrack.STATE_INITIALIZED) {
+                return@synchronized current
+            }
+            val newTrack = createConfiguredAudioTrack(activeRouteProfile)
+            if (newTrack != null && newTrack.state == AudioTrack.STATE_INITIALIZED) {
+                audioTrack = newTrack
+                attachSpeakerLoudnessEnhancer(
+                    newTrack.audioSessionId,
+                    isHeadset = activeRouteProfile.isHeadset
+                )
+                drainTracker.resetForNewUtterance(safeReadPlaybackHeadPosition(newTrack))
+                JarvisPipelineDiagnostics.recordAudioTrackAutoRebuild()
+                synchronized(audioTrackIoLock) {
+                    runCatching {
+                        deadTrack.pause()
+                        deadTrack.flush()
+                        deadTrack.stop()
+                        deadTrack.release()
+                    }
+                }
+                newTrack
+            } else {
+                newTrack?.release()
+                JarvisPipelineDiagnostics.recordError(
+                    "NativeAudioEngine",
+                    "AudioTrack auto-rebuild failed after write error"
+                )
+                null
+            }
+        }
     }
 
     private fun cancelPendingSpeakingFocusRelease() {

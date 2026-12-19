@@ -930,6 +930,14 @@ fun DeveloperVaultSheet(
                         )
                     }
                     DevTelemetryLine(
+                        "Wave 4.5 Voice",
+                        "CtrlStrip=${lastTurnDiagnostics.liveControlTokensStripped} · PoisonHeal=${lastTurnDiagnostics.livePoisonedSessionRecoveries} · Noise=${lastTurnDiagnostics.liveForeignNoiseFiltered} · FocusGrace=${lastTurnDiagnostics.audioFocusBackgroundGraceFallbacks} · TrackRebuild=${lastTurnDiagnostics.audioTrackAutoRebuilds} · SilentHeal=${lastTurnDiagnostics.liveSilentTurnRecoveries}"
+                    )
+                    DevTelemetryLine(
+                        "Wave 4.5 Agent",
+                        "Scroll=${lastTurnDiagnostics.androidGestureScrolls} · Gestures=${lastTurnDiagnostics.androidUniversalGestures} · VisionSoM=${lastTurnDiagnostics.androidVisionSomFallbacks} · Verify=${lastTurnDiagnostics.androidPostActionVerifications} · Retries=${lastTurnDiagnostics.androidZeroLieRetries} · Find=${lastTurnDiagnostics.androidScrollAndFindRuns} · Goals=${lastTurnDiagnostics.androidAutonomousGoalsRun} · TierC=${lastTurnDiagnostics.androidTierCConfirmBlocks}"
+                    )
+                    DevTelemetryLine(
                         "Guards",
                         "Subtext=${lastTurnDiagnostics.subtextFlag} · AntiFixIt=${lastTurnDiagnostics.antiFixItActive} · Wingman=${lastTurnDiagnostics.wingmanShieldActive} · Vision=${lastTurnDiagnostics.visualCoPresenceActive}"
                     )

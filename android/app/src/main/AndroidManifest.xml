@@ -100,6 +100,18 @@
         <package android:name="com.facebook.lite" />
         <package android:name="com.spotify.music" />
         <package android:name="com.google.android.apps.maps" />
+        <package android:name="com.flipkart.android" />
+        <package android:name="in.amazon.mShop.android.shopping" />
+        <package android:name="com.meesho.supply" />
+        <package android:name="com.myntra.android" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="geo" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="google.navigation" />
+        </intent>
         <package android:name="com.google.android.gm" />
         <package android:name="org.telegram.messenger" />
         <package android:name="org.telegram.messenger.web" />

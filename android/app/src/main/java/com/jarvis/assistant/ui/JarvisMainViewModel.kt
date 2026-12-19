@@ -794,7 +794,14 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 if (text.trim().startsWith("[INTERNAL_CONTEXT_DO_NOT_READ_ALOUD]", ignoreCase = true)) {
                     return
                 }
-                val cleanIncoming = com.jarvis.assistant.voice.LiveCaptionSanitizer.sanitizeCaptionChunk(text)
+                val sanitizedIn = com.jarvis.assistant.voice.LiveTranscriptSanitizer.sanitize(text, isUserInput = true)
+                if (sanitizedIn.extractedUserEmotion != null || sanitizedIn.extractedModelEmotion != null) {
+                    com.jarvis.assistant.hyperawareness.EmotionalArcDirector.ingestInternalEmotionSignal(
+                        sanitizedIn.extractedUserEmotion,
+                        sanitizedIn.extractedModelEmotion
+                    )
+                }
+                val cleanIncoming = com.jarvis.assistant.voice.LiveCaptionSanitizer.sanitizeCaptionChunk(sanitizedIn.cleanText)
                 if (cleanIncoming.isEmpty()) {
                     return
                 }
@@ -898,6 +905,64 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                             }
                             liveClient.sendSystemStatusUpdate("[PC_YOUTUBE_RESULT] $msg")
                         }
+                    } else if (com.jarvis.assistant.automation.NativeToolExecutor.sharedAutonomousAgent.currentPendingConfirmation() != null &&
+                        Regex("^(?:haan|ha|yes|yep|yeah|ok|okay|kar\\s+do|kardo|confirm|proceed|theek\\s+hai|nahi|na|no|cancel|mat\\s+karo|ruk\\s+jao|stop)\\b", RegexOption.IGNORE_CASE)
+                            .containsMatchIn(cleanIncoming.trim())
+                    ) {
+                        val approved = !Regex("\\b(?:nahi|na|no|cancel|mat\\s+karo|ruk\\s+jao|stop)\\b", RegexOption.IGNORE_CASE)
+                            .containsMatchIn(cleanIncoming.trim())
+                        viewModelScope.launch(Dispatchers.IO) {
+                            val outcome = com.jarvis.assistant.automation.NativeToolExecutor.sharedAutonomousAgent
+                                .resolvePendingConfirmation(approved)
+                            liveClient.sendSystemStatusUpdate("[ANDROID_TIER_C_RESULT] ${outcome.message}")
+                        }
+                    } else if (zeroTouchTunnelSnapshot.value.isConnected &&
+                        Regex("\\bpc\\s+(?:pe|par|me(?:in)?|on\\s+pc)\\b", RegexOption.IGNORE_CASE).containsMatchIn(cleanIncoming) &&
+                        Regex("\\b(?:resume|continue|new\\s+tab|close\\s+tab|next\\s+tab|prev(?:ious)?\\s+tab|desktop|explorer|settings|task\\s+manager|snap\\s+left|snap\\s+right|maximize|minimize|scroll|click|undo|redo|zoom\\s+in|zoom\\s+out)\\b", RegexOption.IGNORE_CASE)
+                            .containsMatchIn(cleanIncoming)
+                    ) {
+                        val lowPc = cleanIncoming.lowercase()
+                        viewModelScope.launch(Dispatchers.IO) {
+                            val rpcMethod: String
+                            val rpcArgs = org.json.JSONObject()
+                            when {
+                                lowPc.contains("resume") || lowPc.contains("continue") -> {
+                                    rpcMethod = "sky_resume_yielded_chain"
+                                }
+                                lowPc.contains("scroll down") || lowPc.contains("scroll up") || lowPc.contains("scroll") -> {
+                                    rpcMethod = "sky_mouse_keyboard_act"
+                                    rpcArgs.put("op", "mouse_scroll")
+                                    rpcArgs.put("dy", if (lowPc.contains("up")) 240 else -240)
+                                }
+                                else -> {
+                                    rpcMethod = "sky_execute_shortcut"
+                                    rpcArgs.put("intent", cleanIncoming)
+                                }
+                            }
+                            val res = zeroTouchPcTunnel.sendSkyRpc(rpcMethod, rpcArgs)
+                            val msg = res?.optString("message")?.takeIf { it.isNotBlank() }
+                                ?: if (res?.optBoolean("ok", false) == true) "PC pe kar diya." else "PC pe action nahi ho paya."
+                            liveClient.sendSystemStatusUpdate("[PC_WAVE45_RESULT] $msg")
+                        }
+                    } else if (Regex("^(?:agla\\s+reel|next\\s+reel|next\\s+short|agla\\s+short|pichla\\s+reel|prev(?:ious)?\\s+reel|prev(?:ious)?\\s+short|scroll\\s+down|scroll\\s+up|neeche\\s+scroll|upar\\s+scroll|zoom\\s+in|zoom\\s+out|double\\s+tap|go\\s+back|back\\s+karo|go\\s+home|home\\s+screen)\\b", RegexOption.IGNORE_CASE)
+                            .containsMatchIn(cleanIncoming.trim())
+                    ) {
+                        val lowFx = cleanIncoming.trim().lowercase()
+                        viewModelScope.launch(Dispatchers.IO) {
+                            val ge = com.jarvis.assistant.automation.NativeToolExecutor.sharedGestureEngine
+                            val res = when {
+                                lowFx.contains("next reel") || lowFx.contains("agla reel") || lowFx.contains("next short") || lowFx.contains("agla short") -> ge.flickReelOrShort(true)
+                                lowFx.contains("prev") || lowFx.contains("pichla") -> ge.flickReelOrShort(false)
+                                lowFx.contains("scroll up") || lowFx.contains("upar scroll") -> ge.smartScroll("up")
+                                lowFx.contains("scroll down") || lowFx.contains("neeche scroll") -> ge.smartScroll("down")
+                                lowFx.contains("zoom in") -> ge.pinchZoom(true)
+                                lowFx.contains("zoom out") -> ge.pinchZoom(false)
+                                lowFx.contains("double tap") -> ge.doubleTapNormalized()
+                                lowFx.contains("home") -> ge.performHome()
+                                else -> ge.performBack()
+                            }
+                            liveClient.sendSystemStatusUpdate("[ANDROID_REFLEX_RESULT] ${res.message}")
+                        }
                     } else if (zeroTouchTunnelSnapshot.value.isConnected &&
                         PcAutomationOrchestrator.looksLikeDirectPcCommand(text)
                     ) {
@@ -964,6 +1029,13 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                         cur.copy(liveUserTranscript = mergedUserCaption)
                     }
                 }
+            }
+
+            override fun onInternalEmotionSignal(userEmotion: String?, modelEmotion: String?) {
+                com.jarvis.assistant.hyperawareness.EmotionalArcDirector.ingestInternalEmotionSignal(
+                    userEmotion,
+                    modelEmotion
+                )
             }
 
             override fun onAssistantTranscript(text: String, turnComplete: Boolean) {

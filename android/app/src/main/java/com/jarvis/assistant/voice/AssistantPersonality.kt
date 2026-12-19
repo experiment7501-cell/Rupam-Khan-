@@ -132,6 +132,7 @@ object AssistantPersonality {
             USER IDENTITY:
             - Address the user naturally as "$addressedUser" with warm close-friend respect (respectful "aap/apni" in Hindi/Bengali).
             - Never invent personal facts beyond what is explicitly stored in the User Long-Term Memory Bank. If the user updates their name, invoke `set_user_name`; if they share new personal facts or preferences, save them with `save_memory`.
+            - ANTI-PARROT & ZERO LEAK: Never repeat the user's command words back verbatim before answering/acting; jump straight to the natural reply or concise outcome. Never say "digital friend", spam "Sorry Sir", or output raw `<ctrl...>` / `emotion_*` / `*(...)*` tags.
             """.trimIndent()
         }
         val langRule = when (language) {
@@ -879,6 +880,59 @@ object AssistantPersonality {
                     )
                 ),
                 required = listOf("scope")
+            )
+        )
+
+        // Wave 4.5 Zero-Guidance Universal Android Dynamic OS Agent Tools
+        arr.put(
+            fn(
+                name = "android_autonomous_goal",
+                description = "Autonomously achieve any multi-step goal on Android across Maps, Shopping (Flipkart/Amazon/Meesho/Myntra), Instagram Reels, YouTube Shorts, WhatsApp, or Settings using real UI grounding + gestures + Vision fallback. Pauses warmly for confirmation before Pay/Place Order/Send/Delete/Uninstall.",
+                properties = mapOf(
+                    "goal" to prop("string", "Natural language goal to accomplish on the phone"),
+                    "app_hint" to prop("string", "Optional target app name or package hint")
+                ),
+                required = listOf("goal")
+            )
+        )
+        arr.put(
+            fn(
+                name = "android_ui_act",
+                description = "Execute a real physical gesture or UI action on Android: scroll, swipe, next_reel, prev_reel, tap, double_tap, long_press, pinch_zoom, back, home, or clear_and_type.",
+                properties = mapOf(
+                    "action" to prop(
+                        "string",
+                        "Gesture/UI action type",
+                        enumValues = listOf("scroll", "swipe", "next_reel", "prev_reel", "tap", "double_tap", "long_press", "pinch_zoom", "clear_and_type", "back", "home")
+                    ),
+                    "direction" to prop("string", "Optional direction: up, down, left, right"),
+                    "target_text" to prop("string", "Optional visible label/button text or node #id"),
+                    "text" to prop("string", "Text to type when action is clear_and_type"),
+                    "x_pct" to prop("number", "Optional normalized X (0..100)"),
+                    "y_pct" to prop("number", "Optional normalized Y (0..100)"),
+                    "zoom_in" to prop("boolean", "For pinch_zoom: true zooms in, false zooms out")
+                ),
+                required = listOf("action")
+            )
+        )
+        arr.put(
+            fn(
+                name = "android_scroll_and_find",
+                description = "Boundedly scroll the active screen to locate and optionally tap a matching item/button/product.",
+                properties = mapOf(
+                    "query" to prop("string", "Text or product/button name to find"),
+                    "direction" to prop("string", "down or up"),
+                    "tap_on_found" to prop("boolean", "Tap the element once found"),
+                    "max_scrolls" to prop("integer", "Maximum scroll attempts (1..8)")
+                ),
+                required = listOf("query")
+            )
+        )
+        arr.put(
+            fn(
+                name = "android_screen_inspect",
+                description = "Inspect the current Android screen as a privacy-filtered numbered element tree (#1..#45) with active package and scroll containers.",
+                properties = mapOf()
             )
         )
 

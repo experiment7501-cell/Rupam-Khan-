@@ -68,6 +68,7 @@ from sky import (
     DefaultStepExecutor,
     FloatingSkyOverlay,
     GlobalHotkeyHub,
+    HumanInputYieldMonitor,
     PcContinuityEngine,
     PcGeminiModelResolver,
     PcModelOfflineError,
@@ -77,6 +78,7 @@ from sky import (
     UnifiedUndoStack,
     UntrustedUiSanitizer,
     VisionSomEngine,
+    WindowsShortcutTurbo,
     WindowsUiaEngine,
     YouTubeSmartEngine,
     ZeroCopyTransformService,
@@ -709,6 +711,8 @@ class JarvisPcDaemonServer:
         approval_coordinator: Optional[ApprovalCoordinator] = None,
         cross_app_chainer: Optional[CrossAppPlanActVerifyEngine] = None,
         youtube_engine: Optional[YouTubeSmartEngine] = None,
+        yield_monitor: Optional[HumanInputYieldMonitor] = None,
+        shortcut_turbo: Optional[WindowsShortcutTurbo] = None,
     ) -> None:
         self.config = dict(config)
         self.host = host
@@ -826,6 +830,16 @@ class JarvisPcDaemonServer:
             sanitizer=self.ui_sanitizer,
             abort_token=self.abort_token,
         )
+        self.yield_monitor: HumanInputYieldMonitor = yield_monitor or HumanInputYieldMonitor(
+            on_yield_hud=lambda msg, active: self.floating_overlay.update_hud(
+                msg or "Ready", status="yielded" if active else "idle"
+            ),
+        )
+        self.shortcut_turbo: WindowsShortcutTurbo = shortcut_turbo or WindowsShortcutTurbo(
+            integrity_backend=getattr(self.uia_engine, "backend", None),
+            firewall=self.privacy_firewall,
+            yield_monitor=self.yield_monitor,
+        )
         self.default_step_executor: DefaultStepExecutor = DefaultStepExecutor(
             exec_ctx=self.exec_ctx,
             undo_stack=self.unified_undo_stack,
@@ -833,6 +847,7 @@ class JarvisPcDaemonServer:
             vision_engine=self.vision_engine,
             transform_service=self.transform_service,
             youtube_engine=self.youtube_engine,
+            shortcut_turbo=self.shortcut_turbo,
         )
         self.cross_app_chainer: CrossAppPlanActVerifyEngine = cross_app_chainer or CrossAppPlanActVerifyEngine(
             firewall=self.privacy_firewall,
@@ -845,6 +860,7 @@ class JarvisPcDaemonServer:
             abort_token=self.abort_token,
             default_executor=self.default_step_executor,
             hud_update_cb=lambda msg, st: self.floating_overlay.update_hud(msg, status=st),
+            shortcut_turbo=self.shortcut_turbo,
         )
         self.hotkey_hub: GlobalHotkeyHub = hotkey_hub or GlobalHotkeyHub(
             abort_token=self.abort_token,
@@ -857,6 +873,16 @@ class JarvisPcDaemonServer:
         self.hotkey_hub.set_overlay_dismiss_callback(lambda: self.floating_overlay.hide(reason="ESC_DOUBLE_TAP"))
         self.hotkey_hub.set_timeline_kill_callback(self._on_sky_kill_switch_timeline)
         self.hotkey_hub.add_kill_listener(lambda rsn: self.kill_switch.trigger_remote_kill(reason=rsn))
+        # Wave 4.5: Reuse existing single OS keyboard/mouse hooks (ZERO duplicate hooks)
+        self.hotkey_hub.add_raw_key_observer(
+            lambda key, flags, injected: self.yield_monitor.on_keyboard_event(key, flags=flags, injected=injected)
+        )
+        self.kill_switch.set_mouse_observer(
+            lambda x, y, flags, injected: self.yield_monitor.on_mouse_event(x, y, flags=flags, injected=injected)
+        )
+        self.kill_switch.set_key_observer(
+            lambda key, flags, injected: self.yield_monitor.on_keyboard_event(key, flags=flags, injected=injected)
+        )
 
         self.kill_switch.set_on_triggered(self._on_kill_switch_triggered_sync)
 
@@ -879,6 +905,7 @@ class JarvisPcDaemonServer:
         self._sky_wave2_started = True
         self._sky_wave3_started = True
         self.youtube_engine.mark_ready(True)
+        self.shortcut_turbo.mark_ready(True)
         tls_ctx = self.build_tls_context()
 
         if websockets is not None:
@@ -954,6 +981,8 @@ class JarvisPcDaemonServer:
             self._stdlib_server = None
         self._sky_wave2_started = False
         self._sky_wave3_started = False
+        self.shortcut_turbo.mark_ready(False)
+        self.yield_monitor.cancel_yield()
         self.unified_undo_stack.clear()
         self.hotkey_hub.stop()
         self.floating_overlay.stop()
@@ -1041,11 +1070,20 @@ class JarvisPcDaemonServer:
         """Returns all 13 exact live atomic Wave 4 YouTube Smart Engine telemetry counters."""
         return self.youtube_engine.stats()
 
+    def get_wave45_heartbeat(self) -> Dict[str, Any]:
+        """Returns all 14 exact live atomic Wave 4.5 Shortcut Turbo & Hygiene telemetry counters."""
+        hygiene = self.continuity_engine.get_hygiene_stats()
+        return self.shortcut_turbo.get_wave45_stats(
+            transcript_tokens_stripped=int(hygiene.get("pc_transcript_tokens_stripped", 0)),
+            memory_hygiene_drops=int(hygiene.get("pc_memory_hygiene_drops", 0)),
+        )
+
     def get_combined_sky_heartbeat(self) -> Dict[str, Any]:
         combined = dict(self.get_runtime_heartbeat())
         combined.update(self.get_wave2_heartbeat())
         combined.update(self.get_wave3_heartbeat())
         combined.update(self.get_wave4_heartbeat())
+        combined.update(self.get_wave45_heartbeat())
         return combined
 
     def _execute_unified_undo_sync(self, force: bool = False, force_exdev: bool = False) -> Dict[str, Any]:
@@ -1582,6 +1620,7 @@ class JarvisPcDaemonServer:
                 "skyWave2Heartbeat": self.get_wave2_heartbeat(),
                 "skyWave3Heartbeat": self.get_wave3_heartbeat(),
                 "skyWave4Heartbeat": self.get_wave4_heartbeat(),
+                "skyWave45Heartbeat": self.get_wave45_heartbeat(),
                 "skyWave1": {
                     "uiaEngine": self.uia_engine.stats(),
                     "privacyFirewall": self.privacy_firewall.stats(),
@@ -1623,6 +1662,7 @@ class JarvisPcDaemonServer:
                 "skyWave2Heartbeat": self.get_wave2_heartbeat(),
                 "skyWave3Heartbeat": self.get_wave3_heartbeat(),
                 "skyWave4Heartbeat": self.get_wave4_heartbeat(),
+                "skyWave45Heartbeat": self.get_wave45_heartbeat(),
             }
 
         if method == "sky/uia_inspect":
@@ -1717,6 +1757,7 @@ class JarvisPcDaemonServer:
                 "skyWave2Heartbeat": self.get_wave2_heartbeat(),
                 "skyWave3Heartbeat": self.get_wave3_heartbeat(),
                 "skyWave4Heartbeat": self.get_wave4_heartbeat(),
+                "skyWave45Heartbeat": self.get_wave45_heartbeat(),
             }
 
         if method == "sky_zero_copy_transform":
@@ -2031,6 +2072,87 @@ class JarvisPcDaemonServer:
             out["type"] = "rpc_response"
             out["requestId"] = req_id
             out["skyWave4Heartbeat"] = self.get_wave4_heartbeat()
+            return out
+
+        # ------------------------------------------------------------------
+        # V7.5 Sky-Mode Wave 4.5 Shortcut Turbo, Mouse/KB & Yield Resume RPCs
+        # ------------------------------------------------------------------
+
+        if method == "sky_execute_shortcut":
+            self._sky_router_commands_dispatched += 1
+            self.shortcut_turbo.record_router_dispatch()
+            shortcut_str = str(
+                payload.get("shortcut")
+                or payload.get("keys")
+                or payload.get("intent")
+                or ""
+            ).strip()
+            res = await asyncio.to_thread(
+                self.shortcut_turbo.execute_shortcut,
+                shortcut_str,
+                window_title=str(payload.get("windowTitle") or ""),
+                process_name=str(payload.get("processName") or ""),
+                hwnd=int(payload.get("hwnd") or 0),
+                plan_tainted_by_injection=bool(payload.get("planTainted", False)),
+                max_allowed_tier=str(payload.get("maxAllowedTier") or "TIER_C"),
+                verify=bool(payload.get("verify", True)),
+                arguments=dict(payload.get("arguments") or {}),
+            )
+            pkt = await self._emit_wave2_pc_action(
+                summary=f"Shortcut '{shortcut_str}': {'ok' if res.get('ok') else res.get('error')}",
+                code_name="sky_execute_shortcut",
+                status="ok" if res.get("ok") else "blocked",
+                capability_id="sky_wave45",
+            )
+            out = dict(res)
+            out["type"] = "rpc_response"
+            out["requestId"] = req_id
+            out["oneSoulSync"] = pkt
+            out["skyWave45Heartbeat"] = self.get_wave45_heartbeat()
+            return out
+
+        if method == "sky_mouse_keyboard_act":
+            self._sky_router_commands_dispatched += 1
+            self.shortcut_turbo.record_router_dispatch()
+            op = str(payload.get("op") or payload.get("action") or "").strip()
+            res = await asyncio.to_thread(
+                self.shortcut_turbo.execute_mouse_keyboard,
+                op,
+                dict(payload.get("arguments") or payload),
+                window_title=str(payload.get("windowTitle") or ""),
+                process_name=str(payload.get("processName") or ""),
+                hwnd=int(payload.get("hwnd") or 0),
+                plan_tainted_by_injection=bool(payload.get("planTainted", False)),
+                max_allowed_tier=str(payload.get("maxAllowedTier") or "TIER_C"),
+            )
+            pkt = await self._emit_wave2_pc_action(
+                summary=f"Mouse/KB '{op}': {'ok' if res.get('ok') else res.get('error')}",
+                code_name="sky_mouse_keyboard_act",
+                status="ok" if res.get("ok") else "blocked",
+                capability_id="sky_wave45",
+            )
+            out = dict(res)
+            out["type"] = "rpc_response"
+            out["requestId"] = req_id
+            out["oneSoulSync"] = pkt
+            out["skyWave45Heartbeat"] = self.get_wave45_heartbeat()
+            return out
+
+        if method == "sky_resume_yielded_chain":
+            self._sky_router_commands_dispatched += 1
+            self.shortcut_turbo.record_router_dispatch()
+            res = self.yield_monitor.resume()
+            pkt = await self._emit_wave2_pc_action(
+                summary=str(res.get("message") or "Resume yielded chain"),
+                code_name="sky_resume_yielded_chain",
+                status="ok" if res.get("resumed") else "idle",
+                capability_id="sky_wave45",
+            )
+            out = dict(res)
+            out["type"] = "rpc_response"
+            out["requestId"] = req_id
+            out["oneSoulSync"] = pkt
+            out["skyWave45Heartbeat"] = self.get_wave45_heartbeat()
             return out
 
         if method == "v6/clipboard_sync":

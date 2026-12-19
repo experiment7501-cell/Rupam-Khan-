@@ -79,6 +79,9 @@ SKY_PRIMITIVE_ACTIONS = frozenset(
         "sky_youtube_play",
         "sky_youtube_control",
         "sky_youtube_state",
+        "sky_execute_shortcut",
+        "sky_mouse_keyboard_act",
+        "sky_resume_yielded_chain",
     }
 )
 
@@ -501,8 +504,24 @@ class RiskGateClassifier:
                 tier = TIER_B
                 reversible = True
                 reasons.append(f"sky_reversible_tier_b:{action_lower}")
+            elif action_lower in ("sky_execute_shortcut", "sky_mouse_keyboard_act"):
+                from .windows_shortcut_turbo import classify_shortcut_risk
+
+                sc_tier, sc_rev, sc_reasons, _ = classify_shortcut_risk(
+                    action_lower,
+                    arguments=raw_args,
+                    window_title=window_title,
+                    process_name=process_name,
+                    plan_tainted_by_injection=plan_tainted_by_injection,
+                )
+                tier = sc_tier
+                reversible = sc_rev
+                reasons.extend(sc_reasons)
+            elif action_lower == "sky_resume_yielded_chain":
+                tier = TIER_A
+                reasons.append("sky_resume_yielded_chain_tier_a")
             else:
-                # uia_act / vision_som_act start at TIER_A for harmless nav/read, upgraded by D2-D5 below
+                # uia_act / vision_som_act / sky_youtube_* start at TIER_A, upgraded by D2-D5 below
                 sub_op = str(raw_args.get("pattern") or raw_args.get("op") or "invoke").strip().lower()
                 if sub_op in ("valuepattern", "set_value", "type", "click", "invoke", "toggle", "selectionitempattern"):
                     tier = TIER_A

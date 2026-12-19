@@ -6,6 +6,7 @@ import com.jarvis.assistant.autoreply.JarvisAutonomousDatabase
 import com.jarvis.assistant.data.JarvisVaultDatabase
 import com.jarvis.assistant.data.MemoryCategory
 import com.jarvis.assistant.data.MemoryItem
+import com.jarvis.assistant.voice.LiveTranscriptSanitizer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -91,6 +92,8 @@ class UnifiedMemoryRepository(
         val coreNormalizedFacts = coreItems.map { MemoryTopicHasher.normalizeFactKey(it.fact) }.toSet()
 
         for (ep in episodicItems) {
+            // Wave 4.5 Memory Hygiene Gate: drop legacy poisoned control-token/foreign-noise rows on read
+            if (!LiveTranscriptSanitizer.isMemoryWorthyText(ep.factSummary, minCleanLength = 4)) continue
             val normFact = MemoryTopicHasher.normalizeFactKey(ep.factSummary)
             // Never surface a decaying episodic duplicate if an identical Core memory already exists
             if (normFact.isNotEmpty() && normFact in coreNormalizedFacts) continue
@@ -142,8 +145,13 @@ class UnifiedMemoryRepository(
         rawTranscriptForPrivacyCheck: String = factSummary,
         ttlDays: Int? = 14
     ): EpisodicMemoryRecord? {
-        val clean = factSummary.trim().take(240)
+        val clean = LiveTranscriptSanitizer.sanitize(factSummary.trim(), isUserInput = true).cleanText.take(240)
         if (clean.length < 6) return null
+
+        // Wave 4.5 4-step Memory Hygiene Gate (rejects <ctrl>, emotion_*, stage noise, foreign scripts, filler)
+        if (!LiveTranscriptSanitizer.isMemoryWorthyText(factSummary, minCleanLength = 6)) {
+            return null
+        }
 
         // Hard Privacy Rule: NEVER save ambient human conversation chatter
         if (sourceType == EpisodicSourceType.DIRECT_CHAT &&
@@ -251,6 +259,7 @@ class UnifiedMemoryRepository(
     @Synchronized
     fun getAllUnexpiredEpisodicMemories(nowMs: Long = nowMs()): List<EpisodicMemoryRecord> {
         return autonomousDb.getAllEpisodicMemories(nowMs = nowMs, includeExpired = false)
+            .filter { LiveTranscriptSanitizer.isMemoryWorthyText(it.factSummary, minCleanLength = 4) }
     }
 
     /**

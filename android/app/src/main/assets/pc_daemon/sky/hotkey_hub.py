@@ -157,6 +157,7 @@ class GlobalHotkeyHub:
 
         self._summon_listeners: List[Callable[[], Any]] = []
         self._kill_listeners: List[Callable[[str], Any]] = []
+        self._raw_key_observers: List[Callable[[str, int, bool], None]] = []
         self._overlay_dismiss_cb: Optional[Callable[[], Any]] = None
         self._timeline_kill_cb: Optional[Callable[[str], Any]] = None
 
@@ -189,6 +190,11 @@ class GlobalHotkeyHub:
         with self._lock:
             if cb not in self._kill_listeners:
                 self._kill_listeners.append(cb)
+
+    def add_raw_key_observer(self, cb: Callable[[str, int, bool], None]) -> None:
+        with self._lock:
+            if cb not in self._raw_key_observers:
+                self._raw_key_observers.append(cb)
 
     def set_overlay_dismiss_callback(self, cb: Optional[Callable[[], Any]]) -> None:
         with self._lock:
@@ -301,9 +307,22 @@ class GlobalHotkeyHub:
                 return None
 
             # Key press path
+            raw_obs = list(self._raw_key_observers)
             if key in _MODIFIER_KEYS:
                 self._active_modifiers[key] = now
+                if raw_obs:
+                    for obs in raw_obs:
+                        try:
+                            obs(key, 0, False)
+                        except Exception:
+                            pass
                 return None
+            if raw_obs:
+                for obs in raw_obs:
+                    try:
+                        obs(key, 0, False)
+                    except Exception:
+                        pass
 
             # 1. Double-tap Esc hardware kill-switch
             if key == self._kill_key:

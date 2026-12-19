@@ -58,8 +58,60 @@ PC_CLOSE_FRIEND_RESPECT_PROMPT = (
     "- Default warm address when no custom name/honorific is configured: call the user \"Dost\".\n"
     "- Strictly use \"Aap / Aapka / Aapko\" in Hindi/Hinglish and \"Apni / Apnar\" in Bengali/Banglish.\n"
     "- NEVER use \"tu\", \"tera\", \"tujhe\", or \"tui\". NEVER default to \"Sir\" unless explicitly requested.\n"
-    "- Speak in natural, grounded 1-3 sentence close-friend replies — zero receptionist disclaimers or \"I am an AI\" talk.\n"
+    "- NEVER parrot or repeat back the user's command — act and state only the crisp 1-2 sentence outcome.\n"
+    "- NEVER emit control tokens, markup tags, or asterisk stage directions (like sighs or tone labels).\n"
+    "- Speak in natural, grounded 1-2 sentence close-friend replies — zero receptionist disclaimers, zero \"digital friend\" clichés, and zero \"I am an AI\" talk.\n"
 )
+
+_PC_CTRL_TOKEN_RE = re.compile(r"<ctrl\d+>", re.IGNORECASE)
+_PC_EMOTION_TAG_RE = re.compile(r"\bemotion_(?:user|model|state)\s+[a-z_]+", re.IGNORECASE)
+_PC_STAGE_DIRECTION_RE = re.compile(
+    r"(?:\*\([^)]{1,40}\)\*|\[\s*(?:sighs?|laughs?|whispers?|soft tone|sad tone|gasp|pause|cough|noise|inaudible|yell|drama|slow_sarcasm|whisper_tease|excited_fast|grumpy_low|soft_care|sleepy_soft)\s*\]|\*\s*(?:sighs?|laughs?|chuckles?|yawns?|whispers?|gasps?)\s*\*)",
+    re.IGNORECASE,
+)
+_PC_ALLOWED_WORD_RE = re.compile(r"[A-Za-zÀ-ÿ\u0900-\u097F\u0980-\u09FF]")
+_PC_DISALLOWED_SCRIPT_RE = re.compile(r"[\u0600-\u06FF\u0E00-\u0E7F\u0D00-\u0D7F\u0400-\u04FF\u4E00-\u9FFF]")
+_PC_PUNCT_ONLY_RE = re.compile(r"^[\s.,!?…—–\-_~`|\"'/\\()\[\]{}<>:;।]+$")
+
+
+def is_foreign_noise_only(text: str) -> bool:
+    """Drops pure ambient-noise foreign-script ASR hallucinations while preserving Latin/Devanagari/Bengali."""
+    raw = str(text or "").strip()
+    if not raw:
+        return False
+    has_disallowed = bool(_PC_DISALLOWED_SCRIPT_RE.search(raw))
+    if not has_disallowed:
+        return False
+    valid_chars = len(_PC_ALLOWED_WORD_RE.findall(raw))
+    return valid_chars < 2
+
+
+def sanitize_pc_transcript(raw_text: str) -> Tuple[str, int, List[str]]:
+    """
+    Wave 4.5 PC parity for Android `LiveTranscriptSanitizer`.
+    Returns `(clean_text, tokens_stripped, extracted_emotions)`.
+    """
+    text = str(raw_text or "")
+    if not text:
+        return ("", 0, [])
+    stripped = 0
+    emotions: List[str] = []
+
+    for m in _PC_EMOTION_TAG_RE.finditer(text):
+        emotions.append(m.group(0).strip().lower())
+    text, n_emo = _PC_EMOTION_TAG_RE.subn(" ", text)
+    stripped += n_emo
+
+    text, n_ctrl = _PC_CTRL_TOKEN_RE.subn(" ", text)
+    stripped += n_ctrl
+
+    text, n_stage = _PC_STAGE_DIRECTION_RE.subn(" ", text)
+    stripped += n_stage
+
+    clean = re.sub(r"\s+", " ", text).strip()
+    if not clean or _PC_PUNCT_ONLY_RE.match(clean):
+        return ("", stripped, emotions)
+    return (clean, stripped, emotions)
 
 KNOWN_WIRE_KEYS = frozenset(
     {
@@ -281,6 +333,8 @@ class PcContinuityEngine:
         self._live_hydrated: bool = False
         self._connect_snapshot_requested: bool = False
         self._connect_snapshot_requests_count: int = 0
+        self._pc_transcript_tokens_stripped: int = 0
+        self._pc_memory_hygiene_drops: int = 0
 
         self._load_persisted_locked()
 
@@ -779,8 +833,17 @@ class PcContinuityEngine:
         with self._lock:
             ts = _now_ms() if timestamp_ms is None else int(timestamp_ms)
             tid = (turn_id or f"pc_turn_{ts}_{secrets.token_hex(4)}").strip()
-            clean_text = self.firewall.scrub_text(text).sanitized_text
-            clean_topic = self.firewall.scrub_text(active_topic).sanitized_text
+            hygienic_text, stripped_cnt, extracted_emotions = sanitize_pc_transcript(text)
+            if stripped_cnt > 0:
+                self._pc_transcript_tokens_stripped += stripped_cnt
+            if is_foreign_noise_only(hygienic_text) or not hygienic_text:
+                self._pc_memory_hygiene_drops += 1
+                return {"ok": False, "dropped": True, "reason": "MEMORY_HYGIENE_REJECTED", "extractedEmotions": extracted_emotions}
+            clean_text = self.firewall.scrub_text(hygienic_text).sanitized_text
+            clean_topic_raw, topic_stripped, _ = sanitize_pc_transcript(active_topic)
+            if topic_stripped > 0:
+                self._pc_transcript_tokens_stripped += topic_stripped
+            clean_topic = self.firewall.scrub_text(clean_topic_raw).sanitized_text
 
             if mood:
                 self._state["current_mood"] = self.firewall.scrub_text(mood).sanitized_text
@@ -1066,20 +1129,41 @@ class PcContinuityEngine:
                     lines.append(f"Open Parked Threads: {pk_str}")
 
             if turns:
-                lines.append("Shared Single Timeline (most recent across phone & PC):")
+                clean_turns_rendered: List[str] = []
                 for t in turns:
+                    raw_sum = str(t.get("summary") or "")
+                    san_sum, sc, _ = sanitize_pc_transcript(raw_sum)
+                    if sc > 0:
+                        self._pc_transcript_tokens_stripped += sc
+                    if not san_sum or is_foreign_noise_only(san_sum):
+                        self._pc_memory_hygiene_drops += 1
+                        continue
                     tag = "[pc]" if _normalize_origin(t.get("origin_device"), "android") == "pc" else "[phone]"
-                    lines.append(f"  {tag} ({t.get('role', 'user')}) {t.get('summary', '')}")
+                    clean_turns_rendered.append(f"  {tag} ({t.get('role', 'user')}) {san_sum}")
+                if clean_turns_rendered:
+                    lines.append("Shared Single Timeline (most recent across phone & PC):")
+                    lines.extend(clean_turns_rendered)
 
             if user_text:
-                clean_u = self.firewall.scrub_text(user_text).sanitized_text
-                lines.append(f"Current User Input (PC): {clean_u}")
+                ut_san, ut_sc, _ = sanitize_pc_transcript(user_text)
+                if ut_sc > 0:
+                    self._pc_transcript_tokens_stripped += ut_sc
+                if not is_foreign_noise_only(ut_san) and ut_san:
+                    clean_u = self.firewall.scrub_text(ut_san).sanitized_text
+                    lines.append(f"Current User Input (PC): {clean_u}")
 
             prompt = "\n".join(lines)
             # Enforce ban-regex safety guard cleanly
             if CONTINUITY_BAN_REGEX.search(prompt):
                 prompt = CONTINUITY_BAN_REGEX.sub("[redacted_disrespect]", prompt)
             return prompt
+
+    def get_hygiene_stats(self) -> Dict[str, int]:
+        with self._lock:
+            return {
+                "pc_transcript_tokens_stripped": int(self._pc_transcript_tokens_stripped),
+                "pc_memory_hygiene_drops": int(self._pc_memory_hygiene_drops),
+            }
 
     def build_sky_hud_context(self, now_ms: Optional[int] = None) -> Dict[str, Any]:
         """

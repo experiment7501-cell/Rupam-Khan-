@@ -2061,7 +2061,7 @@ class TestJarvisV75SkyWave2E2E(unittest.TestCase):
                     self.assertEqual(doc_path.read_text(encoding="utf-8"), "INITIAL_DOC_V1")
                     _ = await client.recv_json()  # one_soul_sync push
 
-                    # Check sky_health_heartbeat (15 + 17 + 20 + 13 = 65 keys) and v6/status exact 15 keys!
+                    # Check sky_health_heartbeat (15 + 17 + 20 + 13 + 14 = 79 keys) and v6/status exact 15 keys!
                     hb = await client.send_signed_envelope(cfg["token"], cfg["deviceId"], "rpc_request", {"method": "sky_health_heartbeat"})
                     expected_20 = {
                         "sky_wave3_ready",
@@ -2088,7 +2088,7 @@ class TestJarvisV75SkyWave2E2E(unittest.TestCase):
                     self.assertEqual(set(hb["skyWave3Heartbeat"].keys()), expected_20)
                     self.assertEqual(len(hb["runtimeHeartbeat"]), 15)
                     self.assertEqual(len(hb["skyWave2Heartbeat"]), 17)
-                    self.assertEqual(len(hb["heartbeat"]), 65)
+                    self.assertEqual(len(hb["heartbeat"]), 79)
                     self.assertTrue(hb["skyWave3Heartbeat"]["sky_wave3_ready"])
                     self.assertGreaterEqual(hb["skyWave3Heartbeat"]["chains_completed"], 1)
                     self.assertGreaterEqual(hb["skyWave3Heartbeat"]["tier_c_approved_count"], 1)
@@ -2537,7 +2537,7 @@ class TestJarvisV75SkyWave2E2E(unittest.TestCase):
                     self.assertTrue(chain_res.ok, f"Chain failed: {chain_res.to_dict()}")
                     self.assertEqual(chain_res.completed_steps, 3)
 
-                    # 5. Exact heartbeat counts: 15 (W1) + 17 (W2) + 20 (W3) + 13 (W4) = 65!
+                    # 5. Exact heartbeat counts: 15 (W1) + 17 (W2) + 20 (W3) + 13 (W4) + 14 (W4.5) = 79!
                     hb_r = await client.send_signed_envelope(
                         cfg["token"], cfg["deviceId"], "rpc_request", {"method": "sky_health_heartbeat"}
                     )
@@ -2546,7 +2546,8 @@ class TestJarvisV75SkyWave2E2E(unittest.TestCase):
                     self.assertEqual(len(hb_r["skyWave2Heartbeat"]), 17)
                     self.assertEqual(len(hb_r["skyWave3Heartbeat"]), 20)
                     self.assertEqual(len(hb_r["skyWave4Heartbeat"]), 13)
-                    self.assertEqual(len(hb_r["heartbeat"]), 65)
+                    self.assertEqual(len(hb_r["skyWave45Heartbeat"]), 14)
+                    self.assertEqual(len(hb_r["heartbeat"]), 79)
                     self.assertTrue(hb_r["skyWave4Heartbeat"]["sky_wave4_ready"])
                     self.assertGreaterEqual(hb_r["skyWave4Heartbeat"]["wave4_router_dispatches"], 3)
 
@@ -2557,6 +2558,294 @@ class TestJarvisV75SkyWave2E2E(unittest.TestCase):
                     self.assertEqual(v6_r["capabilitiesCount"], 113)
                     self.assertEqual(len(v6_r["runtimeHeartbeat"]), 15)
                     self.assertEqual(len(v6_r["skyWave4Heartbeat"]), 13)
+                    self.assertEqual(len(v6_r["skyWave45Heartbeat"]), 14)
+                finally:
+                    await client.close()
+                    await server.stop()
+
+        asyncio.run(_run())
+
+    # ------------------------------------------------------------------
+    # Wave 4.5 — Gate 21: Shortcut Turbo, Dynamic Risk, Scan Codes,
+    # UIPI Elevated Guard & Zero-Lie Escalation
+    # ------------------------------------------------------------------
+    def test_gate21_shortcut_turbo_dynamic_risk_and_uipi_guard(self) -> None:
+        from pc_daemon.sky import (
+            PcProceduralSkillCache,
+            SHORTCUT_CATALOG,
+            TIER_A,
+            TIER_B,
+            TIER_C,
+            WindowsShortcutTurbo,
+            classify_shortcut_risk,
+        )
+
+        self.assertGreaterEqual(len(SHORTCUT_CATALOG), 80)
+        self.assertEqual(classify_shortcut_risk("Ctrl+T", process_name="chrome.exe")[0], TIER_A)
+        self.assertEqual(classify_shortcut_risk("F2", process_name="explorer.exe")[0], TIER_B)
+        self.assertEqual(classify_shortcut_risk("Shift+Delete")[0], TIER_C)
+        self.assertEqual(classify_shortcut_risk("Win+L")[0], TIER_C)
+        self.assertEqual(classify_shortcut_risk("Ctrl+Enter", process_name="whatsapp.exe")[0], TIER_C)
+        self.assertEqual(classify_shortcut_risk("Alt+F4", window_title="*Untitled - Notepad")[0], TIER_C)
+        self.assertEqual(classify_shortcut_risk("Ctrl+V", process_name="powershell.exe")[0], TIER_C)
+        self.assertEqual(classify_shortcut_risk("Ctrl+Alt+Unknown99")[0], TIER_C)
+        self.assertEqual(
+            classify_shortcut_risk("Ctrl+T", process_name="chrome.exe", plan_tainted_by_injection=True)[0],
+            TIER_C,
+        )
+
+        class _ElevatedBackend:
+            def get_window_integrity(self, hwnd: int) -> Any:
+                return type("S", (), {"is_elevated": hwnd == 999})()
+
+        sent_keys: List[Tuple[str, ...]] = []
+        sent_texts: List[Tuple[str, bool]] = []
+
+        class _FakeKb:
+            def send_shortcut_keys(self, keys: Sequence[str]) -> Dict[str, Any]:
+                sent_keys.append(tuple(keys))
+                return {"ok": True, "keys": list(keys)}
+
+            def send_mouse_action(self, op: str, **kwargs: Any) -> Dict[str, Any]:
+                return {"ok": True, "op": op}
+
+            def send_text(self, text: str, *, clear_first: bool = True) -> Dict[str, Any]:
+                sent_texts.append((text, clear_first))
+                return {"ok": True}
+
+        seq = {"n": 0}
+
+        def _probe() -> Dict[str, Any]:
+            seq["n"] += 1
+            return {"hwnd": 1, "window_title": "Chrome", "seq": seq["n"]}
+
+        turbo = WindowsShortcutTurbo(
+            input_backend=_FakeKb(),
+            integrity_backend=_ElevatedBackend(),
+            state_probe=_probe,
+        )
+        # UIPI guard blocks elevated window
+        blocked = turbo.execute_shortcut("browser_new_tab", hwnd=999)
+        self.assertFalse(blocked["ok"])
+        self.assertEqual(blocked["error"], "ELEVATED_WINDOW_BLOCKED")
+
+        # Safe shortcut succeeds with post-action state verification
+        ok_res = turbo.execute_shortcut("browser_new_tab", hwnd=1, process_name="chrome.exe")
+        self.assertTrue(ok_res["ok"])
+        self.assertTrue(ok_res["verified"])
+        self.assertEqual(sent_keys[-1], ("ctrl", "t"))
+
+        # Clear-first text guard
+        txt_res = turbo.execute_mouse_keyboard("type_text", {"text": "hello world", "clearFirst": True})
+        self.assertTrue(txt_res["ok"])
+        self.assertEqual(sent_texts[-1], ("hello world", True))
+
+        # Bounded skill cache max 30 + privacy scrubbing
+        cache = PcProceduralSkillCache(max_entries=30)
+        for i in range(35):
+            cache.put_verified(f"goal {i}", [{"action": "sky_execute_shortcut", "arguments": {"shortcut": "Ctrl+T"}}])
+        self.assertEqual(cache.size(), 30)
+
+        stats = turbo.get_wave45_stats()
+        self.assertEqual(stats["pc_shortcuts_executed"], 1)
+        self.assertEqual(stats["pc_post_action_verifications"], 1)
+        self.assertEqual(stats["pc_prefilled_clears"], 1)
+
+    # ------------------------------------------------------------------
+    # Wave 4.5 — Gate 22: Human-Input Auto-Yield Anti-Self-Yield Race Lock
+    # ------------------------------------------------------------------
+    def test_gate22_human_input_yield_anti_self_yield_and_grace_window(self) -> None:
+        from pc_daemon.sky import HumanInputYieldMonitor, LLKHF_INJECTED, LLMHF_INJECTED
+
+        now_ms = {"t": 1000.0}
+        hud_events: List[Tuple[str, bool]] = []
+        ym = HumanInputYieldMonitor(
+            move_threshold_px=35.0,
+            synthetic_grace_ms=150.0,
+            clock_ms=lambda: now_ms["t"],
+            on_yield_hud=lambda msg, active: hud_events.append((msg, active)),
+        )
+        ym.begin_agent_run()
+
+        # Injected mouse/key events must NEVER self-yield
+        self.assertFalse(ym.on_mouse_event(0, 0, flags=LLMHF_INJECTED))
+        self.assertFalse(ym.on_mouse_event(500, 500, flags=LLMHF_INJECTED))
+        self.assertFalse(ym.on_keyboard_event("a", flags=LLKHF_INJECTED))
+
+        # Events inside active synthetic flag or 150ms grace window must NEVER self-yield
+        ym.mark_synthetic_begin()
+        self.assertFalse(ym.on_keyboard_event("x"))
+        ym.mark_synthetic_end()
+        now_ms["t"] += 100.0  # still inside 150ms grace
+        self.assertFalse(ym.on_keyboard_event("x"))
+
+        # After grace window expires, physical move > 35px yields immediately!
+        now_ms["t"] += 80.0
+        self.assertFalse(ym.on_mouse_event(100, 100))  # anchor set
+        self.assertFalse(ym.on_mouse_event(120, 110))  # <= 35px jitter ignored
+        self.assertTrue(ym.on_mouse_event(200, 200))   # > 35px yields!
+        self.assertTrue(ym.is_yielded)
+        self.assertIn("Aap control le lijiye", ym.yield_message)
+        self.assertTrue(hud_events[-1][1])
+
+        resumed = ym.resume()
+        self.assertTrue(resumed["resumed"])
+        self.assertFalse(ym.is_yielded)
+        self.assertEqual(ym.stats()["pc_human_input_yields"], 1)
+        self.assertEqual(ym.stats()["pc_human_input_resumes"], 1)
+
+    # ------------------------------------------------------------------
+    # Wave 4.5 — Gate 23: PC Transcript Sanitizer & Memory Hygiene Parity
+    # ------------------------------------------------------------------
+    def test_gate23_pc_transcript_sanitizer_and_memory_hygiene_parity(self) -> None:
+        from pc_daemon.sky import (
+            PC_CLOSE_FRIEND_RESPECT_PROMPT,
+            PcContinuityEngine,
+            is_foreign_noise_only,
+            sanitize_pc_transcript,
+        )
+
+        self.assertIn("NEVER PARROT", PC_CLOSE_FRIEND_RESPECT_PROMPT.upper())
+        self.assertNotIn("you are a digital friend", PC_CLOSE_FRIEND_RESPECT_PROMPT.lower())
+
+        clean, stripped, _ = sanitize_pc_transcript("<ctrl46> *(sighs)* Arre aap theek hain? <ctrl95>")
+        self.assertNotIn("ctrl46", clean.lower())
+        self.assertNotIn("sigh", clean.lower())
+        self.assertGreaterEqual(stripped, 3)
+
+        emo_clean, emo_stripped, emotions = sanitize_pc_transcript("emotion_user tired Arre aap theek hain?")
+        self.assertEqual(emo_clean, "Arre aap theek hain?")
+        self.assertEqual(emo_stripped, 1)
+        self.assertIn("emotion_user tired", emotions)
+
+        self.assertTrue(is_foreign_noise_only("مرحبا بالعالم"))
+        self.assertFalse(is_foreign_noise_only("Meet at café 5pm"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            eng = PcContinuityEngine(state_path=Path(tmp) / "soul.json")
+            # Poisoned turn must be sanitized/dropped and counted in hygiene stats
+            eng.record_pc_turn(role="user", text="<ctrl46> مرحبا بالعالم", active_topic="noise")
+            eng.record_pc_turn(role="user", text="Aaj coding session start karte hain", active_topic="coding")
+            st = eng.get_hygiene_stats()
+            self.assertGreaterEqual(st["pc_memory_hygiene_drops"], 1)
+            self.assertGreaterEqual(st["pc_transcript_tokens_stripped"], 1)
+            ctx = eng.build_pc_continuity_prompt_context("status")
+            self.assertNotIn("ctrl46", ctx.lower())
+
+    # ------------------------------------------------------------------
+    # Wave 4.5 — Gate 24: UFO2 Speculative Batching + Live Router RPCs
+    # + Single-Hook Reuse + 79-Key Heartbeat
+    # ------------------------------------------------------------------
+    def test_gate24_speculative_batching_router_rpcs_and_79_key_heartbeat(self) -> None:
+        from pc_daemon.sky import (
+            AbortToken,
+            CrossAppPlanActVerifyEngine,
+            DefaultStepExecutor,
+            HumanInputYieldMonitor,
+            UnifiedUndoStack,
+            WindowsShortcutTurbo,
+        )
+
+        # 1. Speculative batching groups <= 4 consecutive safe Tier-A shortcut steps
+        class _BatchKb:
+            def __init__(self) -> None:
+                self.calls: List[Tuple[str, ...]] = []
+
+            def send_shortcut_keys(self, keys: Sequence[str]) -> Dict[str, Any]:
+                self.calls.append(tuple(keys))
+                return {"ok": True, "keys": list(keys)}
+
+            def send_mouse_action(self, op: str, **kwargs: Any) -> Dict[str, Any]:
+                return {"ok": True, "op": op}
+
+            def send_text(self, text: str, *, clear_first: bool = True) -> Dict[str, Any]:
+                return {"ok": True}
+
+        kb = _BatchKb()
+        ym = HumanInputYieldMonitor()
+        turbo = WindowsShortcutTurbo(input_backend=kb, yield_monitor=ym)
+        exec_ = DefaultStepExecutor(undo_stack=UnifiedUndoStack(), shortcut_turbo=turbo)
+        eng = CrossAppPlanActVerifyEngine(
+            default_executor=exec_,
+            abort_token=AbortToken(),
+            shortcut_turbo=turbo,
+        )
+        chain_res = asyncio.run(
+            eng.execute_chain(
+                goal="Open 3 tabs",
+                steps=[
+                    {"action": "sky_execute_shortcut", "arguments": {"shortcut": "browser_new_tab"}},
+                    {"action": "sky_execute_shortcut", "arguments": {"shortcut": "browser_next_tab"}},
+                    {"action": "sky_execute_shortcut", "arguments": {"shortcut": "browser_find"}},
+                ],
+            )
+        )
+        self.assertEqual(chain_res.status, "COMPLETED")
+        self.assertEqual(chain_res.completed_steps, 3)
+        self.assertGreaterEqual(turbo.get_wave45_stats()["pc_speculative_batches_run"], 1)
+        self.assertGreaterEqual(turbo.get_wave45_stats()["pc_speculative_steps_saved"], 2)
+
+        # 2. Live daemon router RPCs + single-hook reuse + exact 79-key heartbeat
+        async def _run() -> None:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                cfg = daemon.ensure_pairing_state(root, wss_port=0)
+                server = daemon.JarvisPcDaemonServer(
+                    config=cfg,
+                    host="127.0.0.1",
+                    wss_port=0,
+                    workspace_root=root,
+                    dry_run_os_effects=True,
+                    install_os_hooks=False,
+                    enable_udp_discovery=False,
+                    enable_mdns=False,
+                    shortcut_turbo=turbo,
+                    yield_monitor=ym,
+                )
+                await server.start()
+                client = _StdlibPinnedWssClient("127.0.0.1", server.actual_wss_port, cfg["certPin"])
+                try:
+                    await client.connect()
+                    await client.authenticate(cfg["deviceId"], cfg["token"], supports_push=True)
+                    _ = await client.recv_json()  # request_one_soul_snapshot
+
+                    r1 = await client.send_signed_envelope(
+                        cfg["token"], cfg["deviceId"], "rpc_request",
+                        {"method": "sky_execute_shortcut", "shortcut": "browser_new_tab"},
+                    )
+                    self.assertTrue(r1["ok"])
+                    _ = await client.recv_json()  # one_soul_sync
+
+                    r2 = await client.send_signed_envelope(
+                        cfg["token"], cfg["deviceId"], "rpc_request",
+                        {"method": "sky_mouse_keyboard_act", "op": "mouse_scroll", "dy": -120},
+                    )
+                    self.assertTrue(r2["ok"])
+                    _ = await client.recv_json()  # one_soul_sync
+
+                    r3 = await client.send_signed_envelope(
+                        cfg["token"], cfg["deviceId"], "rpc_request",
+                        {"method": "sky_resume_yielded_chain"},
+                    )
+                    self.assertTrue(r3["ok"])
+                    _ = await client.recv_json()  # one_soul_sync
+
+                    hb = await client.send_signed_envelope(
+                        cfg["token"], cfg["deviceId"], "rpc_request",
+                        {"method": "sky_health_heartbeat"},
+                    )
+                    self.assertEqual(len(hb["runtimeHeartbeat"]), 15)
+                    self.assertEqual(len(hb["skyWave2Heartbeat"]), 17)
+                    self.assertEqual(len(hb["skyWave3Heartbeat"]), 20)
+                    self.assertEqual(len(hb["skyWave4Heartbeat"]), 13)
+                    self.assertEqual(len(hb["skyWave45Heartbeat"]), 14)
+                    self.assertEqual(len(hb["heartbeat"]), 79)
+                    self.assertTrue(hb["skyWave45Heartbeat"]["sky_wave45_ready"])
+                    self.assertGreaterEqual(hb["skyWave45Heartbeat"]["wave45_router_dispatches"], 3)
+
+                    # Verify single OS hook ownership (KillSwitch & HotkeyHub observers attached)
+                    self.assertIsNotNone(server.kill_switch._mouse_observer)
+                    self.assertGreaterEqual(len(server.hotkey_hub._raw_key_observers), 1)
                 finally:
                     await client.close()
                     await server.stop()

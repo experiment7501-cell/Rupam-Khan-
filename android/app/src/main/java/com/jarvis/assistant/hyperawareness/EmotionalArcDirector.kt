@@ -69,6 +69,38 @@ object EmotionalArcDirector {
     private val lock = Any()
     private var turnsSinceLastExpressive: Int = EXPRESSIVE_COOLDOWN_TURNS
     private var lastExpressiveKind: String = ""
+    @Volatile
+    private var latestUserEmotionSignal: String = ""
+    @Volatile
+    private var latestModelEmotionSignal: String = ""
+    @Volatile
+    private var lastEmotionSignalAtMs: Long = 0L
+
+    /**
+     * Ingests internal emotion labels stripped by `LiveTranscriptSanitizer` (never displayed or spoken).
+     * Drives subtle Orb/arc bias with smooth natural decay.
+     */
+    fun ingestInternalEmotionSignal(
+        userEmotion: String?,
+        modelEmotion: String?,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        val u = userEmotion?.trim()?.lowercase().orEmpty()
+        val m = modelEmotion?.trim()?.lowercase().orEmpty()
+        if (u.isEmpty() && m.isEmpty()) return
+        synchronized(lock) {
+            if (u.isNotEmpty()) latestUserEmotionSignal = u
+            if (m.isNotEmpty()) latestModelEmotionSignal = m
+            lastEmotionSignalAtMs = nowMs
+        }
+    }
+
+    fun activeInternalEmotionHint(nowMs: Long = System.currentTimeMillis()): String {
+        synchronized(lock) {
+            if (nowMs - lastEmotionSignalAtMs > 25_000L) return ""
+            return latestUserEmotionSignal.ifBlank { latestModelEmotionSignal }
+        }
+    }
 
     fun detectSadnessEmpathyTrigger(
         userText: String,

@@ -82,7 +82,21 @@ data class LastTurnPipelineSnapshot(
     val ytAndroidMediaSessionSeeks: Long = 0L,
     val ytAndroidGestureSeeks: Long = 0L,
     val ytAndroidWebControlSeeks: Long = 0L,
-    val ytAndroidStateExtractions: Long = 0L
+    val ytAndroidStateExtractions: Long = 0L,
+    val liveControlTokensStripped: Long = 0L,
+    val livePoisonedSessionRecoveries: Long = 0L,
+    val liveForeignNoiseFiltered: Long = 0L,
+    val audioFocusBackgroundGraceFallbacks: Long = 0L,
+    val audioTrackAutoRebuilds: Long = 0L,
+    val liveSilentTurnRecoveries: Long = 0L,
+    val androidGestureScrolls: Long = 0L,
+    val androidUniversalGestures: Long = 0L,
+    val androidVisionSomFallbacks: Long = 0L,
+    val androidPostActionVerifications: Long = 0L,
+    val androidZeroLieRetries: Long = 0L,
+    val androidScrollAndFindRuns: Long = 0L,
+    val androidAutonomousGoalsRun: Long = 0L,
+    val androidTierCConfirmBlocks: Long = 0L
 )
 
 /**
@@ -355,6 +369,65 @@ object JarvisPipelineDiagnostics {
 
     fun recordYtAndroidStateExtraction() {
         updateLastTurn { cur -> cur.copy(ytAndroidStateExtractions = cur.ytAndroidStateExtractions + 1) }
+    }
+
+    fun recordLiveControlTokensStripped(delta: Long = 1L) {
+        if (delta <= 0L) return
+        updateLastTurn { cur -> cur.copy(liveControlTokensStripped = cur.liveControlTokensStripped + delta) }
+    }
+
+    fun recordLivePoisonedSessionRecovery() {
+        updateLastTurn { cur -> cur.copy(livePoisonedSessionRecoveries = cur.livePoisonedSessionRecoveries + 1) }
+    }
+
+    fun recordLiveForeignNoiseFiltered() {
+        updateLastTurn { cur -> cur.copy(liveForeignNoiseFiltered = cur.liveForeignNoiseFiltered + 1) }
+    }
+
+    fun recordAudioFocusBackgroundGraceFallback() {
+        updateLastTurn { cur ->
+            cur.copy(audioFocusBackgroundGraceFallbacks = cur.audioFocusBackgroundGraceFallbacks + 1)
+        }
+    }
+
+    fun recordAudioTrackAutoRebuild() {
+        updateLastTurn { cur -> cur.copy(audioTrackAutoRebuilds = cur.audioTrackAutoRebuilds + 1) }
+    }
+
+    fun recordLiveSilentTurnRecovery() {
+        updateLastTurn { cur -> cur.copy(liveSilentTurnRecoveries = cur.liveSilentTurnRecoveries + 1) }
+    }
+
+    fun recordAndroidGestureScroll() {
+        updateLastTurn { cur -> cur.copy(androidGestureScrolls = cur.androidGestureScrolls + 1) }
+    }
+
+    fun recordAndroidUniversalGesture() {
+        updateLastTurn { cur -> cur.copy(androidUniversalGestures = cur.androidUniversalGestures + 1) }
+    }
+
+    fun recordAndroidVisionSomFallback() {
+        updateLastTurn { cur -> cur.copy(androidVisionSomFallbacks = cur.androidVisionSomFallbacks + 1) }
+    }
+
+    fun recordAndroidPostActionVerification() {
+        updateLastTurn { cur -> cur.copy(androidPostActionVerifications = cur.androidPostActionVerifications + 1) }
+    }
+
+    fun recordAndroidZeroLieRetry() {
+        updateLastTurn { cur -> cur.copy(androidZeroLieRetries = cur.androidZeroLieRetries + 1) }
+    }
+
+    fun recordAndroidScrollAndFindRun() {
+        updateLastTurn { cur -> cur.copy(androidScrollAndFindRuns = cur.androidScrollAndFindRuns + 1) }
+    }
+
+    fun recordAndroidAutonomousGoalRun() {
+        updateLastTurn { cur -> cur.copy(androidAutonomousGoalsRun = cur.androidAutonomousGoalsRun + 1) }
+    }
+
+    fun recordAndroidTierCConfirmBlock() {
+        updateLastTurn { cur -> cur.copy(androidTierCConfirmBlocks = cur.androidTierCConfirmBlocks + 1) }
     }
 
     fun syncFromUnifiedSoul(snapshot: UnifiedSoulSnapshot) {

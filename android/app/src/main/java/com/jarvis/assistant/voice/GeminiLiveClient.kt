@@ -15,6 +15,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -40,6 +41,7 @@ interface GeminiLiveCallbacks {
     fun onBargeInInterrupted()
     fun onUserTranscript(text: String)
     fun onAssistantTranscript(text: String, turnComplete: Boolean)
+    fun onInternalEmotionSignal(userEmotion: String?, modelEmotion: String?) {}
     suspend fun onToolCall(toolName: String, args: JSONObject): JSONObject
 }
 
@@ -57,7 +59,8 @@ class GeminiLiveClient(
     private val infiniteReconnectForCall: Boolean = false,
     private val wsUrlOverride: String? = null,
     private val maxReconnectAttempts: Int = DEFAULT_MAX_RECONNECT_ATTEMPTS,
-    private val appContext: android.content.Context? = null
+    private val appContext: android.content.Context? = null,
+    private val clockMs: () -> Long = { System.currentTimeMillis() }
 ) {
     private data class PendingVideoFrame(
         val payload: String,
@@ -130,6 +133,13 @@ class GeminiLiveClient(
         private set
 
     private val wasResumingWithHandleOnCurrentSocket = AtomicBoolean(false)
+
+    // Wave 4.5: Poisoned-session & silent-turn auto-heal circuit breaker (max 2 / 60s)
+    private val poisonedRecoveryTimestamps = ArrayDeque<Long>()
+    private val currentTurnHasAudio = AtomicBoolean(false)
+    private val currentTurnPoisoned = AtomicBoolean(false)
+    private var silentTurnWatchdogJob: Job? = null
+    private val recoveryLock = Any()
 
     // V6 Override #2: Track individual stripped optional fields on 1007/1008 without crash-looping
     private val strippedOptionalSetupFields = java.util.Collections.synchronizedSet(mutableSetOf<String>())
@@ -347,6 +357,8 @@ class GeminiLiveClient(
         currentlyInSpeakingState.set(false)
         reconnectJob?.cancel()
         reconnectJob = null
+        silentTurnWatchdogJob?.cancel()
+        silentTurnWatchdogJob = null
         clearOutboundQueues()
         clearReplayTrackingState()
         val activeWs = webSocket
@@ -519,6 +531,76 @@ class GeminiLiveClient(
         // Advance generation inside openSocketInternal BEFORE closing oldWs so old onClosed is ignored
         openSocketInternal(isResumptionReconnect = true)
         runCatching { oldWs?.close(1000, "GoAway clean resumption") }
+    }
+
+    /**
+     * Wave 4.5 Poisoned-session / Silent-turn auto-heal (user decision: resume handle first,
+     * then backup model lane; max 2 recoveries per 60s rolling window).
+     * Returns true if a recovery action was triggered, false if blocked by circuit breaker.
+     */
+    internal fun triggerPoisonedSessionRecovery(reason: String, isSilentTurn: Boolean = false): Boolean {
+        if (intentionallyClosed.get()) return false
+        val now = clockMs()
+        val shouldTryResumeHandle: Boolean
+        synchronized(recoveryLock) {
+            while (poisonedRecoveryTimestamps.isNotEmpty() && now - poisonedRecoveryTimestamps.first() > POISONED_RECOVERY_WINDOW_MS) {
+                poisonedRecoveryTimestamps.removeFirst()
+            }
+            if (poisonedRecoveryTimestamps.size >= MAX_POISONED_RECOVERIES_PER_WINDOW) {
+                com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                    "GeminiLiveClient",
+                    "Poisoned-session recovery circuit breaker open (2/60s): $reason"
+                )
+                return false
+            }
+            poisonedRecoveryTimestamps.addLast(now)
+            shouldTryResumeHandle = poisonedRecoveryTimestamps.size == 1 && !latestResumptionHandle.isNullOrBlank()
+        }
+        if (isSilentTurn) {
+            com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordLiveSilentTurnRecovery()
+        } else {
+            com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordLivePoisonedSessionRecovery()
+        }
+        currentTurnHasAudio.set(false)
+        currentTurnPoisoned.set(false)
+        silentTurnWatchdogJob?.cancel()
+        if (shouldTryResumeHandle) {
+            // Attempt 1: Resume handle first
+            triggerPreemptiveGoAwayReconnect()
+        } else {
+            // Attempt 2: Clear handle and rotate to backup model lane
+            latestResumptionHandle = null
+            val candidates = resolvedLiveCandidates.get()
+            if (candidates.size > 1) {
+                val nextIdx = (modelCandidateIndex.get() + 1) % candidates.size
+                modelCandidateIndex.set(nextIdx)
+            }
+            setupComplete.set(false)
+            currentlyInSpeakingState.set(false)
+            val oldWs = webSocket
+            webSocket = null
+            openSocketInternal(isResumptionReconnect = false)
+            runCatching { oldWs?.close(1000, "Poisoned session backup model switch") }
+        }
+        return true
+    }
+
+    private fun armSilentTurnWatchdog() {
+        silentTurnWatchdogJob?.cancel()
+        silentTurnWatchdogJob = scope.launch {
+            delay(SILENT_TURN_WATCHDOG_MS)
+            if (!intentionallyClosed.get() && setupComplete.get() && !currentTurnHasAudio.get()) {
+                triggerPoisonedSessionRecovery("SILENT_TURN_TIMEOUT_6500MS", isSilentTurn = true)
+            }
+        }
+    }
+
+    private fun resetPoisonedRecoveryBudgetOnValidPcm() {
+        synchronized(recoveryLock) {
+            if (poisonedRecoveryTimestamps.isNotEmpty()) {
+                poisonedRecoveryTimestamps.clear()
+            }
+        }
     }
 
     private fun openSocketInternal(isResumptionReconnect: Boolean = false) {
@@ -1197,12 +1279,44 @@ class GeminiLiveClient(
 
             val inputTx = serverContent.optJSONObject("inputTranscription")?.optString("text", "").orEmpty()
             if (inputTx.isNotEmpty()) {
-                callbacks.onUserTranscript(inputTx)
+                val cleanIn = LiveTranscriptSanitizer.sanitize(inputTx, isUserInput = true)
+                if (cleanIn.tokensStrippedCount > 0) {
+                    com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordLiveControlTokensStripped(
+                        cleanIn.tokensStrippedCount.toLong()
+                    )
+                }
+                if (cleanIn.droppedAsForeignNoise) {
+                    com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordLiveForeignNoiseFiltered()
+                }
+                if (cleanIn.extractedUserEmotion != null || cleanIn.extractedModelEmotion != null) {
+                    callbacks.onInternalEmotionSignal(cleanIn.extractedUserEmotion, cleanIn.extractedModelEmotion)
+                }
+                if (cleanIn.cleanText.isNotEmpty()) {
+                    armSilentTurnWatchdog()
+                    callbacks.onUserTranscript(cleanIn.cleanText)
+                }
             }
 
             val outputTx = serverContent.optJSONObject("outputTranscription")?.optString("text", "").orEmpty()
             if (outputTx.isNotEmpty()) {
-                callbacks.onAssistantTranscript(outputTx, false)
+                val cleanOut = LiveTranscriptSanitizer.sanitize(outputTx, isUserInput = false)
+                if (cleanOut.tokensStrippedCount > 0) {
+                    com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordLiveControlTokensStripped(
+                        cleanOut.tokensStrippedCount.toLong()
+                    )
+                }
+                if (cleanOut.droppedAsForeignNoise) {
+                    com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordLiveForeignNoiseFiltered()
+                }
+                if (cleanOut.poisonedControlSignalDetected) {
+                    currentTurnPoisoned.set(true)
+                }
+                if (cleanOut.extractedUserEmotion != null || cleanOut.extractedModelEmotion != null) {
+                    callbacks.onInternalEmotionSignal(cleanOut.extractedUserEmotion, cleanOut.extractedModelEmotion)
+                }
+                if (cleanOut.cleanText.isNotEmpty()) {
+                    callbacks.onAssistantTranscript(cleanOut.cleanText, false)
+                }
             }
 
             val modelTurn = serverContent.optJSONObject("modelTurn")
@@ -1226,6 +1340,9 @@ class GeminiLiveClient(
                                 null
                             }
                             if (pcm != null && pcm.isNotEmpty()) {
+                                currentTurnHasAudio.set(true)
+                                silentTurnWatchdogJob?.cancel()
+                                resetPoisonedRecoveryBudgetOnValidPcm()
                                 if (!currentlyInSpeakingState.getAndSet(true)) {
                                     val nextEpoch = serverAudioTurnEpoch.incrementAndGet()
                                     callbacks.onNewAssistantTurnStarted(nextEpoch)
@@ -1240,17 +1357,38 @@ class GeminiLiveClient(
                     if (!part.optBoolean("thought", false) && outputTx.isEmpty()) {
                         val textPart = part.optString("text", "")
                         if (textPart.isNotEmpty()) {
-                            callbacks.onAssistantTranscript(textPart, false)
+                            val cleanPart = LiveTranscriptSanitizer.sanitize(textPart, isUserInput = false)
+                            if (cleanPart.tokensStrippedCount > 0) {
+                                com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordLiveControlTokensStripped(
+                                    cleanPart.tokensStrippedCount.toLong()
+                                )
+                            }
+                            if (cleanPart.poisonedControlSignalDetected) {
+                                currentTurnPoisoned.set(true)
+                            }
+                            if (cleanPart.extractedUserEmotion != null || cleanPart.extractedModelEmotion != null) {
+                                callbacks.onInternalEmotionSignal(cleanPart.extractedUserEmotion, cleanPart.extractedModelEmotion)
+                            }
+                            if (cleanPart.cleanText.isNotEmpty()) {
+                                callbacks.onAssistantTranscript(cleanPart.cleanText, false)
+                            }
                         }
                     }
                 }
             }
 
             if (serverContent.optBoolean("turnComplete", false)) {
+                silentTurnWatchdogJob?.cancel()
+                val wasPoisonedNoAudio = currentTurnPoisoned.getAndSet(false) && !currentTurnHasAudio.get()
+                currentTurnHasAudio.set(false)
                 currentlyInSpeakingState.set(false)
                 callbacks.onAssistantTranscript("", true)
                 callbacks.onStateChanged(LiveConnectionState.LISTENING)
-                flushPendingTurnBoundaryWhispers()
+                if (wasPoisonedNoAudio) {
+                    triggerPoisonedSessionRecovery("POISONED_CTRL_TOKEN_NO_AUDIO", isSilentTurn = false)
+                } else {
+                    flushPendingTurnBoundaryWhispers()
+                }
             }
         }
 
@@ -1258,40 +1396,60 @@ class GeminiLiveClient(
         val fnCalls = toolCall?.optJSONArray("functionCalls")
         if (fnCalls != null && fnCalls.length() > 0) {
             currentlyInSpeakingState.set(false)
+            silentTurnWatchdogJob?.cancel()
             callbacks.onStateChanged(LiveConnectionState.THINKING, "Running device action...")
             scope.launch {
                 val responses = JSONArray()
-                for (i in 0 until fnCalls.length()) {
-                    val callObj = fnCalls.optJSONObject(i) ?: continue
-                    val callId = callObj.optString("id", "call_$i")
-                    val fnName = callObj.optString("name", "")
-                    val args = callObj.optJSONObject("args") ?: JSONObject()
-                    val resultObj = try {
-                        callbacks.onToolCall(fnName, args)
-                    } catch (e: Exception) {
-                        JSONObject().put("ok", false).put("error", e.message ?: "Tool failed")
-                    }
-                    val safeResultObj = if (resultObj.length() > 0) {
-                        resultObj
-                    } else {
-                        JSONObject().put("ok", true)
-                    }
-                    responses.put(
-                        JSONObject().apply {
-                            put("id", callId)
-                            put("name", fnName)
-                            put("response", safeResultObj)
+                try {
+                    for (i in 0 until fnCalls.length()) {
+                        val callObj = fnCalls.optJSONObject(i) ?: continue
+                        val callId = callObj.optString("id", "call_$i")
+                        val fnName = callObj.optString("name", "")
+                        val args = callObj.optJSONObject("args") ?: JSONObject()
+                        val resultObj = try {
+                            withTimeoutOrNull(TOOL_RESPONSE_MAX_TIMEOUT_MS) {
+                                callbacks.onToolCall(fnName, args)
+                            } ?: JSONObject()
+                                .put("ok", false)
+                                .put("status", "TIMEOUT")
+                                .put("message", "Abhi response slow tha, ek baar phir se bol dijiye.")
+                        } catch (e: Exception) {
+                            JSONObject().put("ok", false).put("error", e.message ?: "Tool failed")
                         }
-                    )
-                }
-                val toolResponsePayload = JSONObject().apply {
-                    put(
-                        "toolResponse",
-                        JSONObject().put("functionResponses", responses)
-                    )
-                }
-                if (!intentionallyClosed.get()) {
-                    enqueueTrackedStructuredFrame(toolResponsePayload.toString())
+                        val safeResultObj = if (resultObj.length() > 0) {
+                            resultObj
+                        } else {
+                            JSONObject().put("ok", true)
+                        }
+                        responses.put(
+                            JSONObject().apply {
+                                put("id", callId)
+                                put("name", fnName)
+                                put("response", safeResultObj)
+                            }
+                        )
+                    }
+                } finally {
+                    if (responses.length() == 0) {
+                        val fallbackCall = fnCalls.optJSONObject(0)
+                        responses.put(
+                            JSONObject().apply {
+                                put("id", fallbackCall?.optString("id", "call_0") ?: "call_0")
+                                put("name", fallbackCall?.optString("name", "") ?: "")
+                                put("response", JSONObject().put("ok", false).put("status", "ABORTED"))
+                            }
+                        )
+                    }
+                    val toolResponsePayload = JSONObject().apply {
+                        put(
+                            "toolResponse",
+                            JSONObject().put("functionResponses", responses)
+                        )
+                    }
+                    if (!intentionallyClosed.get()) {
+                        enqueueTrackedStructuredFrame(toolResponsePayload.toString())
+                        armSilentTurnWatchdog()
+                    }
                 }
             }
         }
@@ -1300,6 +1458,10 @@ class GeminiLiveClient(
     companion object {
         const val DEFAULT_MAX_RECONNECT_ATTEMPTS = 4
         const val DEFAULT_LIVE_TEMPERATURE = 0.9
+        const val TOOL_RESPONSE_MAX_TIMEOUT_MS = 12_000L
+        const val SILENT_TURN_WATCHDOG_MS = 6_500L
+        const val POISONED_RECOVERY_WINDOW_MS = 60_000L
+        const val MAX_POISONED_RECOVERIES_PER_WINDOW = 2
         const val LIVE_API_VERSION_AFFECTIVE = "v1alpha"
         const val LIVE_API_VERSION_COMPAT = "v1beta"
 

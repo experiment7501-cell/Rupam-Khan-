@@ -50,6 +50,13 @@ class NativeToolExecutor(
     }
     private val automationDispatcher = automationExecutor.asCoroutineDispatcher()
 
+    companion object {
+        val sharedGestureEngine: UniversalGestureEngine by lazy { UniversalGestureEngine() }
+        val sharedAutonomousAgent: AndroidAutonomousAgent by lazy {
+            AndroidAutonomousAgent(gestureEngine = sharedGestureEngine)
+        }
+    }
+
     suspend fun execute(toolName: String, args: JSONObject): JSONObject {
         val cleanName = toolName.trim()
 
@@ -628,6 +635,22 @@ class NativeToolExecutor(
                             limit = 15
                         )
                     }
+                } else if (screenAct.lowercase() in setOf("scroll", "scroll_down", "scroll_up", "swipe", "swipe_left", "swipe_right", "next_reel", "prev_reel")) {
+                    // Wave 4.5 in-place upgrade: route scroll/swipe gestures through UniversalGestureEngine
+                    val res = when (screenAct.lowercase()) {
+                        "scroll_up" -> sharedGestureEngine.smartScroll("up")
+                        "scroll_down" -> sharedGestureEngine.smartScroll("down")
+                        "swipe_left" -> sharedGestureEngine.smartScroll("left")
+                        "swipe_right" -> sharedGestureEngine.smartScroll("right")
+                        "next_reel" -> sharedGestureEngine.flickReelOrShort(next = true)
+                        "prev_reel" -> sharedGestureEngine.flickReelOrShort(next = false)
+                        else -> sharedGestureEngine.smartScroll(args.optString("direction", targetArg.ifBlank { "down" }))
+                    }
+                    JSONObject()
+                        .put("ok", res.ok)
+                        .put("method", res.method)
+                        .put("changed", res.changed)
+                        .put("message", res.message)
                 } else {
                     val actionResult = ScreenVisionGate.withAutomationGate("UI action: $screenAct") {
                         withContext(automationDispatcher) {
@@ -654,6 +677,96 @@ class NativeToolExecutor(
                     }
                     actionResult
                 }
+            }
+
+            "android_autonomous_goal" -> {
+                val goal = args.optString("goal", "").trim()
+                val appHint = args.optString("app_hint", "").trim()
+                val outcome = withContext(automationDispatcher) {
+                    sharedAutonomousAgent.runGoal(
+                        goal = goal,
+                        appHint = appHint,
+                        apiKey = settingsStore.current.geminiApiKey
+                    )
+                }
+                JSONObject()
+                    .put("ok", outcome.ok)
+                    .put("status", outcome.status)
+                    .put("stepsExecuted", outcome.stepsExecuted)
+                    .put("message", outcome.message)
+            }
+
+            "android_ui_act" -> {
+                val act = args.optString("action", "scroll").trim().lowercase()
+                val dir = args.optString("direction", "down").trim().lowercase()
+                val targetText = args.optString("target_text", "").trim()
+                val textVal = args.optString("text", "")
+                val xPct = args.optDouble("x_pct", 50.0).toFloat()
+                val yPct = args.optDouble("y_pct", 50.0).toFloat()
+                val zoomIn = args.optBoolean("zoom_in", true)
+                val res = withContext(automationDispatcher) {
+                    when (act) {
+                        "scroll", "swipe" -> sharedGestureEngine.smartScroll(dir)
+                        "next_reel" -> sharedGestureEngine.flickReelOrShort(next = true)
+                        "prev_reel" -> sharedGestureEngine.flickReelOrShort(next = false)
+                        "tap" -> {
+                            val snap = UniversalScreenGrounder.captureCurrentScreen()
+                            val hit = if (targetText.isNotEmpty()) snap.findByQuery(targetText) else null
+                            if (hit != null) {
+                                sharedGestureEngine.tapNormalized(
+                                    (hit.centerX.toFloat() / snap.widthPx.coerceAtLeast(1)) * 100f,
+                                    (hit.centerY.toFloat() / snap.heightPx.coerceAtLeast(1)) * 100f
+                                )
+                            } else {
+                                sharedGestureEngine.tapNormalized(xPct, yPct)
+                            }
+                        }
+                        "double_tap" -> sharedGestureEngine.doubleTapNormalized(xPct, yPct)
+                        "long_press" -> sharedGestureEngine.longPressNormalized(xPct, yPct)
+                        "pinch_zoom" -> sharedGestureEngine.pinchZoom(zoomIn)
+                        "clear_and_type" -> sharedGestureEngine.smartTypeText(textVal, targetText)
+                        "back" -> sharedGestureEngine.performBack()
+                        "home" -> sharedGestureEngine.performHome()
+                        else -> GestureExecutionResult(false, act, "Unsupported action.")
+                    }
+                }
+                JSONObject()
+                    .put("ok", res.ok)
+                    .put("method", res.method)
+                    .put("changed", res.changed)
+                    .put("message", res.message)
+            }
+
+            "android_scroll_and_find" -> {
+                val query = args.optString("query", "").trim()
+                val direction = args.optString("direction", "down").trim()
+                val tapOnFound = args.optBoolean("tap_on_found", false)
+                val maxScrolls = args.optInt("max_scrolls", 5)
+                val res = withContext(automationDispatcher) {
+                    sharedGestureEngine.boundedScrollAndFind(
+                        query = query,
+                        direction = direction,
+                        tapOnFound = tapOnFound,
+                        maxScrolls = maxScrolls
+                    )
+                }
+                JSONObject()
+                    .put("ok", res.ok)
+                    .put("method", res.method)
+                    .put("changed", res.changed)
+                    .put("message", res.message)
+            }
+
+            "android_screen_inspect" -> {
+                val snap = withContext(automationDispatcher) {
+                    UniversalScreenGrounder.captureCurrentScreen()
+                }
+                JSONObject()
+                    .put("ok", !snap.privacyBlocked)
+                    .put("packageName", snap.packageName)
+                    .put("elementCount", snap.elements.size)
+                    .put("privacyBlocked", snap.privacyBlocked)
+                    .put("tree", snap.toPromptTree())
             }
 
             "execute_macro_plan" -> {

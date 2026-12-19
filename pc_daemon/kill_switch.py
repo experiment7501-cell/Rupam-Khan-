@@ -244,6 +244,8 @@ class KillSwitchController:
         self._hook_thread: Optional[threading.Thread] = None
         self._hook_thread_id: Optional[int] = None
         self._hooks_started: bool = False
+        self._mouse_observer: Optional[Callable[[float, float, int, bool], None]] = None
+        self._key_observer: Optional[Callable[[str, int, bool], None]] = None
 
     # ------------------------------------------------------------------
     # Lifecycle (Hook Thread + Worker Thread)
@@ -289,6 +291,18 @@ class KillSwitchController:
     def set_on_triggered(self, callback: Optional[Callable[[KillSwitchEvent], None]]) -> None:
         with self._lock:
             self._on_triggered = callback
+
+    def set_mouse_observer(
+        self, callback: Optional[Callable[[float, float, int, bool], None]]
+    ) -> None:
+        with self._lock:
+            self._mouse_observer = callback
+
+    def set_key_observer(
+        self, callback: Optional[Callable[[str, int, bool], None]]
+    ) -> None:
+        with self._lock:
+            self._key_observer = callback
 
     # ------------------------------------------------------------------
     # Configuration & Arming State
@@ -403,6 +417,12 @@ class KillSwitchController:
         if injected or not is_key_down:
             return False
         now = self._clock_ms() if now_ms is None else now_ms
+        key_obs = self._key_observer
+        if key_obs is not None:
+            try:
+                key_obs(str(vk_code), 0, False)
+            except Exception:
+                pass
         with self._lock:
             armed = (
                 self._active_automation_count > 0
@@ -445,6 +465,12 @@ class KillSwitchController:
         if injected:
             return False
         now = self._clock_ms() if now_ms is None else now_ms
+        mouse_obs = self._mouse_observer
+        if mouse_obs is not None:
+            try:
+                mouse_obs(float(x), float(y), 0, False)
+            except Exception:
+                pass
         min_x, min_y = self._adapter.get_virtual_screen_origin()
         reason: Optional[str] = None
         detail: str = ""
