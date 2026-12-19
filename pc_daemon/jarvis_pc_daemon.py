@@ -60,6 +60,13 @@ from handlers.base import get_local_lan_ips
 from health_guardian import PcHealthGuardian
 from kill_switch import KillSwitchController, KillSwitchEvent
 from ptt_overlay import PttOverlayController
+from sky import (
+    PcContinuityEngine,
+    PcGeminiModelResolver,
+    PcModelOfflineError,
+    PcPrivacyFirewall,
+    WindowsUiaEngine,
+)
 from smart_clipboard import SmartClipboardGuard
 
 V6_SUPERPOWER_MODULES = (
@@ -673,6 +680,10 @@ class JarvisPcDaemonServer:
         enable_mdns: bool = True,
         kill_switch: Optional[KillSwitchController] = None,
         dead_man_timeout_sec: float = 25.0,
+        privacy_firewall: Optional[PcPrivacyFirewall] = None,
+        model_resolver: Optional[PcGeminiModelResolver] = None,
+        uia_engine: Optional[WindowsUiaEngine] = None,
+        continuity_engine: Optional[PcContinuityEngine] = None,
     ) -> None:
         self.config = dict(config)
         self.host = host
@@ -691,27 +702,37 @@ class JarvisPcDaemonServer:
             kill_switch=self.kill_switch,
         )
 
+        # V7.5 Sky-Mode Wave 1 + 2-Way Single-Timeline Continuity Stack
+        self.privacy_firewall = privacy_firewall or PcPrivacyFirewall()
+        self.model_resolver = model_resolver or PcGeminiModelResolver()
+        self.uia_engine = uia_engine or WindowsUiaEngine(firewall=self.privacy_firewall)
+        state_file = Path(self.exec_ctx.workspace_root or os.getcwd()) / ".jarvis_one_soul_state.json"
+        self.continuity_engine = continuity_engine or PcContinuityEngine(
+            state_path=state_file,
+            firewall=self.privacy_firewall,
+        )
+
         # V6 Ultimate 7 Modular PC Superpowers + One-Soul State
         self.ptt_overlay = PttOverlayController()
         self.display_mapper = MultiMonitorDisplayMapper()
         self.audio_shield = PcAudioShieldVad()
-        self.context_sensor = PcContextSensor()
+        self.context_sensor = PcContextSensor(firewall=self.privacy_firewall)
         self.smart_clipboard = SmartClipboardGuard()
         self.health_guardian = PcHealthGuardian()
         self.dead_man_switch = DeadManSwitchMonitor(
             kill_switch=self.kill_switch,
             timeout_sec=dead_man_timeout_sec,
         )
-        self.one_soul_state: Dict[str, Any] = {
-            "languageMode": "auto",
-            "activeRegister": "HINGLISH",
-            "moodLabel": "Steady",
-            "bondStage": "COMPANION",
-            "syncedAtMs": 0,
-        }
+        self.one_soul_state: Dict[str, Any] = self.continuity_engine.export_legacy_one_soul_dict()
+        self.ptt_overlay.apply_one_soul_state(
+            language_mode=str(self.one_soul_state.get("languageMode") or "auto"),
+            active_register=str(self.one_soul_state.get("activeRegister") or "HINGLISH"),
+            mood_label=str(self.one_soul_state.get("moodLabel") or "Steady"),
+        )
 
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._active_clients: Set[Any] = set()
+        self._push_clients: Set[Any] = set()
         self._synced_skills: Dict[str, Dict[str, Any]] = {}
         self._processed_event_ids: Set[str] = set()
         self._ws_server: Any = None
@@ -789,6 +810,7 @@ class JarvisPcDaemonServer:
             except Exception:
                 pass
         self._active_clients.clear()
+        self._push_clients.clear()
         if self._ws_server is not None:
             self._ws_server.close()
             await self._ws_server.wait_closed()
@@ -797,7 +819,78 @@ class JarvisPcDaemonServer:
             self._stdlib_server.close()
             await self._stdlib_server.wait_closed()
             self._stdlib_server = None
+        self.uia_engine.stop()
         self.kill_switch.stop()
+
+    def get_runtime_heartbeat(self) -> Dict[str, Any]:
+        """Returns all 15 exact live runtime heartbeat counters for Sky Wave 1 & 2-Way Continuity."""
+        c_stats = self.continuity_engine.runtime_stats()
+        return {
+            "uia_worker_alive": bool(self.uia_engine.worker.is_alive()),
+            "uia_calls_completed": int(self.uia_engine.worker.calls_completed),
+            "uia_timeouts_recovered": int(self.uia_engine.worker.timeouts_recovered),
+            "privacy_blocks_count": int(self.context_sensor.blocks_count),
+            "context_sensor_redactions": int(self.context_sensor.redactions_count),
+            "model_resolver_lanes_discovered": int(self.model_resolver.last_lanes_discovered),
+            "model_resolver_cache_age_sec": round(self.model_resolver.cache_age_sec, 3),
+            "model_resolver_offline_fallbacks": int(self.model_resolver.offline_fallbacks),
+            "one_soul_last_sync_ms": int(c_stats["one_soul_last_sync_ms"]),
+            "one_soul_revision": int(c_stats["one_soul_revision"]),
+            "one_soul_schema_mismatches": int(c_stats["one_soul_schema_mismatches"]),
+            "outbound_pc_pushes_sent": int(c_stats["outbound_pc_pushes_sent"]),
+            "outbound_pc_queue_depth": int(c_stats["outbound_pc_queue_depth"]),
+            "echo_loops_prevented": int(c_stats["echo_loops_prevented"]),
+            "live_continuity_hydrated": bool(c_stats["live_continuity_hydrated"]),
+        }
+
+    async def _flush_continuity_outbox_to_clients(self, target_clients: Optional[Sequence[Any]] = None) -> int:
+        clients = list(target_clients) if target_clients is not None else list(self._push_clients)
+        if not clients:
+            return 0
+
+        async def _send_pkt(pkt: Dict[str, Any]) -> bool:
+            raw = json.dumps(pkt, separators=(",", ":"), ensure_ascii=False)
+            delivered = 0
+            for cli in list(clients):
+                try:
+                    await cli.send(raw)
+                    delivered += 1
+                except Exception:
+                    self._push_clients.discard(cli)
+            return delivered > 0
+
+        return await self.continuity_engine.flush_outbox_async(_send_pkt)
+
+    async def record_pc_turn_and_sync(
+        self,
+        role: str,
+        text: str,
+        active_topic: str = "",
+        mood: Optional[str] = None,
+        active_language: Optional[str] = None,
+        active_register: Optional[str] = None,
+        self_correction: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Records a local PC conversation turn and pushes/queues a scrubbed `one_soul_sync` packet immediately."""
+        pkt = self.continuity_engine.record_pc_turn(
+            role=role,
+            text=text,
+            active_topic=active_topic,
+            mood=mood,
+            active_language=active_language,
+            active_register=active_register,
+            self_correction=self_correction,
+        )
+        self.one_soul_state = self.continuity_engine.export_legacy_one_soul_dict()
+        self.ptt_overlay.apply_one_soul_state(
+            language_mode=str(self.one_soul_state.get("languageMode") or "auto"),
+            active_register=str(self.one_soul_state.get("activeRegister") or "HINGLISH"),
+            mood_label=str(self.one_soul_state.get("moodLabel") or "Steady"),
+        )
+        await self._flush_continuity_outbox_to_clients(
+            target_clients=list(self._push_clients) if self._push_clients else list(self._active_clients)
+        )
+        return pkt
 
     # ------------------------------------------------------------------
     # Kill-Switch Outbound Signed WSS Push
@@ -850,6 +943,7 @@ class JarvisPcDaemonServer:
         device_id = self.config["deviceId"]
         token = self.config["token"]
         authenticated = False
+        supports_push = False
 
         try:
             # Step 1: Receive auth_hello
@@ -867,6 +961,9 @@ class JarvisPcDaemonServer:
             if len(client_nonce) < 16:
                 await ws.close(4001, "Invalid clientNonce")
                 return
+            supports_push = bool(
+                hello.get("supportsOneSoulPush") or hello.get("supportsUnsolicitedContinuity")
+            )
 
             # Step 2: Send signed auth_challenge
             server_nonce = secrets.token_hex(16)
@@ -923,9 +1020,12 @@ class JarvisPcDaemonServer:
                 await ws.close(4003, "Replayed handshake rejected")
                 return
 
-            # Step 4: Send auth_ok
+            # Step 4: Send auth_ok + record connect-time One-Soul snapshot request
             authenticated = True
             self._active_clients.add(ws)
+            if supports_push:
+                self._push_clients.add(ws)
+            req_snapshot_pkt = self.continuity_engine.mark_connect_snapshot_requested()
             await ws.send(
                 json.dumps(
                     {
@@ -935,10 +1035,17 @@ class JarvisPcDaemonServer:
                         "protocolVersion": "v5.6",
                         "capabilitiesCount": len(CAPABILITY_SPECS),
                         "killSwitchKey": self.kill_switch.trigger_key,
+                        "request_one_soul_snapshot": True,
+                        "requestOneSoulSnapshot": True,
+                        "oneSoulSnapshotRequest": req_snapshot_pkt,
+                        "oneSoulRevision": int(self.continuity_engine.runtime_stats()["one_soul_revision"]),
                     },
                     separators=(",", ":"),
                 )
             )
+            if supports_push:
+                await ws.send(json.dumps(req_snapshot_pkt, separators=(",", ":")))
+                await self._flush_continuity_outbox_to_clients(target_clients=[ws])
 
             # Step 5: Process authenticated signed RPC & Delta Sync envelopes
             while True:
@@ -950,11 +1057,14 @@ class JarvisPcDaemonServer:
                 reply = await self._process_signed_envelope(raw_msg)
                 if reply is not None:
                     await ws.send(json.dumps(reply, separators=(",", ":")))
+                if supports_push and self.continuity_engine.outbox_depth() > 0:
+                    await self._flush_continuity_outbox_to_clients(target_clients=[ws])
         except Exception as exc:
             LOGGER.debug("WSS session ended: %s", exc)
         finally:
             if authenticated:
                 self._active_clients.discard(ws)
+                self._push_clients.discard(ws)
             try:
                 await ws.close()
             except Exception:
@@ -1079,6 +1189,13 @@ class JarvisPcDaemonServer:
                 res = await asyncio.to_thread(dispatch_capability, self.exec_ctx, cap_key, args)
             finally:
                 self.dead_man_switch.set_automation_active(False)
+            self.continuity_engine.record_pc_action(
+                summary=res.message or f"Ran {cap_key}",
+                capability_id=cap_key,
+                code_name=str(getattr(res, "code_name", "") or ""),
+                status="ok" if res.ok else (res.error or "error"),
+            )
+            self.one_soul_state = self.continuity_engine.export_legacy_one_soul_dict()
             out = res.to_dict()
             out["type"] = "rpc_response"
             out["requestId"] = req_id
@@ -1100,6 +1217,13 @@ class JarvisPcDaemonServer:
                 "healthGuardian": self.health_guardian.evaluate(),
                 "deadManSwitch": self.dead_man_switch.status(),
                 "oneSoulState": dict(self.one_soul_state),
+                "runtimeHeartbeat": self.get_runtime_heartbeat(),
+                "skyWave1": {
+                    "uiaEngine": self.uia_engine.stats(),
+                    "privacyFirewall": self.privacy_firewall.stats(),
+                    "modelResolver": self.model_resolver.stats(),
+                    "continuity": self.continuity_engine.runtime_stats(),
+                },
             }
 
         if method == "v6/heartbeat":
@@ -1109,7 +1233,105 @@ class JarvisPcDaemonServer:
                 "requestId": req_id,
                 "ok": True,
                 "deadManSwitch": self.dead_man_switch.status(),
+                "runtimeHeartbeat": self.get_runtime_heartbeat(),
             }
+
+        if method == "sky/status":
+            return {
+                "type": "rpc_response",
+                "requestId": req_id,
+                "ok": True,
+                "runtimeHeartbeat": self.get_runtime_heartbeat(),
+                "uiaEngine": self.uia_engine.stats(),
+                "privacyFirewall": self.privacy_firewall.stats(),
+                "modelResolver": self.model_resolver.stats(),
+                "continuity": self.continuity_engine.runtime_stats(),
+                "oneSoulCanonical": self.continuity_engine.export_canonical_one_soul_dict(),
+            }
+
+        if method == "sky/heartbeat":
+            self.dead_man_switch.record_heartbeat()
+            return {
+                "type": "rpc_response",
+                "requestId": req_id,
+                "ok": True,
+                "runtimeHeartbeat": self.get_runtime_heartbeat(),
+            }
+
+        if method == "sky/uia_inspect":
+            target_hwnd = payload.get("hwnd")
+            url = str(payload.get("url") or "")
+            raw_logical = bool(payload.get("rawIsLogical", False))
+            snap = await asyncio.to_thread(
+                self.uia_engine.inspect_window,
+                int(target_hwnd) if target_hwnd is not None else None,
+                url,
+                raw_logical,
+            )
+            res_dict = snap.to_dict()
+            res_dict["type"] = "rpc_response"
+            res_dict["requestId"] = req_id
+            return res_dict
+
+        if method == "sky/continuity_prompt":
+            user_text = str(payload.get("userText") or "")
+            prompt_ctx = self.continuity_engine.build_pc_continuity_prompt_context(user_text=user_text)
+            return {
+                "type": "rpc_response",
+                "requestId": req_id,
+                "ok": True,
+                "prompt": prompt_ctx,
+                "continuity": self.continuity_engine.runtime_stats(),
+            }
+
+        if method == "sky/record_turn":
+            pkt = self.continuity_engine.record_pc_turn(
+                role=str(payload.get("role") or "user"),
+                text=str(payload.get("text") or ""),
+                active_topic=str(payload.get("activeTopic") or payload.get("active_topic") or ""),
+                turn_id=payload.get("turnId") or payload.get("turn_id"),
+                mood=payload.get("mood"),
+                active_language=payload.get("activeLanguage") or payload.get("active_language"),
+                active_register=payload.get("activeRegister") or payload.get("active_register"),
+                self_correction=payload.get("selfCorrection") or payload.get("self_correction"),
+            )
+            self.one_soul_state = self.continuity_engine.export_legacy_one_soul_dict()
+            return {
+                "type": "rpc_response",
+                "requestId": req_id,
+                "ok": True,
+                "outboundPacket": pkt,
+                "runtimeHeartbeat": self.get_runtime_heartbeat(),
+            }
+
+        if method == "sky/resolve_models":
+            api_key = str(payload.get("apiKey") or os.environ.get("GEMINI_API_KEY") or "")
+            lane = str(payload.get("lane") or "").strip().lower()
+            try:
+                if lane:
+                    cands = await asyncio.to_thread(self.model_resolver.resolve_lane, lane, api_key)
+                    return {
+                        "type": "rpc_response",
+                        "requestId": req_id,
+                        "ok": True,
+                        "lane": lane,
+                        "candidates": [c.to_dict() for c in cands],
+                    }
+                resolved = await asyncio.to_thread(self.model_resolver.resolve_all_lanes, api_key)
+                return {
+                    "type": "rpc_response",
+                    "requestId": req_id,
+                    "ok": True,
+                    "lanes": {k: [c.to_dict() for c in v] for k, v in resolved.items()},
+                }
+            except PcModelOfflineError as exc:
+                return {
+                    "type": "rpc_response",
+                    "requestId": req_id,
+                    "ok": False,
+                    "error": exc.reason,
+                    "message": str(exc),
+                }
 
         if method == "v6/clipboard_sync":
             raw_text = str(payload.get("text") or "")
@@ -1165,14 +1387,16 @@ class JarvisPcDaemonServer:
             return False
 
     def _handle_one_soul_sync(self, req_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
-        """Stores Android-pushed One-Soul state (3-language mode/register, mood, bond, vaults) and updates PTT pill."""
-        lang_mode = str(payload.get("languageMode") or self.one_soul_state.get("languageMode") or "auto")
-        active_reg = str(payload.get("activeRegister") or self.one_soul_state.get("activeRegister") or "HINGLISH")
-        mood_label = str(payload.get("moodLabel") or self.one_soul_state.get("moodLabel") or "Steady")
-        bond_stage = str(payload.get("bondStage") or self.one_soul_state.get("bondStage") or "COMPANION")
+        """Stores Android-pushed One-Soul state via PcContinuityEngine, updates PTT pill & atomic store."""
+        apply_res = self.continuity_engine.apply_inbound_android_sync(payload)
+        canonical = self.continuity_engine.export_legacy_one_soul_dict()
+        lang_mode = str(canonical.get("languageMode") or self.one_soul_state.get("languageMode") or "auto")
+        active_reg = str(canonical.get("activeRegister") or self.one_soul_state.get("activeRegister") or "HINGLISH")
+        mood_label = str(canonical.get("moodLabel") or self.one_soul_state.get("moodLabel") or "Steady")
+        bond_stage = str(canonical.get("bondStage") or self.one_soul_state.get("bondStage") or "COMPANION")
         self.one_soul_state = {
             **self.one_soul_state,
-            **payload,
+            **canonical,
             "languageMode": lang_mode,
             "activeRegister": active_reg,
             "moodLabel": mood_label,
@@ -1189,16 +1413,20 @@ class JarvisPcDaemonServer:
             "type": "one_soul_sync_ack",
             "requestId": req_id,
             "ok": True,
+            "applied": bool(apply_res.get("applied", True)),
+            "echoLoopPrevented": bool(apply_res.get("echoLoopPrevented", False)),
+            "revision": int(apply_res.get("revision") or canonical.get("revision") or 0),
             "oneSoulState": {
                 "languageMode": lang_mode,
                 "activeRegister": active_reg,
                 "moodLabel": mood_label,
                 "bondStage": bond_stage,
+                "bondScore": canonical.get("bondScore", 25),
             },
         }
 
     def _handle_delta_sync(self, req_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
-        """Idempotent UUID-based delta sync (re-sending the same eventIds never duplicates records)."""
+        """Idempotent UUID-based delta sync + bidirectional One-Soul continuity piggyback."""
         incoming_events = payload.get("events") or []
         applied = 0
         deduped = 0
@@ -1223,12 +1451,23 @@ class JarvisPcDaemonServer:
 
         one_soul = payload.get("oneSoul")
         if isinstance(one_soul, dict) and one_soul:
+            self.continuity_engine.apply_inbound_android_sync(one_soul)
+            canonical = self.continuity_engine.export_legacy_one_soul_dict()
             self.one_soul_state = {
                 **self.one_soul_state,
-                **one_soul,
+                **canonical,
                 "syncedAtMs": int(time.time() * 1000),
             }
+            self.ptt_overlay.apply_one_soul_state(
+                language_mode=str(canonical.get("languageMode") or "auto"),
+                active_register=str(canonical.get("activeRegister") or "HINGLISH"),
+                mood_label=str(canonical.get("moodLabel") or "Steady"),
+            )
             self._save_one_soul_state_atomically()
+
+        flushed_packets: List[Dict[str, Any]] = []
+        if self.continuity_engine.outbox_depth() > 0:
+            self.continuity_engine.drain_outbox_sync(lambda pkt: flushed_packets.append(pkt) or True)
 
         context_snap = self.context_sensor.inspect()
         shield_active = self.audio_shield.stats().get("shield_active", False)
@@ -1242,11 +1481,15 @@ class JarvisPcDaemonServer:
             "dedupedEvents": deduped,
             "syncedSkillsCount": len(self._synced_skills),
             "skills": list(self._synced_skills.values()),
+            "oneSoulSync": self.continuity_engine.export_canonical_one_soul_dict(),
+            "outboundFlushedCount": len(flushed_packets),
+            "outboundPackets": flushed_packets,
             "telemetry": {
-                "activeWindowTitle": self.exec_ctx.get_foreground_window_title(),
+                "activeWindowTitle": self.privacy_firewall.scrub_text(self.exec_ctx.get_foreground_window_title()).sanitized_text,
                 "osLabel": platform.system(),
                 "idleSeconds": round(context_snap.idle_seconds, 1),
                 "audioBusy": bool(shield_active or media_busy),
+                "runtimeHeartbeat": self.get_runtime_heartbeat(),
             },
         }
 

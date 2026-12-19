@@ -29,10 +29,12 @@ $InstallRoot = Join-Path $env:LOCALAPPDATA "JarvisPcDaemon"
 $AppDir      = Join-Path $InstallRoot "app"
 $HandlersDir = Join-Path $AppDir "handlers"
 $StudioDir   = Join-Path $AppDir "studio"
+$SkyDir      = Join-Path $AppDir "sky"
 $VenvDir     = Join-Path $InstallRoot ".venv"
 $TaskName    = "JARVIS_PC_Daemon"
 
 $DaemonFiles = @(
+    "__init__.py",
     "jarvis_pc_daemon.py",
     "kill_switch.py",
     "ptt_overlay.py",
@@ -42,6 +44,13 @@ $DaemonFiles = @(
     "smart_clipboard.py",
     "health_guardian.py",
     "requirements.txt",
+    "requirements_sky.txt",
+    "sky/__init__.py",
+    "sky/protocols.py",
+    "sky/pc_privacy_firewall.py",
+    "sky/pc_model_resolver.py",
+    "sky/uia_engine.py",
+    "sky/continuity_engine.py",
     "handlers/__init__.py",
     "handlers/base.py",
     "handlers/window_desktop.py",
@@ -124,6 +133,7 @@ function Ensure-Python311 {
 function Copy-OrDownloadDaemonFiles {
     New-Item -ItemType Directory -Path $HandlersDir -Force | Out-Null
     New-Item -ItemType Directory -Path $StudioDir -Force | Out-Null
+    New-Item -ItemType Directory -Path $SkyDir -Force | Out-Null
     $baseTrim = $SourceBaseUrl.TrimEnd("/")
 
     foreach ($rel in $DaemonFiles) {
@@ -244,11 +254,15 @@ if ($Repair -or -not (Test-Path (Join-Path $VenvDir "Scripts\python.exe"))) {
 $venvPython  = Join-Path $VenvDir "Scripts\python.exe"
 $venvPythonw = Join-Path $VenvDir "Scripts\pythonw.exe"
 $reqPath     = Join-Path $AppDir "requirements.txt"
+$reqSkyPath  = Join-Path $AppDir "requirements_sky.txt"
 $daemonPath  = Join-Path $AppDir "jarvis_pc_daemon.py"
 
 Write-Host "[INFO] Installing pinned Python dependencies..." -ForegroundColor Cyan
 & $venvPython -m pip install --upgrade pip --quiet
-& $venvPython -m pip install -r $reqPath --quiet
+& $venvPython -m pip install --prefer-binary -r $reqPath --quiet
+if (Test-Path $reqSkyPath) {
+    & $venvPython -m pip install --prefer-binary -r $reqSkyPath --quiet
+}
 
 # 4. Initialize ECDSA P-256 cert, SPKI certPin, 256-bit token & verify 108/108 handlers
 $pairArgs = @($daemonPath, "--data-dir", $InstallRoot, "--port", "$WssPort", "--init-pair")

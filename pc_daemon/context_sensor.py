@@ -20,6 +20,11 @@ from dataclasses import dataclass
 import sys
 from typing import Dict, Optional, Protocol
 
+try:
+    from sky.pc_privacy_firewall import PcPrivacyFirewall
+except ImportError:
+    from pc_daemon.sky.pc_privacy_firewall import PcPrivacyFirewall
+
 
 SENSITIVE_PROCESSES = frozenset(
     {
@@ -144,15 +149,42 @@ class DefaultContextSensorAdapter:
 
 
 class PcContextSensor:
-    """Evaluates high-level PC activity category while enforcing strict 0-byte privacy blocks."""
+    """Evaluates high-level PC activity category while enforcing strict 0-byte 4-layer privacy firewall blocks."""
 
     def __init__(
         self,
         adapter: Optional[ContextSensorAdapter] = None,
         idle_threshold_sec: float = 180.0,
+        firewall: Optional[PcPrivacyFirewall] = None,
     ) -> None:
         self._adapter: ContextSensorAdapter = adapter or DefaultContextSensorAdapter()
         self.idle_threshold_sec = float(idle_threshold_sec)
+        self.firewall: PcPrivacyFirewall = firewall or PcPrivacyFirewall()
+        self._sensor_redactions: int = 0
+        self._sensor_blocks: int = 0
+
+    @property
+    def redactions_count(self) -> int:
+        return self._sensor_redactions + self.firewall.redactions_count
+
+    @property
+    def blocks_count(self) -> int:
+        return self._sensor_blocks + self.firewall.blocks_count
+
+    def stats(self) -> Dict[str, int]:
+        return {
+            "blocksCount": self.blocks_count,
+            "redactionsCount": self.redactions_count,
+            "sensorBlocksCount": self._sensor_blocks,
+            "sensorRedactionsCount": self._sensor_redactions,
+        }
+
+    def scrub_snippet(self, text: str) -> str:
+        """Applies Layer 3 deep secret scrubbing to any optional text snippet before context projection."""
+        dec = self.firewall.scrub_text(text)
+        if dec.redactions_count > 0:
+            self._sensor_redactions += dec.redactions_count
+        return dec.sanitized_text
 
     def inspect(self, raw: Optional[RawDesktopContext] = None) -> SafePcContextSnapshot:
         sample = raw if raw is not None else self._adapter.sample_raw_context()
@@ -160,23 +192,36 @@ class PcContextSensor:
         title = (sample.window_title or "").strip()
         lower_title = title.lower()
 
-        # Hard-block privacy checks BEFORE capturing or summarizing any bytes
-        if sample.is_uac_or_secure_desktop:
-            return SafePcContextSnapshot("PRIVACY_BLOCKED", True, "uac_or_secure_desktop", 0, "", sample.idle_seconds)
-        if sample.is_password_field_focused:
-            return SafePcContextSnapshot("PRIVACY_BLOCKED", True, "password_field_focused", 0, "", sample.idle_seconds)
+        # Hard-block privacy checks BEFORE capturing or summarizing any bytes (4-layer firewall + sensor guards)
+        fw_dec = self.firewall.evaluate_context(
+            process_name=proc,
+            window_title=title,
+            is_password_focused=sample.is_password_field_focused,
+            is_uac_or_secure_desktop=sample.is_uac_or_secure_desktop,
+        )
+        if not fw_dec.allowed:
+            self._sensor_blocks += 1
+            return SafePcContextSnapshot("PRIVACY_BLOCKED", True, fw_dec.blocked_reason, 0, "", sample.idle_seconds)
+
+        if fw_dec.redactions_count > 0:
+            self._sensor_redactions += fw_dec.redactions_count
+
         if proc in SENSITIVE_PROCESSES:
+            self._sensor_blocks += 1
             return SafePcContextSnapshot("PRIVACY_BLOCKED", True, f"sensitive_process:{proc}", 0, "", sample.idle_seconds)
         for kw in SENSITIVE_TITLE_KEYWORDS:
             if kw in lower_title:
+                self._sensor_blocks += 1
                 return SafePcContextSnapshot("PRIVACY_BLOCKED", True, f"sensitive_window:{kw}", 0, "", sample.idle_seconds)
 
         if sample.idle_seconds >= self.idle_threshold_sec:
             return SafePcContextSnapshot("IDLE", False, "", 0, "Idle", sample.idle_seconds)
 
-        category = self._classify_non_sensitive(proc, lower_title)
+        sanitized_lower = (fw_dec.sanitized_text or lower_title).lower()
+        category = self._classify_non_sensitive(proc, sanitized_lower)
         # Emit ONLY a coarse application label — never raw private document content
-        safe_label = proc.removesuffix(".exe").title() if proc else category.title()
+        raw_label = proc.removesuffix(".exe").title() if proc else category.title()
+        safe_label = self.firewall.scrub_text(raw_label).sanitized_text
         return SafePcContextSnapshot(
             category=category,
             privacy_blocked=False,
