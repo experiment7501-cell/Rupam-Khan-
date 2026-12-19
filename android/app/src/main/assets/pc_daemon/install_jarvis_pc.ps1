@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  JARVIS V6 Ultimate — Zero-Touch Direct Local E2EE PC Daemon 1-Command Windows Auto-Installer.
+  JARVIS V6 Ultimate - Zero-Touch Direct Local E2EE PC Daemon 1-Command Windows Auto-Installer.
 .DESCRIPTION
   Installs Python 3.11+ (if missing), provisions an isolated .venv under %LOCALAPPDATA%\JarvisPcDaemon,
   downloads or copies ALL modular V5.6 + V6 daemon files (jarvis_pc_daemon.py, kill_switch.py,
@@ -51,6 +51,9 @@ $DaemonFiles = @(
     "sky/pc_model_resolver.py",
     "sky/uia_engine.py",
     "sky/continuity_engine.py",
+    "sky/vision_som_engine.py",
+    "sky/hotkey_hub.py",
+    "sky/floating_overlay.py",
     "handlers/__init__.py",
     "handlers/base.py",
     "handlers/window_desktop.py",
@@ -74,8 +77,8 @@ $DaemonFiles = @(
 function Write-Banner {
     Write-Host ""
     Write-Host "========================================================================" -ForegroundColor Cyan
-    Write-Host "  JARVIS V7 Studio — Zero-Touch Local E2EE PC Tunnel (113 Capabilities) " -ForegroundColor Cyan
-    Write-Host "  100% Direct Local LAN (Wi-Fi / Hotspot) · TLS 1.3 SPKI Pinned WSS    " -ForegroundColor DarkCyan
+    Write-Host "  JARVIS V7 Studio - Zero-Touch Local E2EE PC Tunnel (113 Capabilities) " -ForegroundColor Cyan
+    Write-Host "  100% Direct Local LAN (Wi-Fi / Hotspot) | TLS 1.3 SPKI Pinned WSS    " -ForegroundColor DarkCyan
     Write-Host "========================================================================" -ForegroundColor Cyan
 }
 
@@ -231,7 +234,7 @@ if ($DryRun) {
     Write-Host "[DRY-RUN] Bundled Files  : $($DaemonFiles.Count) files"
     Write-Host "[DRY-RUN] Ports          : WSS TCP/$WssPort, UDP/$UdpPort (LocalSubnet only)"
     Write-Host "[DRY-RUN] Scheduled Task : $TaskName (pythonw.exe, AtLogOn + Wake Event ID 1)"
-    Write-Host "[DRY-RUN] PASS — Zero system modifications performed." -ForegroundColor Green
+    Write-Host "[DRY-RUN] PASS - Zero system modifications performed." -ForegroundColor Green
     exit 0
 }
 
@@ -282,7 +285,7 @@ Register-SilentBackgroundTask -PythonwExe $venvPythonw -DaemonScript $daemonPath
 # 6. Print Manual Pairing Fallback (BOTH full certPin AND 1-line jarvis-pair://v1?...) + ASCII QR
 Write-Host ""
 Write-Host "========================================================================" -ForegroundColor Green
-Write-Host "  JARVIS PC DAEMON IS LIVE (SILENT BACKGROUND · $($pairInfo.capabilitiesCount) CAPABILITIES)" -ForegroundColor Green
+Write-Host "  JARVIS PC DAEMON IS LIVE (SILENT BACKGROUND | $($pairInfo.capabilitiesCount) CAPABILITIES)" -ForegroundColor Green
 Write-Host "  EMERGENCY KILL-SWITCH: Tap [Esc x2] or Slam Mouse Top-Left Corner     " -ForegroundColor Yellow
 Write-Host "========================================================================" -ForegroundColor Green
 Write-Host "  Scan this QR code in Android JARVIS -> Settings -> Connect PC:" -ForegroundColor White

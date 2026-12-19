@@ -61,11 +61,17 @@ from health_guardian import PcHealthGuardian
 from kill_switch import KillSwitchController, KillSwitchEvent
 from ptt_overlay import PttOverlayController
 from sky import (
+    AbortToken,
+    FloatingSkyOverlay,
+    GlobalHotkeyHub,
     PcContinuityEngine,
     PcGeminiModelResolver,
     PcModelOfflineError,
     PcPrivacyFirewall,
+    Rect,
+    VisionSomEngine,
     WindowsUiaEngine,
+    ZeroCopyTransformService,
 )
 from smart_clipboard import SmartClipboardGuard
 
@@ -684,6 +690,11 @@ class JarvisPcDaemonServer:
         model_resolver: Optional[PcGeminiModelResolver] = None,
         uia_engine: Optional[WindowsUiaEngine] = None,
         continuity_engine: Optional[PcContinuityEngine] = None,
+        abort_token: Optional[AbortToken] = None,
+        vision_engine: Optional[VisionSomEngine] = None,
+        hotkey_hub: Optional[GlobalHotkeyHub] = None,
+        floating_overlay: Optional[FloatingSkyOverlay] = None,
+        transform_service: Optional[ZeroCopyTransformService] = None,
     ) -> None:
         self.config = dict(config)
         self.host = host
@@ -744,6 +755,36 @@ class JarvisPcDaemonServer:
         self.actual_wss_port: int = self.wss_port
         self.actual_udp_port: int = self.udp_port
 
+        # V7.5 Sky-Mode Wave 2 Runtime Stack (shared AbortToken, 1 keyboard hook, queue Tk thread)
+        self.abort_token: AbortToken = abort_token or AbortToken()
+        self.vision_engine: VisionSomEngine = vision_engine or VisionSomEngine(
+            firewall=self.privacy_firewall,
+            model_resolver=self.model_resolver,
+            abort_token=self.abort_token,
+        )
+        self.floating_overlay: FloatingSkyOverlay = floating_overlay or FloatingSkyOverlay(
+            continuity_engine=self.continuity_engine,
+            firewall=self.privacy_firewall,
+            abort_token=self.abort_token,
+        )
+        self.transform_service: ZeroCopyTransformService = transform_service or ZeroCopyTransformService(
+            overlay=self.floating_overlay,
+            firewall=self.privacy_firewall,
+            model_resolver=self.model_resolver,
+            continuity_engine=self.continuity_engine,
+            uia_backend=getattr(self.uia_engine, "backend", None),
+            abort_token=self.abort_token,
+        )
+        self.hotkey_hub: GlobalHotkeyHub = hotkey_hub or GlobalHotkeyHub(
+            abort_token=self.abort_token,
+        )
+        self._sky_router_commands_dispatched: int = 0
+        self._sky_wave2_started: bool = False
+        self.hotkey_hub.add_summon_listener(self._on_sky_summon_from_hotkey)
+        self.hotkey_hub.set_overlay_dismiss_callback(lambda: self.floating_overlay.hide(reason="ESC_DOUBLE_TAP"))
+        self.hotkey_hub.set_timeline_kill_callback(self._on_sky_kill_switch_timeline)
+        self.hotkey_hub.add_kill_listener(lambda rsn: self.kill_switch.trigger_remote_kill(reason=rsn))
+
         self.kill_switch.set_on_triggered(self._on_kill_switch_triggered_sync)
 
     def build_tls_context(self) -> ssl.SSLContext:
@@ -755,7 +796,14 @@ class JarvisPcDaemonServer:
 
     async def start(self) -> None:
         self._loop = asyncio.get_running_loop()
-        self.kill_switch.start(install_os_hooks=self.install_os_hooks)
+        self.floating_overlay.start()
+        self.hotkey_hub.start(loop=self._loop)
+        # Consolidate keyboard hooks inside GlobalHotkeyHub; KillSwitch keeps mouse safety hooks on Windows!
+        self.kill_switch.start(
+            install_os_hooks=self.install_os_hooks,
+            install_keyboard_hook=not self.hotkey_hub.is_running,
+        )
+        self._sky_wave2_started = True
         tls_ctx = self.build_tls_context()
 
         if websockets is not None:
@@ -819,6 +867,9 @@ class JarvisPcDaemonServer:
             self._stdlib_server.close()
             await self._stdlib_server.wait_closed()
             self._stdlib_server = None
+        self._sky_wave2_started = False
+        self.hotkey_hub.stop()
+        self.floating_overlay.stop()
         self.uia_engine.stop()
         self.kill_switch.stop()
 
@@ -842,6 +893,75 @@ class JarvisPcDaemonServer:
             "echo_loops_prevented": int(c_stats["echo_loops_prevented"]),
             "live_continuity_hydrated": bool(c_stats["live_continuity_hydrated"]),
         }
+
+    def get_wave2_heartbeat(self) -> Dict[str, Any]:
+        """Returns all 17 exact live atomic Wave 2 Sky-Mode runtime telemetry counters."""
+        v_stats = self.vision_engine.stats()
+        h_stats = self.hotkey_hub.stats()
+        t_stats = self.transform_service.stats()
+        overlay_alive = bool(self.floating_overlay.is_alive())
+        hk_running = bool(h_stats["hotkey_hub_running"])
+        return {
+            "sky_wave2_ready": bool(self._sky_wave2_started and overlay_alive and hk_running),
+            "vision_som_calls": int(v_stats["vision_som_calls"]),
+            "vision_som_firewall_aborts": int(v_stats["vision_som_firewall_aborts"]),
+            "vision_som_delta_verified": int(v_stats["vision_som_delta_verified"]),
+            "hotkey_hub_running": hk_running,
+            "hotkey_ctrl_space_count": int(h_stats["hotkey_ctrl_space_count"]),
+            "hotkey_kill_switch_count": int(h_stats["hotkey_kill_switch_count"]),
+            "hotkey_stale_modifier_resets": int(h_stats["hotkey_stale_modifier_resets"]),
+            "overlay_thread_alive": overlay_alive,
+            "zero_copy_uia_transforms": int(t_stats["zero_copy_uia_transforms"]),
+            "zero_copy_clipboard_fallbacks": int(t_stats["zero_copy_clipboard_fallbacks"]),
+            "clipboard_retry_recoveries": int(t_stats["clipboard_retry_recoveries"]),
+            "clipboard_restore_failures": int(t_stats["clipboard_restore_failures"]),
+            "wrong_window_paste_prevented": int(t_stats["wrong_window_paste_prevented"]),
+            "approval_timeouts_count": int(self.floating_overlay.approval_timeouts_count),
+            "undo_actions_completed": int(t_stats["undo_actions_completed"]),
+            "sky_router_commands_dispatched": int(self._sky_router_commands_dispatched),
+        }
+
+    def get_combined_sky_heartbeat(self) -> Dict[str, Any]:
+        combined = dict(self.get_runtime_heartbeat())
+        combined.update(self.get_wave2_heartbeat())
+        return combined
+
+    def _on_sky_summon_from_hotkey(self) -> None:
+        hud_ctx = self.continuity_engine.build_sky_hud_context()
+        self.floating_overlay.show(action_kind="summon", hud_context=hud_ctx)
+
+    async def _on_sky_kill_switch_timeline(self, reason: str) -> None:
+        await self._emit_wave2_pc_action(
+            summary=f"kill_switch_triggered ({reason})",
+            code_name="kill_switch_triggered",
+            status="aborted",
+            flush_now=True,
+        )
+
+    async def _emit_wave2_pc_action(
+        self,
+        summary: str,
+        code_name: str,
+        status: str = "ok",
+        capability_id: str = "sky_wave2",
+        flush_now: bool = False,
+    ) -> Dict[str, Any]:
+        """
+        Records a firewall-scrubbed Wave 2 `pc_action` event into the Unified Timeline while
+        STRICTLY preserving `bond_stage`, `bond_score`, `roast_tolerance`, `neuro_state`, and
+        `living_vaults`. Queues for ordered post-reply push on `supportsPush` clients so RPC
+        responses are never interleaved behind unsolicited `one_soul_sync` frames.
+        """
+        pkt = self.continuity_engine.record_pc_action(
+            summary=summary,
+            capability_id=capability_id,
+            code_name=code_name,
+            status=status,
+        )
+        self.one_soul_state = self.continuity_engine.export_legacy_one_soul_dict()
+        if flush_now and self._push_clients:
+            await self._flush_continuity_outbox_to_clients(target_clients=list(self._push_clients))
+        return pkt
 
     async def _flush_continuity_outbox_to_clients(self, target_clients: Optional[Sequence[Any]] = None) -> int:
         clients = list(target_clients) if target_clients is not None else list(self._push_clients)
@@ -1218,6 +1338,7 @@ class JarvisPcDaemonServer:
                 "deadManSwitch": self.dead_man_switch.status(),
                 "oneSoulState": dict(self.one_soul_state),
                 "runtimeHeartbeat": self.get_runtime_heartbeat(),
+                "skyWave2Heartbeat": self.get_wave2_heartbeat(),
                 "skyWave1": {
                     "uiaEngine": self.uia_engine.stats(),
                     "privacyFirewall": self.privacy_firewall.stats(),
@@ -1256,6 +1377,7 @@ class JarvisPcDaemonServer:
                 "requestId": req_id,
                 "ok": True,
                 "runtimeHeartbeat": self.get_runtime_heartbeat(),
+                "skyWave2Heartbeat": self.get_wave2_heartbeat(),
             }
 
         if method == "sky/uia_inspect":
@@ -1333,6 +1455,176 @@ class JarvisPcDaemonServer:
                     "message": str(exc),
                 }
 
+        # ------------------------------------------------------------------
+        # V7.5 Sky-Mode Wave 2 Live Command-Router RPCs
+        # ------------------------------------------------------------------
+
+        if method == "sky_health_heartbeat":
+            self._sky_router_commands_dispatched += 1
+            self.dead_man_switch.record_heartbeat()
+            combined = self.get_combined_sky_heartbeat()
+            return {
+                "type": "rpc_response",
+                "requestId": req_id,
+                "ok": True,
+                "heartbeat": combined,
+                "runtimeHeartbeat": self.get_runtime_heartbeat(),
+                "skyWave2Heartbeat": self.get_wave2_heartbeat(),
+            }
+
+        if method == "sky_zero_copy_transform":
+            self._sky_router_commands_dispatched += 1
+            self.abort_token.reset()
+            api_key = str(payload.get("apiKey") or os.environ.get("GEMINI_API_KEY") or "")
+            raw_hwnd = payload.get("hwnd")
+            raw_node = payload.get("nodeId") or payload.get("targetNodeId")
+            tr = await asyncio.to_thread(
+                self.transform_service.transform_inline,
+                instruction=str(payload.get("instruction") or "Polish cleanly"),
+                api_key=api_key,
+                hwnd=int(raw_hwnd) if raw_hwnd is not None else None,
+                window_title=str(payload.get("windowTitle") or ""),
+                process_name=str(payload.get("processName") or ""),
+                url=str(payload.get("url") or ""),
+                selected_text=payload.get("selectedText"),
+                target_node_id=int(raw_node) if raw_node is not None else None,
+                allow_clipboard_fallback=bool(payload.get("allowClipboardFallback", True)),
+            )
+            pkt = await self._emit_wave2_pc_action(
+                summary=f"Zero-copy transform ({tr.method_used or 'blocked'}): {tr.hud_message or tr.error}",
+                code_name="sky_zero_copy_transform",
+                status="ok" if tr.ok else "blocked",
+            )
+            out = tr.to_dict()
+            out["type"] = "rpc_response"
+            out["requestId"] = req_id
+            out["oneSoulSync"] = pkt
+            out["skyWave2Heartbeat"] = self.get_wave2_heartbeat()
+            return out
+
+        if method == "sky_vision_fallback":
+            self._sky_router_commands_dispatched += 1
+            self.abort_token.reset()
+            api_key = str(payload.get("apiKey") or os.environ.get("GEMINI_API_KEY") or "")
+            raw_rect = payload.get("captureRect") or {}
+            cap_rect = Rect(
+                x=int(raw_rect.get("x", 0)),
+                y=int(raw_rect.get("y", 0)),
+                width=max(1, int(raw_rect.get("width", 1280))),
+                height=max(1, int(raw_rect.get("height", 720))),
+            )
+            vr = await asyncio.to_thread(
+                self.vision_engine.execute_fallback,
+                hwnd=int(payload.get("hwnd") or 0),
+                window_title=str(payload.get("windowTitle") or ""),
+                process_name=str(payload.get("processName") or ""),
+                capture_rect=cap_rect,
+                goal=str(payload.get("goal") or "Locate target control"),
+                api_key=api_key,
+                step_id=str(payload.get("stepId") or ""),
+                url=str(payload.get("url") or ""),
+                consecutive_invoke_failures=int(payload.get("consecutiveInvokeFailures") or 0),
+                force_trigger=bool(payload.get("forceTrigger", False)),
+                perform_click=bool(payload.get("performClick", True)),
+                capture_rect_is_logical=bool(payload.get("captureRectIsLogical", False)),
+            )
+            pkt = await self._emit_wave2_pc_action(
+                summary=f"Vision SoM fallback ({vr.mapped_x},{vr.mapped_y}): {vr.description or vr.error}",
+                code_name="sky_vision_fallback",
+                status="ok" if vr.ok else "blocked",
+            )
+            out = vr.to_dict()
+            out["type"] = "rpc_response"
+            out["requestId"] = req_id
+            out["oneSoulSync"] = pkt
+            out["skyWave2Heartbeat"] = self.get_wave2_heartbeat()
+            return out
+
+        if method == "sky_overlay_command":
+            self._sky_router_commands_dispatched += 1
+            action = str(payload.get("action") or "show").strip().lower()
+            if action == "show":
+                raw_rect = payload.get("rect")
+                snap_rect = (
+                    Rect(
+                        x=int(raw_rect.get("x", 0)),
+                        y=int(raw_rect.get("y", 0)),
+                        width=max(1, int(raw_rect.get("width", 1280))),
+                        height=max(1, int(raw_rect.get("height", 720))),
+                    )
+                    if isinstance(raw_rect, dict)
+                    else None
+                )
+                snap = self.floating_overlay.snapshot_target_window(
+                    hwnd=int(payload["hwnd"]) if payload.get("hwnd") is not None else None,
+                    window_title=str(payload.get("windowTitle") or ""),
+                    process_name=str(payload.get("processName") or ""),
+                    rect=snap_rect,
+                    selected_text=str(payload.get("selectedText") or ""),
+                    url=str(payload.get("url") or ""),
+                )
+                hud_ctx = self.continuity_engine.build_sky_hud_context()
+                hud_payload = self.floating_overlay.show(
+                    target_snapshot=snap,
+                    message=str(payload.get("message") or ""),
+                    action_kind=str(payload.get("actionKind") or "summon"),
+                    hud_context=hud_ctx,
+                )
+                return {
+                    "type": "rpc_response",
+                    "requestId": req_id,
+                    "ok": True,
+                    "action": action,
+                    "hudPayload": hud_payload,
+                }
+            if action == "hide":
+                self.floating_overlay.hide(reason=str(payload.get("reason") or "rpc_hide"))
+                return {"type": "rpc_response", "requestId": req_id, "ok": True, "action": action}
+            if action == "update":
+                self.floating_overlay.update_hud(
+                    message=str(payload.get("message") or ""),
+                    status=str(payload.get("status") or "info"),
+                )
+                return {"type": "rpc_response", "requestId": req_id, "ok": True, "action": action}
+            if action == "resolve_approval":
+                resolved = self.floating_overlay.resolve_pending_approval(str(payload.get("decision") or "CANCELLED"))
+                return {"type": "rpc_response", "requestId": req_id, "ok": True, "resolved": resolved}
+            if action == "request_approval":
+                # Strictly non-blocking on asyncio event loop via asyncio.wrap_future!
+                timeout_s = float(payload.get("timeoutSec", 30.0))
+                fut = self.floating_overlay.request_approval(
+                    prompt=str(payload.get("prompt") or "Confirm Tier C action?"),
+                    timeout_sec=timeout_s,
+                )
+                decision = await asyncio.wrap_future(fut)
+                return {
+                    "type": "rpc_response",
+                    "requestId": req_id,
+                    "ok": True,
+                    "action": action,
+                    "decision": decision,
+                }
+            return {
+                "type": "rpc_response",
+                "requestId": req_id,
+                "ok": False,
+                "error": f"UNKNOWN_OVERLAY_ACTION:{action}",
+            }
+
+        if method == "sky_undo_last":
+            self._sky_router_commands_dispatched += 1
+            undo_res = await asyncio.to_thread(self.transform_service.undo_last)
+            pkt = await self._emit_wave2_pc_action(
+                summary=f"Undo last action: {undo_res.get('methodUsed') or undo_res.get('error')}",
+                code_name="sky_undo_last",
+                status="ok" if undo_res.get("ok") else "skipped",
+            )
+            undo_res["type"] = "rpc_response"
+            undo_res["requestId"] = req_id
+            undo_res["oneSoulSync"] = pkt
+            undo_res["skyWave2Heartbeat"] = self.get_wave2_heartbeat()
+            return undo_res
+
         if method == "v6/clipboard_sync":
             raw_text = str(payload.get("text") or "")
             outcome = self.smart_clipboard.accept_inbound(raw_text, source="android")
@@ -1393,7 +1685,10 @@ class JarvisPcDaemonServer:
         lang_mode = str(canonical.get("languageMode") or self.one_soul_state.get("languageMode") or "auto")
         active_reg = str(canonical.get("activeRegister") or self.one_soul_state.get("activeRegister") or "HINGLISH")
         mood_label = str(canonical.get("moodLabel") or self.one_soul_state.get("moodLabel") or "Steady")
-        bond_stage = str(canonical.get("bondStage") or self.one_soul_state.get("bondStage") or "COMPANION")
+        raw_bond_stage = canonical.get("bondStage")
+        if raw_bond_stage in (None, ""):
+            raw_bond_stage = self.one_soul_state.get("bondStage", "COMPANION")
+        bond_stage = raw_bond_stage  # Preserve int (e.g. 5) or str (e.g. "BEST_FRIEND") verbatim
         self.one_soul_state = {
             **self.one_soul_state,
             **canonical,

@@ -311,3 +311,208 @@ class BrowserCdpBackend(Protocol):
 class ListModelsTransport(Protocol):
     def fetch_models(self, api_key: str, api_version: str) -> List[Dict[str, Any]]:
         ...
+
+
+# ==============================================================================
+# Wave 2 Protocols & Shared Thread-Safe Primitives
+# ==============================================================================
+
+import threading as _threading
+import time as _time
+
+
+class AbortToken:
+    """
+    Thread-safe cancellation & generation token shared across UIA, Vision SoM,
+    Zero-Copy Transform, Hotkey Hub, and Tier C Overlay Approval waits.
+    """
+
+    def __init__(self) -> None:
+        self._lock = _threading.RLock()
+        self._generation: int = 0
+        self._reason: str = ""
+        self._cancelled_event = _threading.Event()
+        self._listeners: List[Any] = []
+
+    @property
+    def generation(self) -> int:
+        with self._lock:
+            return self._generation
+
+    @property
+    def last_reason(self) -> str:
+        with self._lock:
+            return self._reason
+
+    def snapshot_generation(self) -> int:
+        with self._lock:
+            return self._generation
+
+    def is_cancelled(self, since_generation: Optional[int] = None) -> bool:
+        with self._lock:
+            if since_generation is None:
+                return self._cancelled_event.is_set()
+            return self._generation != int(since_generation)
+
+    def cancel(self, reason: str = "ESC_DOUBLE_TAP") -> int:
+        with self._lock:
+            self._generation += 1
+            self._reason = str(reason or "CANCELLED")
+            self._cancelled_event.set()
+            gen = self._generation
+            cbs = list(self._listeners)
+        for cb in cbs:
+            try:
+                cb(gen, self._reason)
+            except Exception:
+                pass
+        return gen
+
+    def reset(self) -> int:
+        with self._lock:
+            self._cancelled_event.clear()
+            self._reason = ""
+            return self._generation
+
+    def add_cancel_listener(self, cb: Any) -> None:
+        with self._lock:
+            if cb not in self._listeners:
+                self._listeners.append(cb)
+
+    def remove_cancel_listener(self, cb: Any) -> None:
+        with self._lock:
+            self._listeners = [x for x in self._listeners if x is not cb]
+
+
+@dataclass(frozen=True)
+class HotkeyEvent:
+    kind: str  # "press" | "release"
+    key: str   # normalized key name e.g. "ctrl", "alt", "shift", "space", "esc"
+    timestamp: float = field(default_factory=_time.monotonic)
+    injected: bool = False
+
+
+@runtime_checkable
+class HotkeyBackend(Protocol):
+    def start(self, on_event: Any) -> bool:
+        ...
+
+    def stop(self) -> None:
+        ...
+
+    def is_running(self) -> bool:
+        ...
+
+
+@dataclass(frozen=True)
+class OverlayWorkArea:
+    monitor_id: str
+    work_rect: Rect
+    dpi_x: int = 96
+    dpi_y: int = 96
+    is_primary: bool = False
+
+    @property
+    def scale_x(self) -> float:
+        return max(0.5, float(self.dpi_x) / 96.0)
+
+    @property
+    def scale_y(self) -> float:
+        return max(0.5, float(self.dpi_y) / 96.0)
+
+
+@dataclass(frozen=True)
+class WindowSnapshot:
+    hwnd: int
+    window_title: str = ""
+    process_name: str = ""
+    rect: Rect = field(default_factory=lambda: Rect(0, 0, 1920, 1080))
+    selected_text: str = ""
+    focused_node_id: Optional[int] = None
+    url: str = ""
+    captured_at_ms: int = 0
+
+
+@runtime_checkable
+class OverlayWindowBackend(Protocol):
+    def apply_non_activating_styles(self, hwnd: int) -> int:
+        """Applies WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW and returns applied exStyle bitmask."""
+        ...
+
+    def get_active_hwnd(self) -> int:
+        ...
+
+    def is_window_valid(self, hwnd: int) -> bool:
+        ...
+
+    def get_monitor_work_area(self, hwnd: int) -> OverlayWorkArea:
+        ...
+
+    def render_hud(self, payload: Dict[str, Any], x: int, y: int, width: int, height: int) -> None:
+        ...
+
+    def hide_hud(self) -> None:
+        ...
+
+
+@dataclass(frozen=True)
+class ClipboardSnapshot:
+    has_text: bool
+    unicode_text: str = ""
+    sequence_number: int = 0
+    format_name: str = "CF_UNICODETEXT"  # "CF_UNICODETEXT" | "EMPTY" | "NON_TEXT"
+    raw_opaque: Optional[bytes] = None
+
+
+@runtime_checkable
+class ResilientClipboardBackend(Protocol):
+    def open_clipboard(self) -> bool:
+        ...
+
+    def close_clipboard(self) -> None:
+        ...
+
+    def get_sequence_number(self) -> int:
+        ...
+
+    def read_snapshot(self) -> ClipboardSnapshot:
+        """Must be called while clipboard is open (returns Unicode text or EMPTY/NON_TEXT state)."""
+        ...
+
+    def write_unicode_text(self, text: str) -> bool:
+        """Must be called while clipboard is open (CF_UNICODETEXT lossless write)."""
+        ...
+
+    def restore_snapshot(self, snapshot: ClipboardSnapshot) -> bool:
+        """Must be called while clipboard is open."""
+        ...
+
+
+@runtime_checkable
+class VisionModelTransport(Protocol):
+    def generate_content(
+        self,
+        api_key: str,
+        api_version: str,
+        model_id: str,
+        prompt: str,
+        image_bytes: Optional[bytes] = None,
+        image_mime: str = "image/png",
+        system_instruction: str = "",
+        timeout_sec: float = 15.0,
+    ) -> str:
+        ...
+
+
+@dataclass(frozen=True)
+class UndoEntry:
+    entry_id: str
+    hwnd: int
+    window_title: str
+    previous_text: str
+    new_text: str
+    method_used: str  # "uia" | "clipboard"
+    created_at_mono: float
+    created_at_ms: int
+    target_node_id: Optional[int] = None
+

@@ -957,5 +957,663 @@ class TestJarvisV75SkyWave1AndContinuity(unittest.TestCase):
                 self.assertEqual(src_bytes, dst_bytes, f"Mirror drift in {rel}")
 
 
+# ==============================================================================
+# Wave 2 Deterministic Fake Adapters & Gates 6–9
+# (Wave 1 Gates 1–5 above remain 100% untouched!)
+# ==============================================================================
+
+from sky import (
+    AbortToken,
+    ClipboardSnapshot,
+    FloatingSkyOverlay,
+    GlobalHotkeyHub,
+    HotkeyEvent,
+    OverlayWorkArea,
+    SKY_EX_STYLE_MASK,
+    VisionSomEngine,
+    WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST,
+    ZeroCopyTransformService,
+    build_sky_feedback_message,
+    clamp_overlay_to_work_area,
+    map_som_to_physical_point,
+    normalize_hurt_score,
+    sanitize_raw_inline_output,
+)
+
+
+class _FakeVisionTransport:
+    def __init__(self, reply_text: str) -> None:
+        self.reply_text = reply_text
+        self.calls: list[dict] = []
+
+    def generate_content(
+        self,
+        api_key: str,
+        api_version: str,
+        model_id: str,
+        prompt: str,
+        image_bytes=None,
+        image_mime: str = "image/png",
+        system_instruction: str = "",
+        timeout_sec: float = 15.0,
+    ) -> str:
+        self.calls.append(
+            {
+                "api_version": api_version,
+                "model_id": model_id,
+                "prompt": prompt,
+                "image_bytes": image_bytes,
+                "system_instruction": system_instruction,
+            }
+        )
+        return self.reply_text
+
+
+class _FakeScreenCapture:
+    def __init__(self, before_rgba: bytes, after_rgba: bytes, width: int, height: int) -> None:
+        self.before_rgba = before_rgba
+        self.after_rgba = after_rgba
+        self.width = width
+        self.height = height
+        self.captures = 0
+
+    def capture_rect_rgba(self, rect=None):
+        self.captures += 1
+        data = self.before_rgba if self.captures == 1 else self.after_rgba
+        return (data, self.width, self.height)
+
+
+class _FakeInputBackend:
+    def __init__(self) -> None:
+        self.clicks: list[tuple[int, int]] = []
+        self.hotkeys: list[tuple[str, ...]] = []
+        self.on_hotkey_cb = None
+
+    def click(self, x: int, y: int) -> bool:
+        self.clicks.append((x, y))
+        return True
+
+    def type_text(self, text: str) -> bool:
+        return True
+
+    def send_hotkey(self, keys) -> bool:
+        kt = tuple(keys)
+        self.hotkeys.append(kt)
+        if self.on_hotkey_cb is not None:
+            self.on_hotkey_cb(kt)
+        return True
+
+
+class _FakeOverlayBackend:
+    def __init__(self, active_hwnd: int = 404, work_area: Optional[OverlayWorkArea] = None) -> None:
+        self.active_hwnd = active_hwnd
+        self.valid_hwnds = {active_hwnd, 505}
+        self.work_area = work_area or OverlayWorkArea("LEFT_MON", Rect(-1920, 0, 1920, 1020), dpi_x=144, dpi_y=144, is_primary=False)
+        self.applied_styles: list[int] = []
+        self.renders: list[tuple[dict, int, int, int, int, int]] = []
+        self.hides: int = 0
+
+    def apply_non_activating_styles(self, hwnd: int) -> int:
+        self.applied_styles.append(SKY_EX_STYLE_MASK)
+        return SKY_EX_STYLE_MASK
+
+    def get_active_hwnd(self) -> int:
+        return self.active_hwnd
+
+    def is_window_valid(self, hwnd: int) -> bool:
+        return hwnd in self.valid_hwnds
+
+    def get_monitor_work_area(self, hwnd: int) -> OverlayWorkArea:
+        return self.work_area
+
+    def render_hud(self, payload: dict, x: int, y: int, width: int, height: int) -> None:
+        self.renders.append((dict(payload), x, y, width, height, threading.get_ident()))
+
+    def hide_hud(self) -> None:
+        self.hides += 1
+
+
+class _FakeResilientClipboard:
+    def __init__(self, initial_text: str = "Original रखो / রাখো", fail_opens: int = 0) -> None:
+        self.text = initial_text
+        self.format_name = "CF_UNICODETEXT" if initial_text else "EMPTY"
+        self.seq = 1
+        self.fail_opens_remaining = fail_opens
+        self.is_open = False
+        self.open_attempts = 0
+        self.close_calls = 0
+        self.writes: list[str] = []
+        self.restores: list[ClipboardSnapshot] = []
+
+    def open_clipboard(self) -> bool:
+        self.open_attempts += 1
+        if self.fail_opens_remaining > 0:
+            self.fail_opens_remaining -= 1
+            return False
+        self.is_open = True
+        return True
+
+    def close_clipboard(self) -> None:
+        self.is_open = False
+        self.close_calls += 1
+
+    def get_sequence_number(self) -> int:
+        return self.seq
+
+    def read_snapshot(self) -> ClipboardSnapshot:
+        return ClipboardSnapshot(
+            has_text=bool(self.text),
+            unicode_text=self.text,
+            sequence_number=self.seq,
+            format_name=self.format_name,
+        )
+
+    def write_unicode_text(self, text: str) -> bool:
+        self.text = text
+        self.format_name = "CF_UNICODETEXT"
+        self.seq += 1
+        self.writes.append(text)
+        return True
+
+    def restore_snapshot(self, snapshot: ClipboardSnapshot) -> bool:
+        self.text = snapshot.unicode_text
+        self.format_name = snapshot.format_name
+        self.seq += 1
+        self.restores.append(snapshot)
+        return True
+
+
+class _FakeHotkeyBackend:
+    def __init__(self) -> None:
+        self._running = False
+        self.callback = None
+        self.start_count = 0
+
+    def start(self, on_event) -> bool:
+        self._running = True
+        self.callback = on_event
+        self.start_count += 1
+        return True
+
+    def stop(self) -> None:
+        self._running = False
+
+    def is_running(self) -> bool:
+        return self._running
+
+
+class _FakeModelCatalogTransport:
+    def fetch_models(self, api_key: str, api_version: str):
+        return [
+            {"name": "models/gemini-flash-vision-latest", "displayName": "Flash Vision", "description": "multimodal vision", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-flash-lite-latest", "displayName": "Flash Lite", "description": "fast text", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-pro-latest", "displayName": "Pro", "description": "reasoning multimodal", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-live-native-audio-latest", "displayName": "Live Audio", "description": "native audio", "supportedGenerationMethods": ["bidiGenerateContent"]},
+        ]
+
+
+class TestJarvisV75SkyWave2E2E(unittest.TestCase):
+    """Gates 6–9 covering Vision SoM, Non-Stealing Overlay/Zero-Copy/Clipboard, HotkeyHub & Router Wiring."""
+
+    def test_gate6_vision_som_dpi_v2_black_box_mask_and_zero_disk(self) -> None:
+        fw = PcPrivacyFirewall()
+        resolver = PcGeminiModelResolver(transport=_FakeModelCatalogTransport())
+        orig_w, orig_h = 2560, 1440  # Forces downscale -> 1280x720 (2.0x scale factor)
+        before_px = bytearray(b"\xc0\x40\x30\xff" * (orig_w * orig_h))
+        after_px = bytearray(before_px)
+        # Mutate ROI near target click (scaled 640,360 -> orig 1280,720) to trigger ROI delta
+        for py in range(700, 740):
+            for px in range(1260, 1300):
+                idx = (py * orig_w + px) * 4
+                after_px[idx : idx + 4] = b"\x10\xe0\x20\xff"
+
+        # Capture sits on negative-X left monitor at 150% DPI
+        cap_rect = Rect(-2560, 0, orig_w, orig_h)
+        pw_node = UiaNode(
+            node_id=9,
+            control_type="Edit",
+            name="Account Password",
+            rect=Rect(-2560 + 100, 100, 200, 60),
+            is_password=True,
+        )
+        fake_cap = _FakeScreenCapture(bytes(before_px), bytes(after_px), orig_w, orig_h)
+        fake_input = _FakeInputBackend()
+        fake_transport = _FakeVisionTransport(
+            json.dumps({"mark_id": None, "x": 640, "y": 360, "description": "Submit button OTP 482910", "ocr_text": "sk-proj-SecretNeverLeak123456"})
+        )
+
+        class _MixedIntegrity:
+            def __init__(self, elevated=False):
+                self.elevated = elevated
+            def get_window_integrity(self, hwnd: int):
+                return IntegrityStatus(hwnd, 99, "app.exe", "high" if self.elevated else "medium", self.elevated)
+
+        class _FakeDpi:
+            def set_per_monitor_v2_aware(self):
+                return (True, "ok")
+            def get_monitors(self):
+                return [MonitorBounds("LEFT", Rect(-2560, 0, 2560, 1440), dpi_x=144, dpi_y=144, is_primary=False)]
+            def get_window_scale_factor(self, hwnd: int):
+                return 1.5
+
+        engine = VisionSomEngine(
+            firewall=fw,
+            model_resolver=resolver,
+            capture_backend=fake_cap,
+            integrity_backend=_MixedIntegrity(False),
+            dpi_backend=_FakeDpi(),
+            input_backend=fake_input,
+            vision_transport=fake_transport,
+        )
+
+        # 6a. Exact 2-stage DPI-V2 coordinate math check (downscaled -> crop -> negative-X monitor)
+        mx, my = map_som_to_physical_point(640, 360, 2560, 1440, 1280, 720, cap_rect, dpi_scale_x=1.5, dpi_scale_y=1.5)
+        self.assertEqual((mx, my), (-1280, 720))
+
+        # 6b. Firewall pre-capture hard-abort on banking / Incognito / .env
+        for bad_title in ("HDFC NetBanking Portal", "Chrome - Incognito", "VS Code - .env.local"):
+            ab = engine.execute_fallback(1, bad_title, "chrome.exe", cap_rect, "Click", "k", step_id=f"fw_{bad_title}", force_trigger=True)
+            self.assertTrue(ab.privacy_blocked)
+            self.assertEqual(fake_cap.captures, 0)
+        self.assertEqual(engine.stats()["vision_som_firewall_aborts"], 3)
+
+        # 6c. UIPI elevated window blocked BEFORE capture
+        elev_engine = VisionSomEngine(firewall=fw, model_resolver=resolver, capture_backend=fake_cap, integrity_backend=_MixedIntegrity(True), dpi_backend=_FakeDpi(), vision_transport=fake_transport)
+        el = elev_engine.execute_fallback(2, "Task Manager", "taskmgr.exe", cap_rect, "Click", "k", step_id="uipi_1", force_trigger=True)
+        self.assertTrue(el.elevated_blocked)
+        self.assertEqual(fake_cap.captures, 0)
+
+        # 6d. Sparse UIA triggers Vision SoM once, masks password rect in RAM, wipes buffers, writes 0 temp files
+        with tempfile.TemporaryDirectory() as tmp:
+            before_files = set(Path(tmp).rglob("*"))
+            old_temp = os.environ.get("TMPDIR")
+            os.environ["TMPDIR"] = tmp
+            try:
+                res = engine.execute_fallback(
+                    hwnd=77,
+                    window_title="Canvas Editor",
+                    process_name="canvas.exe",
+                    capture_rect=cap_rect,
+                    goal="Click center button",
+                    api_key="test-key",
+                    step_id="step_alpha",
+                    sensitive_nodes=[pw_node],
+                    consecutive_invoke_failures=2,
+                )
+            finally:
+                if old_temp is None:
+                    os.environ.pop("TMPDIR", None)
+                else:
+                    os.environ["TMPDIR"] = old_temp
+            after_files = set(Path(tmp).rglob("*"))
+            self.assertEqual(before_files, after_files)  # 0 temp files written!
+
+        self.assertTrue(res.ok)
+        self.assertEqual(res.trigger_reason, "invoke_failed_twice")
+        self.assertEqual(res.masks_applied, 1)
+        self.assertEqual((res.mapped_x, res.mapped_y), (-1280, 720))
+        self.assertTrue(res.delta_verified)
+        self.assertGreater(res.bytes_wiped, 0)
+        self.assertNotIn("482910", res.description)
+        self.assertNotIn("SecretNeverLeak", json.dumps(res.metadata))
+        # Strict max 1 Vision SoM call per step_id
+        capped = engine.execute_fallback(77, "Canvas Editor", "canvas.exe", cap_rect, "Retry", "test-key", step_id="step_alpha", force_trigger=True)
+        self.assertTrue(capped.cap_hit)
+        self.assertEqual(engine.stats()["vision_som_calls"], 1)
+
+    def test_gate7_overlay_zero_copy_uia_unicode_clipboard_timeout_and_undo(self) -> None:
+        fw = PcPrivacyFirewall()
+        cont = PcContinuityEngine(firewall=fw)
+        cont.apply_inbound_android_sync({
+            "bond_stage": 5,
+            "bond_score": 100,
+            "active_language": "HINGLISH",
+            "current_mood": "Calm",
+            "hurt_score": 0.40,  # real 0..1 scale (> 0.25) -> gentle quiet tone!
+        })
+        ov_backend = _FakeOverlayBackend(active_hwnd=404)
+        overlay = FloatingSkyOverlay(backend=ov_backend, continuity_engine=cont, firewall=fw, approval_timeout_sec=0.06)
+        overlay.start()
+        try:
+            # 7a. Negative-X / 150% DPI work-area clamping + non-activating style flags + zero cross-thread Tk calls
+            snap = overlay.snapshot_target_window(hwnd=404, window_title="Notes", process_name="notes.exe", rect=Rect(-2200, -40, 800, 600))
+            payload = overlay.show(target_snapshot=snap, action_kind="summon")
+            self.assertTrue(overlay.flush_queue_for_sync())
+            self.assertEqual(ov_backend.applied_styles[-1], WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW)
+            self.assertEqual(overlay.cross_thread_tk_violations, 0)
+            bx, by, bw, bh = overlay.last_bounds
+            self.assertGreaterEqual(bx, -1920)
+            self.assertGreaterEqual(by, 0)
+            self.assertLessEqual(bx + bw, 0)
+            self.assertTrue(payload["gentleQuietTone"])
+            self.assertAlmostEqual(normalize_hurt_score(40), 0.40, places=3)
+            self.assertAlmostEqual(normalize_hurt_score(0.40), 0.40, places=3)
+            self.assertNotIn("Sir", payload["message"])
+            self.assertNotIn("tu ", payload["message"].lower())
+
+            # 7b. Tier C approval timeout & instant cancel on AbortToken
+            fut_timeout = overlay.request_approval("Delete draft?", timeout_sec=0.05)
+            self.assertEqual(fut_timeout.result(timeout=1.0), "TIMEOUT")
+            self.assertEqual(overlay.approval_timeouts_count, 1)
+            fut_abort = overlay.request_approval("Run script?", timeout_sec=5.0)
+            overlay.abort_token.cancel("ESC_DOUBLE_TAP")
+            self.assertEqual(fut_abort.result(timeout=1.0), "CANCELLED")
+            overlay.abort_token.reset()
+
+            # 7c. Native UIA zero-copy transform (0 clipboard touch!) + strict raw-inline sanitizer
+            resolver = PcGeminiModelResolver(transport=_FakeModelCatalogTransport())
+            self.assertEqual(sanitize_raw_inline_output("Sure! Here is your rewritten text: \"Aap kaise hain?\""), "Aap kaise hain?")
+            uia_written: list[str] = []
+
+            class _FakeTextUia:
+                def get_foreground_hwnd(self): return 404
+                def get_window_metadata(self, h): return ("Notes", "notes.exe", Rect(0, 0, 800, 600))
+                def walk_tree(self, h, max_depth=10): return UiaNode(1, "Edit", "Body", Rect(0, 0, 100, 30))
+                def invoke_semantic_pattern(self, h, nid, pattern, value=None, scroll_amount=0):
+                    if pattern == "TextPattern":
+                        return SemanticActionResult(ok=True, pattern_used="TextPattern", data={"selectedText": "Hello dost"})
+                    if pattern == "ValuePattern":
+                        uia_written.append(value or "")
+                        return SemanticActionResult(ok=True, pattern_used="ValuePattern")
+                    return SemanticActionResult(ok=False)
+
+            clip = _FakeResilientClipboard(initial_text="Original Keep आप / আপনি", fail_opens=0)
+            inp = _FakeInputBackend()
+            vt = _FakeVisionTransport("Sure! Here is your rewritten text:\nAap kaise hain, আপনি কেমন আছেন?")
+            svc = ZeroCopyTransformService(
+                overlay=overlay,
+                firewall=fw,
+                model_resolver=resolver,
+                continuity_engine=cont,
+                uia_backend=_FakeTextUia(),
+                clipboard_backend=clip,
+                input_backend=inp,
+                model_transport=vt,
+                sleep_fn=lambda _: None,
+            )
+            tr_uia = svc.transform_inline("Make polite", "k", hwnd=404, window_title="Notes", process_name="notes.exe", target_node_id=1)
+            self.assertTrue(tr_uia.ok)
+            self.assertEqual(tr_uia.method_used, "uia")
+            self.assertEqual(clip.open_attempts, 0)  # Zero clipboard touch!
+            self.assertEqual(uia_written[-1], "Aap kaise hain, আপনি কেমন আছেন?")
+
+            # 7d. Clipboard fallback surviving 2 transient OpenClipboard failures, Devanagari/Bengali fidelity & restore
+            clip2 = _FakeResilientClipboard(initial_text="KEEP_ME आप", fail_opens=2)
+            inp2 = _FakeInputBackend()
+            def _on_hk(keys):
+                if keys == ("ctrl", "c"):
+                    clip2.text = "आप कैसे हैं / আপনি কেমন আছেন"
+                    clip2.seq += 1
+            inp2.on_hotkey_cb = _on_hk
+            svc_fb = ZeroCopyTransformService(
+                overlay=overlay,
+                firewall=fw,
+                model_resolver=resolver,
+                continuity_engine=cont,
+                uia_backend=None,
+                clipboard_backend=clip2,
+                input_backend=inp2,
+                model_transport=_FakeVisionTransport("Bilkul aapka text: आप बिल्कुल ठीक हैं, আপনি ভালো আছেন"),
+                sleep_fn=lambda _: None,
+            )
+            tr_fb = svc_fb.transform_inline("Polish", "k", hwnd=404, window_title="LegacyApp", process_name="legacy.exe")
+            self.assertTrue(tr_fb.ok)
+            self.assertEqual(tr_fb.method_used, "clipboard")
+            self.assertEqual(tr_fb.transformed_text, "आप बिल्कुल ठीक हैं, আপনি ভালো আছেন")
+            self.assertEqual(clip2.text, "KEEP_ME आप")  # Restored losslessly in finally!
+            self.assertGreaterEqual(svc_fb.stats()["clipboard_retry_recoveries"], 1)
+
+            # 7e. Wrong-window paste prevention when focus changed mid-flight
+            ov_backend.active_hwnd = 505
+            tr_wrong = svc_fb.transform_inline("Polish", "k", hwnd=404, window_title="LegacyApp", process_name="legacy.exe", selected_text="Hello")
+            self.assertTrue(tr_wrong.wrong_window_prevented)
+            self.assertTrue(tr_wrong.ready_on_hud)
+            self.assertEqual(svc_fb.stats()["wrong_window_paste_prevented"], 1)
+            ov_backend.active_hwnd = 404
+
+            # 7f. Undo Last restores LIFO entries (clipboard fallback first, then UIA entry!)
+            undo_clip = svc_fb.undo_last()
+            self.assertTrue(undo_clip["ok"])
+            self.assertEqual(undo_clip["methodUsed"], "clipboard")
+            undo_res = svc.undo_last()
+            self.assertTrue(undo_res["ok"])
+            self.assertEqual(undo_res["methodUsed"], "uia")
+            self.assertEqual(uia_written[-1], "Hello dost")
+            self.assertEqual(svc.stats()["undo_actions_completed"], 1)
+        finally:
+            overlay.stop()
+            self.assertFalse(overlay.is_alive())
+            self.assertEqual(overlay.undo_stack.size(), 0)
+
+    def test_gate8_single_hotkey_hub_stale_modifier_and_esc_double_tap_fanout(self) -> None:
+        fake_clock = [100.0]
+        backend = _FakeHotkeyBackend()
+        abort_tok = AbortToken()
+        overlay = FloatingSkyOverlay(backend=_FakeOverlayBackend(active_hwnd=10), abort_token=abort_tok)
+        overlay.start()
+        hub = GlobalHotkeyHub(
+            backend=backend,
+            abort_token=abort_tok,
+            double_tap_window_sec=0.450,
+            stale_modifier_timeout_sec=5.0,
+            clock_fn=lambda: fake_clock[0],
+        )
+        events_seen: list[str] = []
+
+        async def _run() -> None:
+            loop = asyncio.get_running_loop()
+            hub.add_summon_listener(lambda: events_seen.append("summon"))
+            hub.set_overlay_dismiss_callback(lambda: overlay.hide(reason="esc"))
+            hub.set_timeline_kill_callback(lambda rsn: events_seen.append(f"timeline:{rsn}"))
+            hub.start(loop=loop)
+            self.assertEqual(hub.active_keyboard_hooks_count, 1)
+            self.assertEqual(backend.start_count, 1)
+
+            # Ctrl+Space summon + debounce check
+            hub.handle_event(HotkeyEvent("press", "ctrl", timestamp=100.0))
+            self.assertEqual(hub.handle_event(HotkeyEvent("press", "space", timestamp=100.1)), "summon")
+            self.assertIsNone(hub.handle_event(HotkeyEvent("press", "space", timestamp=100.15)))  # debounced hold
+            hub.handle_event(HotkeyEvent("release", "space", timestamp=100.2))
+
+            # Stale Ctrl auto-reset after > 5.0s (UAC protection!)
+            fake_clock[0] = 106.0
+            self.assertEqual(hub.active_modifiers(), set())
+            self.assertGreaterEqual(hub.stats()["hotkey_stale_modifier_resets"], 1)
+
+            # Pending Tier C approval cancelled immediately by Esc x2
+            fut = overlay.request_approval("Pending action?", timeout_sec=10.0)
+            self.assertIsNone(hub.handle_event(HotkeyEvent("press", "esc", timestamp=106.0)))
+            self.assertEqual(hub.handle_event(HotkeyEvent("press", "esc", timestamp=106.30)), "kill_switch")
+            self.assertEqual(await asyncio.wrap_future(fut), "CANCELLED")
+            await asyncio.sleep(0.05)  # allow call_soon_threadsafe tasks to drain
+            self.assertIn("summon", events_seen)
+            self.assertIn("timeline:ESC_DOUBLE_TAP", events_seen)
+            self.assertTrue(abort_tok.is_cancelled())
+            hub.stop()
+            self.assertEqual(hub.active_keyboard_hooks_count, 0)
+
+        try:
+            asyncio.run(_run())
+        finally:
+            hub.stop()
+            overlay.stop()
+            self.assertFalse(hub.is_running)
+            self.assertFalse(overlay.is_alive())
+
+    def test_gate9_live_router_dispatch_bond_safe_continuity_and_wave2_heartbeat(self) -> None:
+        async def _run() -> None:
+            with tempfile.TemporaryDirectory() as tmp:
+                cfg = daemon.ensure_pairing_state(Path(tmp), wss_port=0)
+                fw = PcPrivacyFirewall()
+                resolver = PcGeminiModelResolver(transport=_FakeModelCatalogTransport())
+                cont = PcContinuityEngine(state_path=Path(tmp) / "soul.json", firewall=fw)
+                abort_tok = AbortToken()
+                ov_backend = _FakeOverlayBackend(active_hwnd=404)
+                overlay = FloatingSkyOverlay(backend=ov_backend, continuity_engine=cont, firewall=fw, abort_token=abort_tok)
+                vt = _FakeVisionTransport("Aap bilkul sahi keh rahe hain.")
+                v_cap = _FakeScreenCapture(bytes(b"\x80\x80\x80\xff" * (64 * 64)), bytes(b"\x10\xff\x10\xff" * (64 * 64)), 64, 64)
+                vision = VisionSomEngine(
+                    firewall=fw,
+                    model_resolver=resolver,
+                    capture_backend=v_cap,
+                    input_backend=_FakeInputBackend(),
+                    vision_transport=_FakeVisionTransport(json.dumps({"mark_id": None, "x": 32, "y": 32, "description": "OK button"})),
+                )
+                uia_text_store = ["Old draft"]
+
+                class _FakeRouterUia:
+                    def get_foreground_hwnd(self): return 404
+                    def get_window_metadata(self, h): return ("Editor", "editor.exe", Rect(0, 0, 800, 600))
+                    def walk_tree(self, h, max_depth=10): return UiaNode(1, "Edit", "Draft", Rect(0, 0, 200, 40))
+                    def invoke_semantic_pattern(self, h, nid, pattern, value=None, scroll_amount=0):
+                        if pattern == "TextPattern":
+                            return SemanticActionResult(ok=True, pattern_used="TextPattern", data={"selectedText": uia_text_store[-1]})
+                        if pattern == "ValuePattern":
+                            uia_text_store.append(value or "")
+                            return SemanticActionResult(ok=True, pattern_used="ValuePattern")
+                        return SemanticActionResult(ok=False)
+
+                transform = ZeroCopyTransformService(
+                    overlay=overlay,
+                    firewall=fw,
+                    model_resolver=resolver,
+                    continuity_engine=cont,
+                    uia_backend=_FakeRouterUia(),
+                    model_transport=vt,
+                    abort_token=abort_tok,
+                    sleep_fn=lambda _: None,
+                )
+                hub = GlobalHotkeyHub(backend=_FakeHotkeyBackend(), abort_token=abort_tok)
+
+                server = daemon.JarvisPcDaemonServer(
+                    config=cfg,
+                    host="127.0.0.1",
+                    wss_port=0,
+                    workspace_root=Path(tmp),
+                    dry_run_os_effects=True,
+                    install_os_hooks=False,
+                    enable_udp_discovery=False,
+                    enable_mdns=False,
+                    privacy_firewall=fw,
+                    model_resolver=resolver,
+                    continuity_engine=cont,
+                    abort_token=abort_tok,
+                    vision_engine=vision,
+                    hotkey_hub=hub,
+                    floating_overlay=overlay,
+                    transform_service=transform,
+                )
+                await server.start()
+                try:
+                    client = _StdlibPinnedWssClient("127.0.0.1", server.actual_wss_port, cfg["certPin"])
+                    await client.connect()
+                    await client.authenticate(cfg["deviceId"], cfg["token"], supports_push=True)
+                    _ = await client.recv_json()  # standalone request_one_soul_snapshot
+
+                    # Hydrate Bond Stage = 5 (int!), Bond Score = 100, hurt = 0.30 (0..1 scale)
+                    sync_ack = await client.send_signed_envelope(
+                        cfg["token"],
+                        cfg["deviceId"],
+                        "one_soul_sync",
+                        {
+                            "schema": "jarvis_one_soul_v7",
+                            "bond_stage": 5,
+                            "bond_score": 100,
+                            "roast_tolerance": 70,
+                            "current_mood": "Warm",
+                            "active_language": "HINGLISH",
+                            "hurt_score": 0.30,
+                            "recent_turns": [{"turn_id": "t_p1", "timestamp_ms": 1750000010000, "origin_device": "android", "role": "user", "summary": "Chalte hain PC par", "active_topic": "sky_wave2"}],
+                        },
+                    )
+                    self.assertTrue(sync_ack["ok"])
+                    self.assertEqual(sync_ack["oneSoulState"]["bondStage"], 5)
+                    self.assertEqual(sync_ack["oneSoulState"]["bondScore"], 100)
+
+                    # 1. sky_overlay_command (show + non-blocking request_approval + resolve)
+                    ov_resp = await client.send_signed_envelope(cfg["token"], cfg["deviceId"], "rpc_request", {"method": "sky_overlay_command", "action": "show", "hwnd": 404, "windowTitle": "Editor"})
+                    self.assertTrue(ov_resp["ok"])
+                    self.assertEqual(ov_resp["hudPayload"]["bondStage"], 5)
+                    self.assertEqual(ov_resp["hudPayload"]["bondScore"], 100)
+                    self.assertTrue(ov_resp["hudPayload"]["gentleQuietTone"])
+                    self.assertNotIn("Sir", ov_resp["hudPayload"]["message"])
+
+                    # 2. sky_zero_copy_transform (preserves bond_stage=5 & bond_score=100 on outbound push!)
+                    tr_resp = await client.send_signed_envelope(cfg["token"], cfg["deviceId"], "rpc_request", {"method": "sky_zero_copy_transform", "hwnd": 404, "nodeId": 1, "instruction": "Polish", "apiKey": "k"})
+                    self.assertTrue(tr_resp["ok"])
+                    self.assertEqual(tr_resp["methodUsed"], "uia")
+                    self.assertEqual(tr_resp["oneSoulSync"]["payload"]["bond_stage"], 5)
+                    self.assertEqual(tr_resp["oneSoulSync"]["payload"]["bond_score"], 100)
+                    tr_push = await client.recv_json()
+                    self.assertEqual(tr_push["type"], "one_soul_sync")
+                    self.assertEqual(tr_push["payload"]["bond_stage"], 5)
+                    self.assertEqual(tr_push["payload"]["bond_score"], 100)
+
+                    # 3. sky_vision_fallback
+                    vr_resp = await client.send_signed_envelope(cfg["token"], cfg["deviceId"], "rpc_request", {"method": "sky_vision_fallback", "hwnd": 404, "windowTitle": "Canvas", "processName": "canvas.exe", "captureRect": {"x": 0, "y": 0, "width": 64, "height": 64}, "goal": "Click OK", "apiKey": "k", "forceTrigger": True, "stepId": "g9_vis"})
+                    self.assertTrue(vr_resp["ok"])
+                    self.assertTrue(vr_resp["deltaVerified"])
+                    vr_push = await client.recv_json()
+                    self.assertEqual(vr_push["type"], "one_soul_sync")
+
+                    # 4. sky_undo_last
+                    un_resp = await client.send_signed_envelope(cfg["token"], cfg["deviceId"], "rpc_request", {"method": "sky_undo_last"})
+                    self.assertTrue(un_resp["ok"])
+                    self.assertEqual(uia_text_store[-1], "Old draft")
+                    un_push = await client.recv_json()
+                    self.assertEqual(un_push["type"], "one_soul_sync")
+                    self.assertEqual(un_push["payload"]["bond_stage"], 5)
+                    self.assertEqual(un_push["payload"]["bond_score"], 100)
+
+                    # 5. sky_health_heartbeat -> all 15 Wave 1 + all 17 Wave 2 counters!
+                    hb_resp = await client.send_signed_envelope(cfg["token"], cfg["deviceId"], "rpc_request", {"method": "sky_health_heartbeat"})
+                    self.assertTrue(hb_resp["ok"])
+                    w2 = hb_resp["skyWave2Heartbeat"]
+                    expected_17 = {
+                        "sky_wave2_ready",
+                        "vision_som_calls",
+                        "vision_som_firewall_aborts",
+                        "vision_som_delta_verified",
+                        "hotkey_hub_running",
+                        "hotkey_ctrl_space_count",
+                        "hotkey_kill_switch_count",
+                        "hotkey_stale_modifier_resets",
+                        "overlay_thread_alive",
+                        "zero_copy_uia_transforms",
+                        "zero_copy_clipboard_fallbacks",
+                        "clipboard_retry_recoveries",
+                        "clipboard_restore_failures",
+                        "wrong_window_paste_prevented",
+                        "approval_timeouts_count",
+                        "undo_actions_completed",
+                        "sky_router_commands_dispatched",
+                    }
+                    self.assertEqual(set(w2.keys()), expected_17)
+                    self.assertTrue(w2["sky_wave2_ready"])
+                    self.assertTrue(w2["hotkey_hub_running"])
+                    self.assertTrue(w2["overlay_thread_alive"])
+                    self.assertGreaterEqual(w2["vision_som_calls"], 1)
+                    self.assertGreaterEqual(w2["vision_som_delta_verified"], 1)
+                    self.assertGreaterEqual(w2["zero_copy_uia_transforms"], 1)
+                    self.assertGreaterEqual(w2["undo_actions_completed"], 1)
+                    self.assertGreaterEqual(w2["sky_router_commands_dispatched"], 5)
+
+                    # Confirm v6/status runtimeHeartbeat STILL has exact 15 Wave 1 keys!
+                    st = await client.send_signed_envelope(cfg["token"], cfg["deviceId"], "rpc_request", {"method": "v6/status"})
+                    self.assertEqual(len(st["runtimeHeartbeat"]), 15)
+                    self.assertEqual(set(st["skyWave2Heartbeat"].keys()), expected_17)
+
+                    await client.close()
+                finally:
+                    await server.stop()
+                    self.assertFalse(server.floating_overlay.is_alive())
+                    self.assertFalse(server.hotkey_hub.is_running)
+
+        asyncio.run(_run())
+
+
 if __name__ == "__main__":
     unittest.main()
+

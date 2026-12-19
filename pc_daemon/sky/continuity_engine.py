@@ -1081,6 +1081,45 @@ class PcContinuityEngine:
                 prompt = CONTINUITY_BAN_REGEX.sub("[redacted_disrespect]", prompt)
             return prompt
 
+    def build_sky_hud_context(self, now_ms: Optional[int] = None) -> Dict[str, Any]:
+        """
+        Hydrates FloatingSkyOverlay HUD state from synced One-Soul continuity:
+        - Preserves exact `bond_stage` type (`int` like 5 or `str` like "BEST_FRIEND").
+        - Normalizes `hurt` on the real `0.0..1.0` float scale (and accepts `0..100` inputs).
+        - Respects warm "Dost" default + "Aap/Apni" close-friend tone (zero "tu/tui/tera", zero "Sir" spam).
+        """
+        with self._lock:
+            eff_neuro = self.get_effective_neuro_state(now_ms=now_ms)
+            s = self._state
+            hurt_norm = normalize_hurt_score(eff_neuro.get("hurt", s.get("hurt_score", 0.0)))
+            quiet = bool(s.get("quiet_mode", False))
+            user_label = str(s.get("user_honorific") or s.get("user_name") or "Dost").strip() or "Dost"
+            turns = list(s.get("recent_turns") or [])[-4:]
+            active_topic = ""
+            for t in reversed(turns):
+                if t.get("active_topic"):
+                    active_topic = str(t["active_topic"])
+                    break
+            return {
+                "bond_stage": s.get("bond_stage", "COMPANION"),
+                "bond_score": int(s.get("bond_score", 25)),
+                "roast_tolerance": int(s.get("roast_tolerance", 35)),
+                "current_mood": str(s.get("current_mood") or "Steady"),
+                "active_language": str(s.get("active_language") or "HINGLISH"),
+                "active_register": str(s.get("active_register") or "HINGLISH"),
+                "quiet_mode": quiet,
+                "empathy_lock": bool(s.get("empathy_lock", False)),
+                "stress_override": bool(s.get("stress_override", False)),
+                "user_label": user_label,
+                "neuro_state": eff_neuro,
+                "hurt_normalized": hurt_norm,
+                "gentle_quiet_tone": quiet or hurt_norm > 0.25 or bool(s.get("empathy_lock", False)),
+                "recent_turns": turns,
+                "active_topic": active_topic,
+                "living_tastes": copy.deepcopy(list(s.get("living_tastes") or [])[-6:]),
+                "self_corrections": copy.deepcopy(list(s.get("self_corrections") or [])[-6:]),
+            }
+
     def runtime_stats(self) -> Dict[str, Any]:
         with self._lock:
             return {
@@ -1094,3 +1133,23 @@ class PcContinuityEngine:
                 "connect_snapshot_requested": bool(self._connect_snapshot_requested),
                 "connect_snapshot_requests_count": int(self._connect_snapshot_requests_count),
             }
+
+
+def normalize_hurt_score(raw_value: Any) -> float:
+    """
+    Normalizes hurt score to the canonical `0.0..1.0` float scale.
+    Values `> 1.0` are interpreted as `0..100` percentages so callers passing
+    either `0.30` or `30` behave identically.
+    """
+    try:
+        val = float(raw_value)
+    except (TypeError, ValueError):
+        return 0.0
+    if val > 1.0:
+        val = val / 100.0
+    return max(0.0, min(1.0, val))
+
+
+def is_hurt_elevated(raw_value: Any, threshold: float = 0.25) -> bool:
+    return normalize_hurt_score(raw_value) > float(threshold)
+

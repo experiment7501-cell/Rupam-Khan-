@@ -249,8 +249,9 @@ class KillSwitchController:
     # Lifecycle (Hook Thread + Worker Thread)
     # ------------------------------------------------------------------
 
-    def start(self, install_os_hooks: bool = True) -> None:
+    def start(self, install_os_hooks: bool = True, install_keyboard_hook: bool = True) -> None:
         with self._lock:
+            self._install_keyboard_hook = bool(install_keyboard_hook)
             if self._worker_thread is None or not self._worker_thread.is_alive():
                 self._worker_stop.clear()
                 self._worker_thread = threading.Thread(
@@ -634,7 +635,9 @@ class KillSwitchController:
                 return user32.CallNextHookEx(None, n_code, w_param, l_param)
 
             h_mod = kernel32.GetModuleHandleW(None)
-            h_kb = user32.SetWindowsHookExW(WH_KEYBOARD_LL, kb_proc, h_mod, 0)
+            h_kb = None
+            if getattr(self, "_install_keyboard_hook", True):
+                h_kb = user32.SetWindowsHookExW(WH_KEYBOARD_LL, kb_proc, h_mod, 0)
             h_mouse = user32.SetWindowsHookExW(WH_MOUSE_LL, mouse_proc, h_mod, 0)
             msg = wintypes.MSG()
             while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) != 0:
