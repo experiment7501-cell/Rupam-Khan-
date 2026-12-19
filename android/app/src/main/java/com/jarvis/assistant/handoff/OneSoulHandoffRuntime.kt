@@ -217,7 +217,7 @@ class OneSoulHandoffRuntime private constructor(private val appContext: Context)
         proactiveArbiter.setHandlers(
             onCapturedUtterance = { utterance -> handleCapturedProactiveUtterance(utterance) }
         )
-        if (pcTunnel.snapshot.value.connectionState.name == "CONNECTED") {
+        if (pcTunnel.snapshot.value.isConnected) {
             onTunnelConnected()
         }
     }
