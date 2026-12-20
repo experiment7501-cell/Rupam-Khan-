@@ -148,7 +148,7 @@ class JarvisWaveDStabilizationTest {
 
     @Test
     fun diagnostics_redactsSecretsAndRateLimitsDuplicates() {
-        JarvisPipelineDiagnostics.clearForTesting()
+        JarvisPipelineDiagnostics.clearAll()
         val redacted = JarvisPipelineDiagnostics.redactSecrets(
             "failed key=AIzaSy1234567890ABCDEFGH Bearer tok_abc123456789 token=mysecret99"
         )

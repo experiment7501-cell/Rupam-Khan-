@@ -617,6 +617,7 @@ object JarvisPipelineDiagnostics {
     fun clearAll() {
         synchronized(lock) {
             errorRing.clear()
+            recentNonFatalByKey.clear()
             _recentErrors.value = emptyList()
             _lastTurnSnapshot.value = LastTurnPipelineSnapshot()
         }
