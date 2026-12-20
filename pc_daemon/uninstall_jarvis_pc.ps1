@@ -98,6 +98,7 @@ foreach ($lnk in @($StartupLnk, $DesktopLnk)) {
 foreach ($rule in $RuleNames) {
     try { Remove-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue } catch {}
 }
+try { Unregister-ScheduledTask -TaskName "JARVIS_PC_Daemon_WakeRecovery" -Confirm:$false -ErrorAction SilentlyContinue } catch {}
 
 # Zero-wipe DPAPI key blob, pairing tokens, and outbox before unlinking
 $sensitivePatterns = @("*.dpapi", "pairing_config.json", ".jarvis_wave5_handoff_state.json", ".jarvis_one_soul_state.json")

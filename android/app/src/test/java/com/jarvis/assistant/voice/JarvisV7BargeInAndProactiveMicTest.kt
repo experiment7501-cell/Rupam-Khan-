@@ -221,9 +221,9 @@ class JarvisV7BargeInAndProactiveMicTest {
         assertTrue(LiveCaptionSanitizer.appendCleanAssistantChunk(sb, "now."))
         assertEquals("Sure, checking now.", sb.toString())
 
-        // VAD tuning stays natural without excessive chop or runaway latency
-        assertEquals(180, GeminiLiveClient.DEFAULT_PREFIX_PADDING_MS)
-        assertEquals(500, GeminiLiveClient.DEFAULT_SILENCE_DURATION_MS)
+        // VAD tuning stays natural without excessive chop or runaway latency (Wave 6: 150ms / 380ms)
+        assertEquals(150, GeminiLiveClient.DEFAULT_PREFIX_PADDING_MS)
+        assertEquals(380, GeminiLiveClient.DEFAULT_SILENCE_DURATION_MS)
     }
 
     @Test

@@ -172,6 +172,8 @@ fun DeveloperVaultSheet(
     val coroutineScope = rememberCoroutineScope()
     var showFreshStartWipeConfirm by remember { mutableStateOf(false) }
     var installerBaseUrlDraft by remember(pcDaemonInstallerBaseUrl) { mutableStateOf(pcDaemonInstallerBaseUrl) }
+    var v75HealthRows by remember { mutableStateOf<List<com.jarvis.assistant.sky.HealthCheckRow>>(emptyList()) }
+    var v75HealthRunning by remember { mutableStateOf(false) }
 
     if (showFreshStartWipeConfirm) {
         AlertDialog(
@@ -810,263 +812,6 @@ fun DeveloperVaultSheet(
             }
         }
 
-        item(key = "dev_vault_last_turn_diagnostics_card") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .claySurface(palette, cornerRadius = 22.dp, elevationDp = 3.dp)
-                    .padding(14.dp)
-                    .testTag("dev_vault_last_turn_diagnostics_card"),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = "Last-Turn Live Pipeline Diagnostics",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = palette.ink
-                )
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clayInset(palette, cornerRadius = 14.dp)
-                        .padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    DevTelemetryLine("Surface / Stage", "${lastTurnDiagnostics.surface} · Bond=${lastTurnDiagnostics.bondScore} (Stage ${lastTurnDiagnostics.bondStageNumber})")
-                    DevTelemetryLine(
-                        "4-Axis Neuro",
-                        "V=${lastTurnDiagnostics.valence.toInt()} A=${lastTurnDiagnostics.arousal.toInt()} Att=${lastTurnDiagnostics.attachment.toInt()} H=${lastTurnDiagnostics.hurtScore.toInt()}"
-                    )
-                    DevTelemetryLine("Drive / Clock", "${lastTurnDiagnostics.dominantDrive} · ${lastTurnDiagnostics.bioClockPhase}")
-                    DevTelemetryLine("Vocal Engine", "${lastTurnDiagnostics.vocalExpressionWire} (${lastTurnDiagnostics.voiceName})")
-                    if (lastTurnDiagnostics.vocalCueSummary.isNotBlank()) {
-                        DevTelemetryLine("Voice Cue", lastTurnDiagnostics.vocalCueSummary)
-                    }
-                    if (lastTurnDiagnostics.liveMidCallWhisperPreview.isNotBlank()) {
-                        DevTelemetryLine("Live Whisper", lastTurnDiagnostics.liveMidCallWhisperPreview)
-                    }
-                    DevTelemetryLine(
-                        "Live API",
-                        "${lastTurnDiagnostics.liveApiVersion} · Affective=${if (lastTurnDiagnostics.liveAffectiveDialogActive) "ON" else "OFF"}"
-                    )
-                    DevTelemetryLine(
-                        "Live Model",
-                        resolvedModelsState.activeLiveModel.ifBlank { lastTurnDiagnostics.liveModelId }
-                            .ifBlank { "None (unconfigured)" }
-                    )
-                    DevTelemetryLine(
-                        "Chat Model",
-                        buildString {
-                            append(
-                                lastTurnDiagnostics.chatModelId.ifBlank { resolvedModelsState.activeChatModel }
-                                    .ifBlank { "None (unconfigured)" }
-                            )
-                            if (lastTurnDiagnostics.chatHttpStatus > 0) {
-                                append(" · HTTP ${lastTurnDiagnostics.chatHttpStatus}")
-                            }
-                        }
-                    )
-                    DevTelemetryLine(
-                        "Audio / AEC",
-                        "${lastTurnDiagnostics.audioOutputRoute} · AEC=${if (lastTurnDiagnostics.hardwareAecAttached) "HW" else "SW"} · Lockout=${lastTurnDiagnostics.postSpeechEchoLockoutMs}ms · Underruns=${lastTurnDiagnostics.underrunCount}"
-                    )
-                    DevTelemetryLine(
-                        "Barge-In",
-                        "Count=${lastTurnDiagnostics.bargeInCount} · Flush=${lastTurnDiagnostics.lastBargeInLatencyMs}ms"
-                    )
-                    DevTelemetryLine(
-                        "VAD / End",
-                        "Pauses=${lastTurnDiagnostics.vadPauseDetectedCount} · StreamEnd=${lastTurnDiagnostics.audioStreamEndSentCount}"
-                    )
-                    DevTelemetryLine(
-                        "Audio Epoch",
-                        "Flush=${lastTurnDiagnostics.turnEpochFlushCount} · StaleDrop=${lastTurnDiagnostics.stalePcmDroppedCount} · SelfBlocked=${lastTurnDiagnostics.selfBargeInBlockedCount} · Duck=${if (lastTurnDiagnostics.speechGatedDuckActive) "ON" else "OFF"}"
-                    )
-                    DevTelemetryLine(
-                        "Whispers",
-                        "Delivered=${lastTurnDiagnostics.whisperDeliveredCount} · Rejected=${lastTurnDiagnostics.whisperRejectedCount}"
-                    )
-                    DevTelemetryLine(
-                        "Live Parity",
-                        "Lang=${lastTurnDiagnostics.liveLanguageSwitchCount} · Neuro=${lastTurnDiagnostics.liveNeuroTurnUpdates} · L7=${lastTurnDiagnostics.layer7OnlineExtractionCalls} · Mem=${lastTurnDiagnostics.liveMemoryLearnedCount} · Vault=${lastTurnDiagnostics.liveVaultSyncCount}"
-                    )
-                    DevTelemetryLine(
-                        "Wave 6",
-                        "Tick=${lastTurnDiagnostics.wave6SchedulerLastTickMs}ms · ShieldBlocks=${lastTurnDiagnostics.wave6ShieldBlockCount}"
-                    )
-                    DevTelemetryLine(
-                        "YouTube Engine",
-                        "Play=${lastTurnDiagnostics.ytAndroidPlays} · A11y=${lastTurnDiagnostics.ytAndroidA11yFallbacks} · AdSkip=${lastTurnDiagnostics.ytAndroidAdSkips}/${lastTurnDiagnostics.ytAndroidAutoAdSkips} · SkipVid=${lastTurnDiagnostics.ytAndroidVideoSkipsNextPrev} · Guard=${lastTurnDiagnostics.ytAndroidCountdownGuards} · Seek=${lastTurnDiagnostics.ytAndroidMediaSessionSeeks}/${lastTurnDiagnostics.ytAndroidWebControlSeeks}/${lastTurnDiagnostics.ytAndroidGestureSeeks} · State=${lastTurnDiagnostics.ytAndroidStateExtractions}"
-                    )
-                    var ytAutoAdSkipEnabled by remember(context) {
-                        mutableStateOf(com.jarvis.assistant.youtube.YouTubeSmartPreferences.isAutoAdSkipEnabled(context))
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 4.dp)
-                            .testTag("dev_vault_yt_auto_ad_skip_row"),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "YouTube Auto-Ad-Skip",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = palette.ink
-                            )
-                            Text(
-                                text = if (ytAutoAdSkipEnabled) "ON · Instant live A11y skip (YouTube/Chrome/Brave)" else "OFF · Manual skip only",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = palette.inkMuted
-                            )
-                        }
-                        ClaySwitch(
-                            checked = ytAutoAdSkipEnabled,
-                            onCheckedChange = { enabled ->
-                                ytAutoAdSkipEnabled = enabled
-                                com.jarvis.assistant.youtube.YouTubeSmartPreferences.setAutoAdSkipEnabled(context, enabled)
-                            },
-                            modifier = Modifier.testTag("dev_vault_yt_auto_ad_skip_switch")
-                        )
-                    }
-                    DevTelemetryLine(
-                        "Wave 4.5 Voice",
-                        "CtrlStrip=${lastTurnDiagnostics.liveControlTokensStripped} · PoisonHeal=${lastTurnDiagnostics.livePoisonedSessionRecoveries} · Noise=${lastTurnDiagnostics.liveForeignNoiseFiltered} · FocusGrace=${lastTurnDiagnostics.audioFocusBackgroundGraceFallbacks} · TrackRebuild=${lastTurnDiagnostics.audioTrackAutoRebuilds} · SilentHeal=${lastTurnDiagnostics.liveSilentTurnRecoveries}"
-                    )
-                    DevTelemetryLine(
-                        "Wave 4.5 Agent",
-                        "Scroll=${lastTurnDiagnostics.androidGestureScrolls} · Gestures=${lastTurnDiagnostics.androidUniversalGestures} · VisionSoM=${lastTurnDiagnostics.androidVisionSomFallbacks} · Verify=${lastTurnDiagnostics.androidPostActionVerifications} · Retries=${lastTurnDiagnostics.androidZeroLieRetries} · Find=${lastTurnDiagnostics.androidScrollAndFindRuns} · Goals=${lastTurnDiagnostics.androidAutonomousGoalsRun} · TierC=${lastTurnDiagnostics.androidTierCConfirmBlocks}"
-                    )
-                    DevTelemetryLine(
-                        "Wave 5 Sync",
-                        "Inbound=${lastTurnDiagnostics.oneSoulInboundPcMerges} · AutoPush=${lastTurnDiagnostics.oneSoulConnectAutoPushes} · EchoSkip=${lastTurnDiagnostics.oneSoulEchoLoopsPrevented} · Outbox=${lastTurnDiagnostics.oneSoulOutboxFlushes} · PcRoute=${lastTurnDiagnostics.ritualArbitratorPcRoutes} · PhoneFallback=${lastTurnDiagnostics.ritualArbitratorPhoneFallbacks} · Friction=${lastTurnDiagnostics.ritualPcFrictionSkips} · Patterns=${lastTurnDiagnostics.pcPatternProposalsQueued}"
-                    )
-                    DevTelemetryLine(
-                        "Wave 5 Handoff",
-                        "Rx=${lastTurnDiagnostics.handoffTeleportsReceived} · Tx=${lastTurnDiagnostics.handoffTeleportsSent} · Sha256=${lastTurnDiagnostics.handoffFilesSha256Verified} · WatchAnnounce=${lastTurnDiagnostics.taskWatcherAnnouncements} · WatchShield=${lastTurnDiagnostics.taskWatcherShieldBlocks} · MicOpen=${lastTurnDiagnostics.proactiveAutoMicOpens} · MicExt=${lastTurnDiagnostics.proactiveAutoMicSpeechExtensions} · XDevCancel=${lastTurnDiagnostics.approvalCrossDeviceCancels}"
-                    )
-                    val wave6DiagStrip = com.jarvis.assistant.sky.SkyDiagnosticsSnapshot(
-                        uiaReady = true,
-                        dpiMode = "V2",
-                        voiceOwner = lastTurnDiagnostics.voiceEndpointOwner,
-                        keySyncStatus = lastTurnDiagnostics.apiKeySyncStatus,
-                        lastFlushMs = lastTurnDiagnostics.lastBargeInLocalFlushMs,
-                        lastTtftMs = lastTurnDiagnostics.lastTurnTtftMs,
-                        contextCompressionActive = lastTurnDiagnostics.contextCompressionActive,
-                        pcVoiceReady = lastTurnDiagnostics.pcVoiceReady
-                    ).toCompactStripText()
-                    DevTelemetryLine("Wave 6 Sky", wave6DiagStrip)
-                    var v75HealthRows by remember { mutableStateOf<List<com.jarvis.assistant.sky.HealthCheckRow>>(emptyList()) }
-                    var v75HealthRunning by remember { mutableStateOf(false) }
-                    ClayButtonContainer(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(42.dp)
-                            .testTag("run_v75_health_check_button"),
-                        tone = ClayTone.TEAL,
-                        cornerRadius = 12.dp,
-                        enforceMinTouchTarget = false,
-                        onClick = {
-                            if (!v75HealthRunning) {
-                                v75HealthRunning = true
-                                coroutineScope.launch(Dispatchers.IO) {
-                                    val runner = com.jarvis.assistant.sky.V75HealthCheckRunner {
-                                        val diag = com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.lastTurnSnapshot.value
-                                        val a11ySvc = com.jarvis.assistant.JarvisAccessibilityService.getInstance()
-                                        val tunnelSnap = com.jarvis.assistant.pcautomation.ZeroTouchPcTunnel.getInstance(context).snapshot.value
-                                        com.jarvis.assistant.sky.HealthCheckProbeSnapshot(
-                                            micAudioReady = true,
-                                            hardwareAecAttached = diag.hardwareAecAttached,
-                                            accessibilityEnabled = a11ySvc != null,
-                                            canPerformGestures = a11ySvc != null,
-                                            canTakeScreenshot = a11ySvc != null,
-                                            pcTunnelConnected = tunnelSnap.isConnected,
-                                            pcSupportsPush = tunnelSnap.isConnected,
-                                            keySyncFingerprint = diag.apiKeySyncFingerprint,
-                                            keySyncStatus = diag.apiKeySyncStatus,
-                                            voiceOwner = diag.voiceEndpointOwner,
-                                            pcVoiceReady = diag.pcVoiceReady,
-                                            memoryHygieneHealthy = diagnosticErrors.isEmpty(),
-                                            youtubeRouterReady = true
-                                        )
-                                    }
-                                    val rows = runner.runAll()
-                                    withContext(Dispatchers.Main) {
-                                        v75HealthRows = rows
-                                        v75HealthRunning = false
-                                    }
-                                }
-                            }
-                        }
-                    ) {
-                        Text(
-                            text = if (v75HealthRunning) "Running V7.5 Health Check..." else "Run Full V7.5 Health Check",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = palette.ink
-                        )
-                    }
-                    if (v75HealthRows.isNotEmpty()) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clayInset(palette, cornerRadius = 10.dp)
-                                .padding(8.dp)
-                                .testTag("v75_health_check_results"),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            v75HealthRows.forEach { row ->
-                                val badgeColor = when (row.status) {
-                                    com.jarvis.assistant.sky.HealthCheckStatus.GREEN -> palette.tealAccentText
-                                    com.jarvis.assistant.sky.HealthCheckStatus.WARN -> palette.inkSecondary
-                                    com.jarvis.assistant.sky.HealthCheckStatus.FAIL -> palette.terracottaAccentText
-                                }
-                                Text(
-                                    text = "[${row.status.name}] ${row.title}: ${row.detail}",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        fontSize = 10.sp
-                                    ),
-                                    color = badgeColor
-                                )
-                            }
-                        }
-                    }
-                    DevTelemetryLine(
-                        "Guards",
-                        "Subtext=${lastTurnDiagnostics.subtextFlag} · AntiFixIt=${lastTurnDiagnostics.antiFixItActive} · Wingman=${lastTurnDiagnostics.wingmanShieldActive} · Vision=${lastTurnDiagnostics.visualCoPresenceActive}"
-                    )
-                    DevTelemetryLine("Soul Tokens", "${lastTurnDiagnostics.soulPromptTokens} / 1450")
-                }
-
-                if (diagnosticErrors.isNotEmpty()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clayInset(palette, cornerRadius = 12.dp)
-                            .padding(10.dp)
-                            .testTag("dev_vault_error_ring_card"),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Text(
-                            text = "Recent Pipeline Alerts (${diagnosticErrors.size})",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = palette.terracottaAccentText
-                        )
-                        diagnosticErrors.take(5).forEach { err ->
-                            Text(
-                                text = "[${err.component}] ${err.message}",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontSize = 10.sp
-                                ),
-                                color = palette.ink
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
         item(key = "dev_vault_model_resolver_card") {
             var liveOverrideInput by remember(resolvedModelsState.manualLiveOverride) {
                 mutableStateOf(resolvedModelsState.manualLiveOverride)
@@ -1395,6 +1140,278 @@ fun DeveloperVaultSheet(
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = palette.ink
                         )
+                    }
+                }
+            }
+        }
+
+        item(key = "dev_vault_last_turn_diagnostics_card") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .claySurface(palette, cornerRadius = 22.dp, elevationDp = 3.dp)
+                    .padding(14.dp)
+                    .testTag("dev_vault_last_turn_diagnostics_card"),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Last-Turn Live Pipeline Diagnostics",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = palette.ink
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clayInset(palette, cornerRadius = 14.dp)
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    DevTelemetryLine("Surface / Stage", "${lastTurnDiagnostics.surface} · Bond=${lastTurnDiagnostics.bondScore} (Stage ${lastTurnDiagnostics.bondStageNumber})")
+                    DevTelemetryLine(
+                        "4-Axis Neuro",
+                        "V=${lastTurnDiagnostics.valence.toInt()} A=${lastTurnDiagnostics.arousal.toInt()} Att=${lastTurnDiagnostics.attachment.toInt()} H=${lastTurnDiagnostics.hurtScore.toInt()}"
+                    )
+                    DevTelemetryLine("Drive / Clock", "${lastTurnDiagnostics.dominantDrive} · ${lastTurnDiagnostics.bioClockPhase}")
+                    DevTelemetryLine("Vocal Engine", "${lastTurnDiagnostics.vocalExpressionWire} (${lastTurnDiagnostics.voiceName})")
+                    if (lastTurnDiagnostics.vocalCueSummary.isNotBlank()) {
+                        DevTelemetryLine("Voice Cue", lastTurnDiagnostics.vocalCueSummary)
+                    }
+                    if (lastTurnDiagnostics.liveMidCallWhisperPreview.isNotBlank()) {
+                        DevTelemetryLine("Live Whisper", lastTurnDiagnostics.liveMidCallWhisperPreview)
+                    }
+                    DevTelemetryLine(
+                        "Live API",
+                        "${lastTurnDiagnostics.liveApiVersion} · Affective=${if (lastTurnDiagnostics.liveAffectiveDialogActive) "ON" else "OFF"}"
+                    )
+                    DevTelemetryLine(
+                        "Live Model",
+                        resolvedModelsState.activeLiveModel.ifBlank { lastTurnDiagnostics.liveModelId }
+                            .ifBlank { "None (unconfigured)" }
+                    )
+                    DevTelemetryLine(
+                        "Chat Model",
+                        buildString {
+                            append(
+                                lastTurnDiagnostics.chatModelId.ifBlank { resolvedModelsState.activeChatModel }
+                                    .ifBlank { "None (unconfigured)" }
+                            )
+                            if (lastTurnDiagnostics.chatHttpStatus > 0) {
+                                append(" · HTTP ${lastTurnDiagnostics.chatHttpStatus}")
+                            }
+                        }
+                    )
+                    DevTelemetryLine(
+                        "Audio / AEC",
+                        "${lastTurnDiagnostics.audioOutputRoute} · AEC=${if (lastTurnDiagnostics.hardwareAecAttached) "HW" else "SW"} · Lockout=${lastTurnDiagnostics.postSpeechEchoLockoutMs}ms · Underruns=${lastTurnDiagnostics.underrunCount}"
+                    )
+                    DevTelemetryLine(
+                        "Barge-In",
+                        "Count=${lastTurnDiagnostics.bargeInCount} · Flush=${lastTurnDiagnostics.lastBargeInLatencyMs}ms"
+                    )
+                    DevTelemetryLine(
+                        "VAD / End",
+                        "Pauses=${lastTurnDiagnostics.vadPauseDetectedCount} · StreamEnd=${lastTurnDiagnostics.audioStreamEndSentCount}"
+                    )
+                    DevTelemetryLine(
+                        "Audio Epoch",
+                        "Flush=${lastTurnDiagnostics.turnEpochFlushCount} · StaleDrop=${lastTurnDiagnostics.stalePcmDroppedCount} · SelfBlocked=${lastTurnDiagnostics.selfBargeInBlockedCount} · Duck=${if (lastTurnDiagnostics.speechGatedDuckActive) "ON" else "OFF"}"
+                    )
+                    DevTelemetryLine(
+                        "Whispers",
+                        "Delivered=${lastTurnDiagnostics.whisperDeliveredCount} · Rejected=${lastTurnDiagnostics.whisperRejectedCount}"
+                    )
+                    DevTelemetryLine(
+                        "Live Parity",
+                        "Lang=${lastTurnDiagnostics.liveLanguageSwitchCount} · Neuro=${lastTurnDiagnostics.liveNeuroTurnUpdates} · L7=${lastTurnDiagnostics.layer7OnlineExtractionCalls} · Mem=${lastTurnDiagnostics.liveMemoryLearnedCount} · Vault=${lastTurnDiagnostics.liveVaultSyncCount}"
+                    )
+                    DevTelemetryLine(
+                        "Wave 6",
+                        "Tick=${lastTurnDiagnostics.wave6SchedulerLastTickMs}ms · ShieldBlocks=${lastTurnDiagnostics.wave6ShieldBlockCount}"
+                    )
+                    DevTelemetryLine(
+                        "YouTube Engine",
+                        "Play=${lastTurnDiagnostics.ytAndroidPlays} · A11y=${lastTurnDiagnostics.ytAndroidA11yFallbacks} · AdSkip=${lastTurnDiagnostics.ytAndroidAdSkips}/${lastTurnDiagnostics.ytAndroidAutoAdSkips} · SkipVid=${lastTurnDiagnostics.ytAndroidVideoSkipsNextPrev} · Guard=${lastTurnDiagnostics.ytAndroidCountdownGuards} · Seek=${lastTurnDiagnostics.ytAndroidMediaSessionSeeks}/${lastTurnDiagnostics.ytAndroidWebControlSeeks}/${lastTurnDiagnostics.ytAndroidGestureSeeks} · State=${lastTurnDiagnostics.ytAndroidStateExtractions}"
+                    )
+                    var ytAutoAdSkipEnabled by remember(context) {
+                        mutableStateOf(com.jarvis.assistant.youtube.YouTubeSmartPreferences.isAutoAdSkipEnabled(context))
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp)
+                            .testTag("dev_vault_yt_auto_ad_skip_row"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "YouTube Auto-Ad-Skip",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = palette.ink
+                            )
+                            Text(
+                                text = if (ytAutoAdSkipEnabled) "ON · Instant live A11y skip (YouTube/Chrome/Brave)" else "OFF · Manual skip only",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.inkMuted
+                            )
+                        }
+                        ClaySwitch(
+                            checked = ytAutoAdSkipEnabled,
+                            onCheckedChange = { enabled ->
+                                ytAutoAdSkipEnabled = enabled
+                                com.jarvis.assistant.youtube.YouTubeSmartPreferences.setAutoAdSkipEnabled(context, enabled)
+                            },
+                            modifier = Modifier.testTag("dev_vault_yt_auto_ad_skip_switch")
+                        )
+                    }
+                    DevTelemetryLine(
+                        "Wave 4.5 Voice",
+                        "CtrlStrip=${lastTurnDiagnostics.liveControlTokensStripped} · PoisonHeal=${lastTurnDiagnostics.livePoisonedSessionRecoveries} · Noise=${lastTurnDiagnostics.liveForeignNoiseFiltered} · FocusGrace=${lastTurnDiagnostics.audioFocusBackgroundGraceFallbacks} · TrackRebuild=${lastTurnDiagnostics.audioTrackAutoRebuilds} · SilentHeal=${lastTurnDiagnostics.liveSilentTurnRecoveries}"
+                    )
+                    DevTelemetryLine(
+                        "Wave 4.5 Agent",
+                        "Scroll=${lastTurnDiagnostics.androidGestureScrolls} · Gestures=${lastTurnDiagnostics.androidUniversalGestures} · VisionSoM=${lastTurnDiagnostics.androidVisionSomFallbacks} · Verify=${lastTurnDiagnostics.androidPostActionVerifications} · Retries=${lastTurnDiagnostics.androidZeroLieRetries} · Find=${lastTurnDiagnostics.androidScrollAndFindRuns} · Goals=${lastTurnDiagnostics.androidAutonomousGoalsRun} · TierC=${lastTurnDiagnostics.androidTierCConfirmBlocks}"
+                    )
+                    DevTelemetryLine(
+                        "Wave 5 Sync",
+                        "Inbound=${lastTurnDiagnostics.oneSoulInboundPcMerges} · AutoPush=${lastTurnDiagnostics.oneSoulConnectAutoPushes} · EchoSkip=${lastTurnDiagnostics.oneSoulEchoLoopsPrevented} · Outbox=${lastTurnDiagnostics.oneSoulOutboxFlushes} · PcRoute=${lastTurnDiagnostics.ritualArbitratorPcRoutes} · PhoneFallback=${lastTurnDiagnostics.ritualArbitratorPhoneFallbacks} · Friction=${lastTurnDiagnostics.ritualPcFrictionSkips} · Patterns=${lastTurnDiagnostics.pcPatternProposalsQueued}"
+                    )
+                    DevTelemetryLine(
+                        "Wave 5 Handoff",
+                        "Rx=${lastTurnDiagnostics.handoffTeleportsReceived} · Tx=${lastTurnDiagnostics.handoffTeleportsSent} · Sha256=${lastTurnDiagnostics.handoffFilesSha256Verified} · WatchAnnounce=${lastTurnDiagnostics.taskWatcherAnnouncements} · WatchShield=${lastTurnDiagnostics.taskWatcherShieldBlocks} · MicOpen=${lastTurnDiagnostics.proactiveAutoMicOpens} · MicExt=${lastTurnDiagnostics.proactiveAutoMicSpeechExtensions} · XDevCancel=${lastTurnDiagnostics.approvalCrossDeviceCancels}"
+                    )
+                    val wave6DiagStrip = com.jarvis.assistant.sky.SkyDiagnosticsSnapshot(
+                        uiaReady = true,
+                        dpiMode = "V2",
+                        voiceOwner = lastTurnDiagnostics.voiceEndpointOwner,
+                        keySyncStatus = lastTurnDiagnostics.apiKeySyncStatus,
+                        lastFlushMs = lastTurnDiagnostics.lastBargeInLocalFlushMs,
+                        lastTtftMs = lastTurnDiagnostics.lastTurnTtftMs,
+                        contextCompressionActive = lastTurnDiagnostics.contextCompressionActive,
+                        pcVoiceReady = lastTurnDiagnostics.pcVoiceReady
+                    ).toCompactStripText()
+                    DevTelemetryLine("Wave 6 Sky", wave6DiagStrip)
+                    DevTelemetryLine(
+                        "Guards",
+                        "Subtext=${lastTurnDiagnostics.subtextFlag} · AntiFixIt=${lastTurnDiagnostics.antiFixItActive} · Wingman=${lastTurnDiagnostics.wingmanShieldActive} · Vision=${lastTurnDiagnostics.visualCoPresenceActive}"
+                    )
+                    DevTelemetryLine("Soul Tokens", "${lastTurnDiagnostics.soulPromptTokens} / 1450")
+                }
+
+                if (diagnosticErrors.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clayInset(palette, cornerRadius = 12.dp)
+                            .padding(10.dp)
+                            .testTag("dev_vault_error_ring_card"),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = "Recent Pipeline Alerts (${diagnosticErrors.size})",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = palette.terracottaAccentText
+                        )
+                        diagnosticErrors.take(5).forEach { err ->
+                            Text(
+                                text = "[${err.component}] ${err.message}",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 10.sp
+                                ),
+                                color = palette.ink
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item(key = "dev_vault_v75_health_check_card") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .claySurface(palette, cornerRadius = 22.dp, elevationDp = 3.dp)
+                    .padding(14.dp)
+                    .testTag("dev_vault_v75_health_check_card"),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "V7.5 Sky-Mode 7-Subsystem Health Check",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = palette.ink
+                )
+                ClayButtonContainer(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(42.dp)
+                        .testTag("run_v75_health_check_button"),
+                    tone = ClayTone.TEAL,
+                    cornerRadius = 12.dp,
+                    enforceMinTouchTarget = false,
+                    onClick = {
+                        if (!v75HealthRunning) {
+                            v75HealthRunning = true
+                            coroutineScope.launch(Dispatchers.IO) {
+                                val runner = com.jarvis.assistant.sky.V75HealthCheckRunner {
+                                    val diag = com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.lastTurnSnapshot.value
+                                    val a11ySvc = com.jarvis.assistant.JarvisAccessibilityService.getInstance()
+                                    val tunnelSnap = com.jarvis.assistant.pcautomation.ZeroTouchPcTunnel.getInstance(context).snapshot.value
+                                    com.jarvis.assistant.sky.HealthCheckProbeSnapshot(
+                                        micAudioReady = true,
+                                        hardwareAecAttached = diag.hardwareAecAttached,
+                                        accessibilityEnabled = a11ySvc != null,
+                                        canPerformGestures = a11ySvc != null,
+                                        canTakeScreenshot = a11ySvc != null,
+                                        pcTunnelConnected = tunnelSnap.isConnected,
+                                        pcSupportsPush = tunnelSnap.isConnected,
+                                        keySyncFingerprint = diag.apiKeySyncFingerprint,
+                                        keySyncStatus = diag.apiKeySyncStatus,
+                                        voiceOwner = diag.voiceEndpointOwner,
+                                        pcVoiceReady = diag.pcVoiceReady,
+                                        memoryHygieneHealthy = diagnosticErrors.isEmpty(),
+                                        youtubeRouterReady = true
+                                    )
+                                }
+                                val rows = runner.runAll()
+                                withContext(Dispatchers.Main) {
+                                    v75HealthRows = rows
+                                    v75HealthRunning = false
+                                }
+                            }
+                        }
+                    }
+                ) {
+                    Text(
+                        text = if (v75HealthRunning) "Running V7.5 Health Check..." else "Run Full V7.5 Health Check",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White
+                    )
+                }
+                if (v75HealthRows.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clayInset(palette, cornerRadius = 10.dp)
+                            .padding(8.dp)
+                            .testTag("v75_health_check_results"),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        v75HealthRows.forEach { row ->
+                            val badgeColor = when (row.status) {
+                                com.jarvis.assistant.sky.HealthCheckStatus.GREEN -> palette.tealAccentText
+                                com.jarvis.assistant.sky.HealthCheckStatus.WARN -> palette.inkSecondary
+                                com.jarvis.assistant.sky.HealthCheckStatus.FAIL -> palette.terracottaAccentText
+                            }
+                            Text(
+                                text = "[${row.status.name}] ${row.title}: ${row.detail}",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 10.sp
+                                ),
+                                color = badgeColor
+                            )
+                        }
                     }
                 }
             }

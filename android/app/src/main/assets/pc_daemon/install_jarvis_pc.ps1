@@ -313,10 +313,36 @@ try {
     Pop-Location
 }
 
-# Step F: Create/update Startup auto-start AND Desktop ON/OFF toggle shortcuts
+# Step F: Idempotent Windows Firewall rules (-RemoteAddress LocalSubnet) & wake-recovery task (non-admin safe)
+$WssRuleName  = "JARVIS_PC_Daemon_WSS_TCP"
+$UdpRuleName  = "JARVIS_PC_Daemon_Discovery_UDP"
+$WakeTaskName = "JARVIS_PC_Daemon_WakeRecovery"
+try {
+    Remove-NetFirewallRule -DisplayName $WssRuleName -ErrorAction SilentlyContinue
+    New-NetFirewallRule -DisplayName $WssRuleName -Direction Inbound -Protocol TCP -LocalPort $WssPort -RemoteAddress LocalSubnet -Profile Private,Domain -Action Allow -ErrorAction Stop | Out-Null
+    Remove-NetFirewallRule -DisplayName $UdpRuleName -ErrorAction SilentlyContinue
+    New-NetFirewallRule -DisplayName $UdpRuleName -Direction Inbound -Protocol UDP -LocalPort $UdpPort -RemoteAddress LocalSubnet -Profile Private,Domain -Action Allow -ErrorAction Stop | Out-Null
+    Write-Host "[OK] Firewall rules scoped to LocalSubnet (TCP/$WssPort, UDP/$UdpPort)." -ForegroundColor Green
+} catch {
+    Write-Host "[WARN] Skipped Windows Firewall rule update (requires Administrator privileges)." -ForegroundColor Yellow
+}
+
 $DaemonScript = Join-Path $AppDir "jarvis_pc_daemon.py"
 $ToggleScript = Join-Path $AppDir "toggle_jarvis_pc.ps1"
 
+try {
+    $wakeAction = New-ScheduledTaskAction -Execute $VenvPythonw -Argument "`"$DaemonScript`" --data-dir `"$InstallRoot`" --port $WssPort --udp-port $UdpPort" -WorkingDirectory $AppDir
+    $cimTriggerClass = Get-CimClass -ClassName MSFT_TaskEventTrigger -Namespace Root/Microsoft/Windows/TaskScheduler
+    $wakeTrigger = New-CimInstance -CimClass $cimTriggerClass -ClientOnly
+    $wakeTrigger.Enabled = $true
+    $wakeTrigger.Subscription = "<QueryList><Query Id='0' Path='System'><Select Path='System'>*[System[Provider[@Name='Microsoft-Windows-Power-Troubleshooter'] and (EventID=1)]]</Select></Query></QueryList>"
+    $wakeSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+    Register-ScheduledTask -TaskName $WakeTaskName -Action $wakeAction -Trigger $wakeTrigger -Settings $wakeSettings -Force -ErrorAction Stop | Out-Null
+} catch {
+    Write-Host "[WARN] Skipped wake-recovery scheduled task (Startup link remains active)." -ForegroundColor Yellow
+}
+
+# Step G: Create/update Startup auto-start AND Desktop ON/OFF toggle shortcuts
 if ($manualEnabled -and $StartupDir) {
     New-ShortcutFile `
         -LinkPath $StartupLnk `
@@ -343,8 +369,21 @@ if ($manualEnabled) {
     Write-Host "[OK] Updated successfully (auto-start paused per manual_enabled=false)." -ForegroundColor Yellow
 }
 
-if ($ShowQR -or -not (Test-Path (Join-Path $InstallRoot "pairing_config.json"))) {
-    Write-Host "[INFO] Scan pairing QR in JARVIS Android app -> Settings -> Connect PC." -ForegroundColor Cyan
+$PairConfigFile = Join-Path $InstallRoot "pairing_config.json"
+if (Test-Path $PairConfigFile) {
+    try {
+        $pairCfg = Get-Content -Path $PairConfigFile -Raw | ConvertFrom-Json
+        if ($pairCfg.cert_pin_sha256) {
+            Write-Host "[PAIR] Full Cert Pin   : $($pairCfg.cert_pin_sha256)" -ForegroundColor Cyan
+        }
+        if ($pairCfg.pair_uri) {
+            Write-Host "[PAIR] 1-Line Pair URI : $($pairCfg.pair_uri)" -ForegroundColor Cyan
+        }
+    } catch {}
+}
+
+if ($ShowQR -or -not (Test-Path $PairConfigFile)) {
+    Write-Host "[INFO] Scan pairing QR (or paste Full Cert Pin / 1-Line Pair URI) in JARVIS Android app -> Settings -> Connect PC." -ForegroundColor Cyan
 } else {
     Write-Host "[INFO] Existing phone pairing and DPAPI key vault preserved." -ForegroundColor Cyan
 }
