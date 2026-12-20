@@ -334,15 +334,34 @@ class JarvisV7HyperHumanVoiceAuditTest {
         val setupLatch = CountDownLatch(1)
         val turnCompleteLatch = CountDownLatch(1)
         val whisperReceivedLatch = CountDownLatch(1)
+        val serverClosedLatch = CountDownLatch(1)
+        val serverSockets = CopyOnWriteArrayList<WebSocket>()
+        @Volatile
         var serverSocket: WebSocket? = null
 
         server.enqueue(
             MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
+                    serverSockets.add(webSocket)
                     serverSocket = webSocket
                 }
 
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    runCatching { webSocket.close(1000, null) }
+                }
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    serverClosedLatch.countDown()
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    serverClosedLatch.countDown()
+                }
+
                 override fun onMessage(webSocket: WebSocket, text: String) {
+                    if (!serverSockets.contains(webSocket)) {
+                        serverSockets.add(webSocket)
+                    }
                     val obj = JSONObject(text)
                     if (obj.has("setup")) {
                         webSocket.send("""{"setupComplete":{}}""")
@@ -413,6 +432,12 @@ class JarvisV7HyperHumanVoiceAuditTest {
             assertTrue(clientPayloads.any { it.has("clientContent") })
         } finally {
             client.shutdown()
+            serverSockets.forEach { ws ->
+                runCatching { ws.close(1000, "test complete") }
+                runCatching { ws.cancel() }
+            }
+            runCatching { serverClosedLatch.await(1, TimeUnit.SECONDS) }
+            Thread.sleep(50L)
             server.shutdown()
         }
     }

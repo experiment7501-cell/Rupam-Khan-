@@ -97,6 +97,7 @@ class GeminiLiveClient(
     private val reconnectAttempts = AtomicInteger(0)
     private val modelCandidateIndex = AtomicInteger(0)
     private val socketGeneration = AtomicLong(0L)
+    private val socketLifecycleLock = Any()
     private var reconnectJob: Job? = null
 
     @Volatile
@@ -354,18 +355,21 @@ class GeminiLiveClient(
     }
 
     fun disconnect() {
-        intentionallyClosed.set(true)
-        socketGeneration.incrementAndGet()
-        setupComplete.set(false)
-        currentlyInSpeakingState.set(false)
-        reconnectJob?.cancel()
-        reconnectJob = null
-        silentTurnWatchdogJob?.cancel()
-        silentTurnWatchdogJob = null
-        clearOutboundQueues()
-        clearReplayTrackingState()
-        val activeWs = webSocket
-        webSocket = null
+        val activeWs: WebSocket?
+        synchronized(socketLifecycleLock) {
+            intentionallyClosed.set(true)
+            socketGeneration.incrementAndGet()
+            setupComplete.set(false)
+            currentlyInSpeakingState.set(false)
+            reconnectJob?.cancel()
+            reconnectJob = null
+            silentTurnWatchdogJob?.cancel()
+            silentTurnWatchdogJob = null
+            clearOutboundQueues()
+            clearReplayTrackingState()
+            activeWs = webSocket
+            webSocket = null
+        }
         try {
             activeWs?.close(1000, "User ended session")
         } catch (e: Exception) {
@@ -397,10 +401,14 @@ class GeminiLiveClient(
         runCatching { writerWakeSignal.close() }
         runCatching { wsWriterExecutor.shutdownNow() }
         runCatching {
+            okHttp.dispatcher.cancelAll()
+            okHttp.connectionPool.evictAll()
             okHttp.dispatcher.executorService.shutdown()
-            if (!okHttp.dispatcher.executorService.awaitTermination(250, TimeUnit.MILLISECONDS)) {
+            if (!okHttp.dispatcher.executorService.awaitTermination(500, TimeUnit.MILLISECONDS)) {
                 okHttp.dispatcher.executorService.shutdownNow()
+                okHttp.dispatcher.executorService.awaitTermination(250, TimeUnit.MILLISECONDS)
             }
+            okHttp.connectionPool.evictAll()
         }
     }
 
@@ -610,15 +618,7 @@ class GeminiLiveClient(
     }
 
     private fun openSocketInternal(isResumptionReconnect: Boolean = false) {
-        try {
-            webSocket?.cancel()
-        } catch (e: Exception) {
-            com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
-                "GeminiLiveClient",
-                "Previous socket cancel warning",
-                e
-            )
-        }
+        if (intentionallyClosed.get()) return
         setupComplete.set(false)
         val attempt = reconnectAttempts.get()
         val hasHandle = !latestResumptionHandle.isNullOrBlank()
@@ -657,16 +657,28 @@ class GeminiLiveClient(
             affectiveDialogActive = useAffective,
             fromListModels = candidate.fromListModels
         )
-        val gen = socketGeneration.incrementAndGet()
 
-        webSocket = okHttp.newWebSocket(
-            req,
-            object : WebSocketListener() {
-                override fun onOpen(ws: WebSocket, response: Response) {
-                    if (intentionallyClosed.get() || gen != socketGeneration.get()) {
-                        ws.cancel()
-                        return
-                    }
+        synchronized(socketLifecycleLock) {
+            if (intentionallyClosed.get()) return
+            try {
+                webSocket?.cancel()
+            } catch (e: Exception) {
+                com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                    "GeminiLiveClient",
+                    "Previous socket cancel warning",
+                    e
+                )
+            }
+            val gen = socketGeneration.incrementAndGet()
+
+            webSocket = okHttp.newWebSocket(
+                req,
+                object : WebSocketListener() {
+                    override fun onOpen(ws: WebSocket, response: Response) {
+                        if (intentionallyClosed.get() || gen != socketGeneration.get()) {
+                            ws.cancel()
+                            return
+                        }
                     val handleToUse = if (strippedOptionalSetupFields.contains(OPT_FIELD_SESSION_RESUMPTION)) {
                         null
                     } else {
@@ -864,6 +876,7 @@ class GeminiLiveClient(
                 }
             }
         )
+        }
     }
 
     private fun isAuthFailureReason(code: Int, lowerText: String): Boolean {
