@@ -483,6 +483,28 @@ object AntiRepetitionLedger {
         )
     }
 
+    fun mergeSyncedOpeners(
+        context: Context,
+        syncedOpeners: List<String>,
+        language: AssistantLanguage = AssistantLanguage.HINGLISH,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        if (syncedOpeners.isEmpty()) return
+        val added = mutableListOf<String>()
+        synchronized(lock) {
+            for (raw in syncedOpeners) {
+                val norm = normalizeOpener(raw)
+                if (norm.isNotEmpty() && norm !in openers) {
+                    pushBounded(openers, norm, MAX_OPENERS)
+                    added.add(norm)
+                }
+            }
+        }
+        added.forEach { norm ->
+            mirrorSlotToDisk(context, SLOT_OPENER, norm, norm, language, nowMs, MAX_OPENERS)
+        }
+    }
+
     fun resetToDay0(context: Context? = null) {
         synchronized(lock) {
             openers.clear()

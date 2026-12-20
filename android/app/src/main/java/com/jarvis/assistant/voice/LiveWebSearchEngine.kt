@@ -7,6 +7,7 @@ import android.util.Log
 import com.jarvis.assistant.automation.AccessibilityServiceHealth
 import com.jarvis.assistant.data.GroundingSource
 import com.jarvis.assistant.data.JarvisSettings
+import com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -485,10 +486,27 @@ class LiveWebSearchEngine(
     private fun logSanitizedError(message: String) {
         val clean = AccessibilityServiceHealth.sanitizeDiagnosticText(message, 600)
         runCatching { Log.e(TAG, clean) }
+        JarvisPipelineDiagnostics.recordError("LiveWebSearchEngine", clean)
     }
 
     private fun <T : SearchResult> record(result: T): T {
         _lastResultCode.value = result.diagnosticCode
+        if (result !is SearchResult.Success && result !is SearchResult.DisabledInSettings) {
+            val detail = when (result) {
+                is SearchResult.NetworkOffline -> result.message
+                is SearchResult.InvalidApiKey -> result.message
+                is SearchResult.BadRequestOrModel -> result.message
+                is SearchResult.QuotaExceeded -> result.message
+                is SearchResult.NetworkTimeout -> result.message
+                is SearchResult.EmptyResults -> result.message
+                is SearchResult.UnexpectedError -> result.message
+                else -> result.diagnosticCode
+            }
+            JarvisPipelineDiagnostics.recordError(
+                component = "LiveWebSearchEngine",
+                message = "${result.diagnosticCode}: $detail"
+            )
+        }
         return result
     }
 

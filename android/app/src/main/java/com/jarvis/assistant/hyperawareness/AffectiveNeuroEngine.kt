@@ -822,6 +822,36 @@ object AffectiveNeuroEngine {
         }
     }
 
+    /**
+     * Production One-Soul synchronization hook: restores/merges canonical valence, arousal,
+     * attachment, and hurt scores safely within bounds while updating dominant drive.
+     */
+    fun applySyncedAffectiveState(
+        context: Context,
+        valence: Float? = null,
+        arousal: Float? = null,
+        attachment: Float? = null,
+        hurtScore: Float? = null,
+        nowMillis: Long = nowMs()
+    ): JarvisAffectiveStateRecord {
+        return synchronized(syncLock) {
+            val db = JarvisAutonomousDatabase.getInstance(context.applicationContext)
+            val current = db.getAffectiveState()
+            val updated = current.copy(
+                valence = valence?.takeIf { !it.isNaN() }?.coerceIn(0f, 100f) ?: current.valence,
+                arousal = arousal?.takeIf { !it.isNaN() }?.coerceIn(0f, 100f) ?: current.arousal,
+                attachment = attachment?.takeIf { !it.isNaN() }?.coerceIn(0f, 100f) ?: current.attachment,
+                hurtScore = hurtScore?.takeIf { !it.isNaN() }?.coerceIn(0f, JarvisAffectiveStateRecord.MAX_HURT_SCORE)
+                    ?: current.hurtScore,
+                lastDecayAtMillis = nowMillis
+            )
+            val withDrive = updateDominantDrive(context, updated, nowMillis)
+            db.upsertAffectiveState(withDrive)
+            _stateFlow.value = withDrive
+            withDrive
+        }
+    }
+
     fun clearForTesting() {
         clockOverrideForTesting = null
         synchronized(syncLock) {

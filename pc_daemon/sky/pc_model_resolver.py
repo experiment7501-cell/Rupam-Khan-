@@ -41,14 +41,50 @@ LIVE_API_VERSION_AFFECTIVE = "v1alpha"
 LIVE_API_VERSION_COMPAT = "v1beta"
 
 _VERSION_NUMBERS_RE = re.compile(r"(\d+(?:\.\d+)?)")
-_EXCLUDED_NON_CHAT_TOKENS = (
-    "embedding",
-    "aqa",
+_PRIMARY_FAMILY_VERSION_RE = re.compile(r"^(gemini|synth)-(\d+)(?:\.(\d+))?(?:-|$)")
+_ALLOWED_FAMILY_PREFIXES = ("gemini-", "synth-")
+_RETIRED_LIVE_TOKEN = "2.0-" + "flash-live"
+
+_EXCLUDED_CHAT_TOKENS = (
+    "antigravity",
+    "lyria",
+    "music",
+    "audio",
+    "image",
     "imagen",
     "veo",
+    "nano-banana",
+    "speech",
+    "tts",
+    "realtime",
+    "-live",
+    "live-",
+    "chirp",
+    "learnlm",
+    "deep-research",
+    "medgemma",
+    "transcribe",
+    "computer-use",
+    "embedding",
+    "aqa",
+    "gemma-",
     "robotics",
     "bisect",
     "moderation",
+)
+
+_EXCLUDED_LIVE_TOKENS = (
+    "robotics",
+    "transcribe",
+    "translate",
+    "lyria",
+    "music",
+    "imagen",
+    "veo",
+    "embedding",
+    "aqa",
+    "gemma-",
+    "antigravity",
 )
 
 
@@ -146,7 +182,16 @@ class UrllibListModelsTransport:
 
 def _parse_version_weight(model_id: str) -> int:
     """Dynamically extracts major.minor numeric tokens without hardcoding model versions."""
-    short = (model_id or "").lower().removeprefix("models/")
+    short = (model_id or "").lower().removeprefix("models/").strip()
+    if not short.startswith(_ALLOWED_FAMILY_PREFIXES):
+        return -1000
+    family_bonus = 50 if short.startswith("gemini-") else 0
+    prim = _PRIMARY_FAMILY_VERSION_RE.match(short)
+    if prim:
+        major = int(prim.group(2))
+        minor = int(prim.group(3) or "0")
+        return min(major * 100 + minor * 10 + family_bonus, 9900)
+
     best_weight = 0
     for m in _VERSION_NUMBERS_RE.finditer(short):
         token = m.group(1)
@@ -156,12 +201,14 @@ def _parse_version_weight(model_id: str) -> int:
         else:
             val = int(token)
             # Ignore date suffixes like 2025/12 when scoring architecture generation
-            if val >= 2000 or m.start() > 0 and short[m.start() - 1] == "-":
+            if val >= 2000 or (val <= 12 and "-" in short[max(0, m.start() - 1):m.end() + 5]):
                 continue
             weight = val * 100
         if weight > best_weight:
             best_weight = weight
-    return min(best_weight, 9900)
+    if best_weight <= 0:
+        return 100 + family_bonus
+    return min(best_weight + family_bonus, 9900)
 
 
 class PcGeminiModelResolver:
@@ -317,6 +364,9 @@ class PcGeminiModelResolver:
         if not merged:
             self._last_refresh_error = "; ".join(errors) or "No models discovered"
             self._offline_fallbacks += 1
+            if self._cached_models:
+                # Offline resilience: keep last-known-good catalog even after TTL expiry
+                return dict(self._cached_models)
             raise PcModelOfflineError(
                 f"Dynamic Gemini discovery failed across all API endpoints: {self._last_refresh_error}",
                 reason="OFFLINE_UNREACHABLE",
@@ -336,41 +386,45 @@ class PcGeminiModelResolver:
     ) -> Optional[ResolvedModelCandidate]:
         model_id = str(entry["name"])
         lower = model_id.lower()
+        short = lower.removeprefix("models/").strip()
+        if not short.startswith(_ALLOWED_FAMILY_PREFIXES):
+            return None
         display = str(entry["displayName"])
         desc_lower = str(entry.get("description") or "").lower()
         methods = tuple(sorted(entry["methods"]))
         methods_lower = {m.lower() for m in methods}
         versions = tuple(sorted(entry["versions"]))
 
-        if any(bad in lower for bad in _EXCLUDED_NON_CHAT_TOKENS):
-            return None
-
         supports_bidi = "bidigeneratecontent" in methods_lower
         supports_gen = "generatecontent" in methods_lower
-        supports_native_audio = "native-audio" in lower or "native audio" in desc_lower
-        supports_tts_only = "tts" in lower and not supports_bidi
-        supports_thinking = "thinking" in lower or "pro" in lower or "reasoning" in desc_lower
+        supports_native_audio = "native-audio" in short or "native audio" in desc_lower
+        supports_tts_only = "tts" in short and not supports_bidi
+        supports_thinking = "thinking" in short or "pro" in short or "reasoning" in desc_lower
         supports_vision = (
-            "vision" in lower
+            "vision" in short
             or ("multimodal" in desc_lower or "image" in desc_lower or "video" in desc_lower)
-            or ("flash" in lower and not supports_tts_only and not supports_native_audio)
-            or ("pro" in lower and not supports_tts_only)
+            or ("flash" in short and not supports_tts_only and not supports_native_audio)
+            or ("pro" in short and not supports_tts_only)
         )
 
-        version_weight = _parse_version_weight(lower)
+        version_weight = _parse_version_weight(short)
+        if version_weight < 0:
+            return None
         score = version_weight
 
         if lane == LANE_LIVE_AFFECTIVE:
             if not supports_bidi:
                 return None
+            if _RETIRED_LIVE_TOKEN in short or any(bad in short for bad in _EXCLUDED_LIVE_TOKENS):
+                return None
             # Exact Batch 1 Android parity: native-audio models rank FIRST above generic live models
             if supports_native_audio:
                 score += 1000
-            elif "live" in lower:
+            elif "live" in short:
                 score += 400
             if LIVE_API_VERSION_AFFECTIVE in versions:
                 score += 500
-            if "preview" in lower:
+            if "preview" in short:
                 score += 20
             pref_ver = (
                 LIVE_API_VERSION_AFFECTIVE
@@ -380,7 +434,9 @@ class PcGeminiModelResolver:
         else:
             if not supports_gen or supports_tts_only:
                 return None
-            if supports_native_audio and "flash" not in lower:
+            if short.endswith("-live") or any(bad in short for bad in _EXCLUDED_CHAT_TOKENS):
+                return None
+            if supports_native_audio:
                 return None
             pref_ver = (
                 LIVE_API_VERSION_COMPAT

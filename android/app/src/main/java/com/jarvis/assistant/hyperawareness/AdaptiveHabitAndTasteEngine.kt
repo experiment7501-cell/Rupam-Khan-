@@ -40,7 +40,7 @@ object AdaptiveHabitAndTasteEngine {
     )
 
     private val RITUAL_DIRECTIVE_REGEX = Regex(
-        "\\b(?:whenever|when|every time|jab bhi|jakhon|routine|habit|always|rule|whenever i say|jab bhi bolu|jakhon bolbo)\\b",
+        "(?:\\b(?:whenever|every\\s+time|every\\s+(?:morning|night|evening|day)|from\\s+now\\s+on|make\\s+(?:it|this)\\s+a\\s+(?:habit|routine|rule)|routine|habit|always\\s+.+\\bwhen\\b|whenever\\s+i\\s+(?:say|open|start|finish)|jab\\s+bhi|jabh\\s+bhi|har\\s+roz|har\\s+din|roz\\s+(?:subah|raat|shaam)|hamesha|meri\\s+(?:habit|aadat|routine)|mera\\s+routine|bolu\\s+toh|boloon\\s+toh|kar\\s+diya\\s+kar|jakhon|jokhon|jokhoni|protidin|shobshomoy|sob\\s+somoy|amar\\s+(?:habit|routine)|bolbo\\s+tokhon)\\b|(?:जब\\s*भी|हर\\s*रोज|हर\\s*दिन|हमेशा|मेरी\\s*आदत|मेरा\\s*रूटीन|कर\\s*दिया\\s*कर|बोल[ूंूँ]\\s*तो)|(?:যখনই?|সবসম[য়য]|প্রতিদিন|রোজ|আমার\\s*রুটিন|করে\\s*দিস)|\\bwhen\\b.+\\b(?:always|usually|open|start|turn|mute|play|dim)\\b)",
         RegexOption.IGNORE_CASE
     )
 
@@ -172,7 +172,7 @@ object AdaptiveHabitAndTasteEngine {
         var action = ""
 
         val wheneverMatch = Regex(
-            "(?:whenever|when|jab bhi|jakhon)\\s+(?:i\\s+say\\s+|ami\\s+bolbo\\s+|bolu\\s+)?[\"']?([^,\"'–—]+)[\"']?\\s*(?:,|then|toh|tahole)?\\s*(.+)",
+            "(?:whenever|when|every\\s+time|jab\\s+bhi|jabh\\s+bhi|har\\s+roz|roz|hamesha|jakhon|jokhon|jokhoni|protidin|जब\\s*भी|हमेशा|हर\\s*रोज|যখনই?|প্রতিদিন)\\s+(?:(?:main|mein|i|ami)\\s+)?(?:say|bolu|boloon|bolbo|bolechi|बोल[ूंूँ]|বলি)?\\s*[\"']?([^,\"'–—]+)[\"']?\\s*(?:,|then|toh|to|tahole|tokhon|tarpor|तो|তাহলে)\\s*(.+)",
             RegexOption.IGNORE_CASE
         ).find(text)
 
@@ -180,8 +180,8 @@ object AdaptiveHabitAndTasteEngine {
             triggerPhrase = wheneverMatch.groupValues[1].trim()
             action = wheneverMatch.groupValues[2].trim()
         } else {
-            triggerPhrase = text.take(30).trim()
-            action = text.takeLast(40).trim()
+            triggerPhrase = text.take(40).trim()
+            action = text.takeLast(48).trim()
         }
 
         val normSig = normalizeSignature(triggerPhrase)

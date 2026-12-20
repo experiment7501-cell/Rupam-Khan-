@@ -349,6 +349,34 @@ object BondEscalationEngine {
         }
     }
 
+    /**
+     * Production One-Soul synchronization hook used by [LivingVaultsSoulBridge].
+     * Applies canonical synced bond state safely via [mutateState].
+     */
+    fun applySyncedBondState(
+        context: Context,
+        bondScore: Int? = null,
+        roastTolerance: Int? = null,
+        bondStageNumber: Int? = null,
+        nowMs: Long = this.nowMs()
+    ): CompanionBondStateRecord {
+        return mutateState(context, nowMs) { cur ->
+            val targetBond = bondScore?.coerceIn(0, 100) ?: cur.bondScore
+            val targetRoast = roastTolerance?.coerceIn(0, 100) ?: cur.roastTolerance
+            val derivedStage = deriveBondStageFromScore(targetBond).stageNumber
+            val targetStage = maxOf(
+                cur.highestUnlockedStage,
+                bondStageNumber?.coerceIn(1, 5) ?: derivedStage,
+                derivedStage
+            )
+            cur.copy(
+                bondScore = targetBond,
+                roastTolerance = targetRoast,
+                highestUnlockedStage = targetStage
+            )
+        }
+    }
+
     fun updateBondScoreDirectForTesting(context: Context, bondScore: Int): CompanionBondStateRecord {
         return mutateState(context, nowMs()) { cur ->
             cur.copy(bondScore = bondScore.coerceIn(0, 100))

@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
+import java.util.UUID
 
 @Keep
 data class OpinionEvolutionDelta(
@@ -36,20 +37,25 @@ data class VaultsSoulInjection(
  * Connects all 5 existing Living Vaults seamlessly into:
  * - Warm candid pushback (Confirmed User Preference #2: warm candid friend with honest reasoning,
  *   bounded by `roastTolerance` and mood — never a blind yes-man, never hostile).
- * - `Evo` stance evolution ledger (`previousStance -> evolvedStance`, reason, timestamp).
+ * - `Evo` stance evolution ledger (`previousStance -> evolvedStance`, reason, timestamp), persisted
+ *   durably in encrypted SQLite v23 (`opinion_evolution_deltas`) across process restarts.
  * - `Parked` contextual resurfacing with TTL and non-interruption during urgent commands.
  * - `Chapters` & `Ring` continuity with `AntiRepetitionLedger` and `UnifiedTimelineRepository`.
  * - Wingman Privacy Shield masking (masks sharp opinions, private parked threads, and hurt state
  *   when guests/strangers are present).
- * - Android <-> PC One-Soul JSON delta serialization + atomic Fresh-Start wipe.
+ * - Android <-> PC One-Soul JSON delta serialization + canonical snapshot restoration + Fresh-Start wipe.
  */
 object LivingVaultsSoulBridge {
 
     private const val MAX_EVO_HISTORY = 30
     private const val PARKED_DEFAULT_TTL_MS = 14L * 24L * 3600_000L // 14 days
+    private const val EVO_TOPIC_COOLDOWN_MS = 60L * 60_000L // 1 hour per topic
 
     private val lock = Any()
     private val evolutionDeltas = mutableListOf<OpinionEvolutionDelta>()
+
+    @Volatile
+    private var deltasHydratedFromDb = false
 
     private val _evoHistoryFlow = MutableStateFlow<List<OpinionEvolutionDelta>>(emptyList())
     val evoHistoryFlow: StateFlow<List<OpinionEvolutionDelta>> = _evoHistoryFlow.asStateFlow()
@@ -64,9 +70,28 @@ object LivingVaultsSoulBridge {
         RegexOption.IGNORE_CASE
     )
 
+    private val PERSUASION_OR_RECONSIDER_REGEX = Regex(
+        "\\b(?:actually|not\\s+really|change\\s+your\\s+mind|consider|instead|better\\s+than|overrated|underrated|disagree|agree\\s+to|because|kyunki|lekin|par\\s+yaar|nahi\\s+yaar|sahi\\s+mein|soch\\s+ke\\s+dekh|kintu|karon|asole|amar\\s+mone\\s+hoy)\\b",
+        RegexOption.IGNORE_CASE
+    )
+
+    private fun ensureHydratedFromDbLocked(context: Context) {
+        if (deltasHydratedFromDb) return
+        val dbRows = runCatching {
+            JarvisAutonomousDatabase.getInstance(context.applicationContext)
+                .getOpinionEvolutionDeltas(limit = MAX_EVO_HISTORY)
+        }.getOrDefault(emptyList())
+        if (dbRows.isNotEmpty() && evolutionDeltas.isEmpty()) {
+            evolutionDeltas.addAll(dbRows.take(MAX_EVO_HISTORY))
+            _evoHistoryFlow.value = evolutionDeltas.toList()
+        }
+        deltasHydratedFromDb = true
+    }
+
     /**
      * Records a genuine stance evolution (`previousStance -> evolvedStance`) when the user's
-     * reasoning persuades JARVIS to revise an existing `Opinions` Vault entry.
+     * reasoning persuades JARVIS to revise an existing `Opinions` Vault entry, persisting both
+     * the updated opinion and the `Evo` ledger delta to encrypted SQLite v23.
      */
     fun evolveOpinion(
         context: Context,
@@ -76,11 +101,16 @@ object LivingVaultsSoulBridge {
         newConviction0To100: Int = 70,
         nowMs: Long = System.currentTimeMillis()
     ): OpinionEvolutionDelta? = synchronized(lock) {
+        ensureHydratedFromDbLocked(context)
         val cleanKey = topicKey.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), "_").take(64)
         val cleanStance = DirectedSpeechGate.stripControlTags(newStance).trim().take(200)
         val cleanReason = DirectedSpeechGate.stripControlTags(reason).trim().take(160)
         if (cleanKey.isEmpty() || cleanStance.length < 8) return null
-        if (UnifiedMemoryRepository.containsBlockedPrivateSecret(cleanStance)) return null
+        if (UnifiedMemoryRepository.containsBlockedPrivateSecret(cleanStance) ||
+            UnifiedMemoryRepository.containsBlockedPrivateSecret(cleanReason)
+        ) {
+            return null
+        }
 
         val db = JarvisAutonomousDatabase.getInstance(context.applicationContext)
         val existing = db.getAllCompanionOpinions(limit = 40)
@@ -105,12 +135,71 @@ object LivingVaultsSoulBridge {
             convictionAfter = newConviction0To100.coerceIn(0, 100),
             timestampMs = nowMs
         )
+        db.insertOpinionEvolutionDelta(delta)
         evolutionDeltas.add(0, delta)
         while (evolutionDeltas.size > MAX_EVO_HISTORY) {
             evolutionDeltas.removeAt(evolutionDeltas.lastIndex)
         }
         _evoHistoryFlow.value = evolutionDeltas.toList()
         delta
+    }
+
+    /**
+     * Live Voice & Text Chat post-turn hook: evaluates whether a subjective exchange shifted or
+     * deepened JARVIS's stance on a resonated `Opinions` topic and persists an `Evo` delta cleanly.
+     */
+    fun evaluateAndRecordStanceEvolutionIfTriggered(
+        context: Context,
+        userText: String,
+        assistantReply: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): OpinionEvolutionDelta? {
+        val cleanUser = DirectedSpeechGate.stripControlTags(userText).trim()
+        val cleanReply = DirectedSpeechGate.stripControlTags(assistantReply).trim()
+        if (cleanUser.length < 16 || cleanReply.length < 16) return null
+        if (URGENT_OR_EXECUTION_REGEX.containsMatchIn(cleanUser)) return null
+        if (UnifiedMemoryRepository.containsBlockedPrivateSecret(cleanUser) ||
+            UnifiedMemoryRepository.containsBlockedPrivateSecret(cleanReply)
+        ) {
+            return null
+        }
+        if (!PERSUASION_OR_RECONSIDER_REGEX.containsMatchIn(cleanUser)) return null
+
+        val db = JarvisAutonomousDatabase.getInstance(context.applicationContext)
+        val opinions = runCatching { db.getAllCompanionOpinions(limit = 24) }.getOrDefault(emptyList())
+        if (opinions.isEmpty()) return null
+
+        val lowerUser = cleanUser.lowercase(Locale.ROOT)
+        val userTokens = lowerUser.split(Regex("[^a-z0-9]+")).filter { it.length >= 4 }.toSet()
+        if (userTokens.isEmpty()) return null
+
+        val resonated = opinions.firstOrNull { op ->
+            val keyWords = op.topicKey.split('_').filter { it.length >= 4 }
+            val stanceWords = op.stanceSummary.lowercase(Locale.ROOT).split(Regex("[^a-z0-9]+")).filter { it.length >= 4 }
+            keyWords.any { it in userTokens } || stanceWords.count { it in userTokens } >= 2
+        } ?: return null
+
+        if ((nowMs - resonated.lastDebatedAtMillis) in 0L until EVO_TOPIC_COOLDOWN_MS) {
+            return null
+        }
+
+        val firstSentence = cleanReply
+            .split(Regex("(?<=[.!?।])\\s+"))
+            .firstOrNull { it.trim().length >= 16 }
+            ?.trim()
+            ?.take(180)
+            ?: return null
+        if (firstSentence.equals(resonated.stanceSummary, ignoreCase = true)) return null
+
+        val nextConviction = (resonated.convictionScore * 10 - 5).coerceIn(45, 90)
+        return evolveOpinion(
+            context = context,
+            topicKey = resonated.topicKey,
+            newStance = firstSentence,
+            reason = "Refined perspective after talking with user: ${cleanUser.take(90)}",
+            newConviction0To100 = nextConviction,
+            nowMs = nowMs
+        )
     }
 
     /**
@@ -172,6 +261,7 @@ object LivingVaultsSoulBridge {
 
         // 2. Evo (latest stance evolution if topic resonates)
         val latestEvo = synchronized(lock) {
+            ensureHydratedFromDbLocked(context)
             evolutionDeltas.firstOrNull { delta ->
                 clean.lowercase(Locale.ROOT).contains(delta.topicKey.replace("_", " ")) ||
                     clean.lowercase(Locale.ROOT).contains(delta.topicKey)
@@ -242,7 +332,10 @@ object LivingVaultsSoulBridge {
         val langPayload = LanguageSoulEngine.buildOneSoulSyncPayload()
         val opinions = runCatching { db.getAllCompanionOpinions(limit = 8) }.getOrDefault(emptyList())
         val parked = runCatching { db.getActiveParkedThreads(limit = 6) }.getOrDefault(emptyList())
-        val evoList = synchronized(lock) { evolutionDeltas.take(6) }
+        val evoList = synchronized(lock) {
+            ensureHydratedFromDbLocked(context)
+            evolutionDeltas.take(6)
+        }
         val activeRituals = runCatching { db.getActiveLearnedRituals(limit = 10) }.getOrDefault(emptyList())
         val activeTastes = runCatching { db.getLivingTasteEntries(limit = 10) }.getOrDefault(emptyList())
         val activeBets = runCatching { db.getActiveFriendlyBets(limit = 6) }.getOrDefault(emptyList())
@@ -276,6 +369,7 @@ object LivingVaultsSoulBridge {
                             .put("previous", ev.previousStance)
                             .put("evolved", ev.evolvedStance)
                             .put("reason", ev.reason)
+                            .put("conviction_after", ev.convictionAfter)
                             .put("ts", ev.timestampMs)
                     )
                 }
@@ -329,24 +423,287 @@ object LivingVaultsSoulBridge {
         }
     }
 
-    fun importOneSoulSyncJson(context: Context, json: JSONObject): Boolean {
+    /**
+     * Canonical One-Soul snapshot applicator: safely validates `schema` and restores/merges ALL
+     * exported One-Soul fields (`language_mode`, `active_register`, `bond_score`, `roast_tolerance`,
+     * `valence`, `arousal`, `attachment`, `hurt_score`, `opinions`, `evo_deltas`, `parked_threads`,
+     * `learned_rituals`, `living_tastes`, `friendly_bets`, `anti_repetition_openers`, `curiosity_open_count`).
+     * Partial payloads safely apply only the provided fields without clobbering omitted state.
+     */
+    fun applyCanonicalOneSoulSnapshot(
+        context: Context,
+        json: JSONObject,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
         return try {
-            val db = JarvisAutonomousDatabase.getInstance(context.applicationContext)
-            val schema = json.optString("schema", "")
+            val appCtx = context.applicationContext
+            val db = JarvisAutonomousDatabase.getInstance(appCtx)
+            val schema = json.optString("schema", "").trim()
             if (!schema.startsWith("jarvis_one_soul")) return false
 
-            val bondScore = json.optInt("bond_score", -1)
-            if (bondScore >= 0) {
-                BondEscalationEngine.updateBondScoreDirectForTesting(context, bondScore)
+            // 1. Language mode & register
+            val langMode = if (json.has("language_mode")) json.optString("language_mode", "").ifBlank { null } else null
+            val activeReg = if (json.has("active_register")) json.optString("active_register", "").ifBlank { null } else null
+            if (langMode != null || activeReg != null) {
+                LanguageSoulEngine.applyRemoteOneSoulSync(langMode, activeReg)
             }
+
+            // 2. Bond state (production sync hook — never calling test-only mutators)
+            val bondScore = if (json.has("bond_score")) json.optInt("bond_score", -1).takeIf { it >= 0 } else null
+            val roastTolerance = if (json.has("roast_tolerance")) json.optInt("roast_tolerance", -1).takeIf { it >= 0 } else null
+            val bondStage = if (json.has("bond_stage")) json.optInt("bond_stage", -1).takeIf { it in 1..5 } else null
+            if (bondScore != null || roastTolerance != null || bondStage != null) {
+                BondEscalationEngine.applySyncedBondState(
+                    context = appCtx,
+                    bondScore = bondScore,
+                    roastTolerance = roastTolerance,
+                    bondStageNumber = bondStage,
+                    nowMs = nowMs
+                )
+            }
+
+            // 3. Affective state
+            val valOpt = if (json.has("valence")) json.optDouble("valence", Double.NaN).takeIf { !it.isNaN() }?.toFloat() else null
+            val aroOpt = if (json.has("arousal")) json.optDouble("arousal", Double.NaN).takeIf { !it.isNaN() }?.toFloat() else null
+            val attOpt = if (json.has("attachment")) json.optDouble("attachment", Double.NaN).takeIf { !it.isNaN() }?.toFloat() else null
+            val hurtOpt = if (json.has("hurt_score")) json.optDouble("hurt_score", Double.NaN).takeIf { !it.isNaN() }?.toFloat() else null
+            if (valOpt != null || aroOpt != null || attOpt != null || hurtOpt != null) {
+                AffectiveNeuroEngine.applySyncedAffectiveState(
+                    context = appCtx,
+                    valence = valOpt,
+                    arousal = aroOpt,
+                    attachment = attOpt,
+                    hurtScore = hurtOpt,
+                    nowMillis = nowMs
+                )
+            }
+
+            // 4. Opinions vault
+            json.optJSONArray("opinions")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val key = o.optString("topic_key", "").trim()
+                    val stance = DirectedSpeechGate.stripControlTags(o.optString("stance", "")).trim()
+                    if (key.isEmpty() || stance.length < 4) continue
+                    if (UnifiedMemoryRepository.containsBlockedPrivateSecret(stance)) continue
+                    val rawConv = o.optInt("conviction", 60)
+                    val scaledConv = if (rawConv > 10) ((rawConv.coerceIn(10, 100) + 5) / 10) else rawConv
+                    db.upsertCompanionOpinion(
+                        CompanionOpinionRecord(
+                            topicKey = key,
+                            stanceSummary = stance.take(200),
+                            convictionScore = scaledConv.coerceIn(1, 10),
+                            lastDebatedAtMillis = o.optLong("ts", nowMs)
+                        )
+                    )
+                }
+            }
+
+            // 5. Evolution deltas (Evo vault -> SQLite + Flow)
+            json.optJSONArray("evo_deltas")?.let { arr ->
+                synchronized(lock) {
+                    ensureHydratedFromDbLocked(appCtx)
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val key = o.optString("topic_key", "").trim().lowercase(Locale.ROOT)
+                            .replace(Regex("\\s+"), "_").take(64)
+                        val prev = DirectedSpeechGate.stripControlTags(o.optString("previous", "Initial neutral stance")).trim()
+                        val evolved = DirectedSpeechGate.stripControlTags(o.optString("evolved", "")).trim()
+                        val reason = DirectedSpeechGate.stripControlTags(o.optString("reason", "")).trim()
+                        if (key.isEmpty() || evolved.length < 4) continue
+                        if (UnifiedMemoryRepository.containsBlockedPrivateSecret(evolved) ||
+                            UnifiedMemoryRepository.containsBlockedPrivateSecret(reason)
+                        ) {
+                            continue
+                        }
+                        val ts = o.optLong("ts", nowMs)
+                        val convAfter = o.optInt("conviction_after", 70).coerceIn(0, 100)
+                        val candidate = OpinionEvolutionDelta(
+                            topicKey = key,
+                            previousStance = prev.ifBlank { "Initial neutral stance" }.take(200),
+                            evolvedStance = evolved.take(200),
+                            reason = reason.ifBlank { "Synced from One-Soul snapshot" }.take(160),
+                            convictionAfter = convAfter,
+                            timestampMs = ts
+                        )
+                        val dup = evolutionDeltas.any {
+                            it.topicKey == candidate.topicKey &&
+                                it.timestampMs == candidate.timestampMs &&
+                                it.evolvedStance == candidate.evolvedStance
+                        }
+                        if (!dup) {
+                            db.insertOpinionEvolutionDelta(candidate)
+                            evolutionDeltas.add(0, candidate)
+                        }
+                    }
+                    evolutionDeltas.sortByDescending { it.timestampMs }
+                    while (evolutionDeltas.size > MAX_EVO_HISTORY) {
+                        evolutionDeltas.removeAt(evolutionDeltas.lastIndex)
+                    }
+                    _evoHistoryFlow.value = evolutionDeltas.toList()
+                }
+            }
+
+            // 6. Parked threads
+            json.optJSONArray("parked_threads")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val summary = DirectedSpeechGate.stripControlTags(o.optString("summary", "")).trim()
+                    if (summary.isEmpty() || UnifiedMemoryRepository.containsBlockedPrivateSecret(summary)) continue
+                    val pid = o.optString("id", "").trim().ifBlank {
+                        "park_${UUID.randomUUID().toString().take(10)}"
+                    }
+                    db.insertParkedConversationThread(
+                        ParkedConversationThreadRecord(
+                            id = pid,
+                            topicSummary = summary.take(200),
+                            parkedAtMillis = o.optLong("parked_at", nowMs),
+                            expiresAtMillis = o.optLong("expires_at", nowMs + ParkedConversationThreadRecord.DEFAULT_TTL_MS),
+                            resumed = o.optBoolean("resumed", false)
+                        )
+                    )
+                }
+            }
+
+            // 7. Learned rituals (merge by triggerSignature)
+            json.optJSONArray("learned_rituals")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val phrase = DirectedSpeechGate.stripControlTags(o.optString("phrase", "")).trim()
+                    val action = DirectedSpeechGate.stripControlTags(o.optString("action", "")).trim()
+                    if (phrase.isEmpty() || action.isEmpty()) continue
+                    if (UnifiedMemoryRepository.containsBlockedPrivateSecret(phrase) ||
+                        UnifiedMemoryRepository.containsBlockedPrivateSecret(action)
+                    ) {
+                        continue
+                    }
+                    val sig = o.optString("sig", "").trim().ifBlank {
+                        AdaptiveHabitAndTasteEngine.normalizeSignature(phrase)
+                    }
+                    val existing = db.getLearnedRitualByTriggerSignature(sig)
+                    val record = if (existing != null) {
+                        existing.copy(
+                            phrase = phrase,
+                            actionPayload = action,
+                            targetPlatform = RitualTargetPlatform.fromWire(o.optString("platform", existing.targetPlatform.wireValue)),
+                            confidence = o.optDouble("confidence", existing.confidence.toDouble()).toFloat().coerceIn(0f, 1f),
+                            updatedAtMs = nowMs
+                        )
+                    } else {
+                        LearnedRitualRecord(
+                            ritualId = o.optString("id", "").trim().ifBlank {
+                                "rit_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+                            },
+                            triggerType = "CONTEXT",
+                            triggerSignature = sig,
+                            triggerContext = phrase,
+                            phrase = phrase,
+                            actionPayload = action,
+                            targetPlatform = RitualTargetPlatform.fromWire(o.optString("platform", "AUTO_SMART")),
+                            status = RitualStatus.ACTIVE,
+                            confidence = o.optDouble("confidence", Layer7Thresholds.TALK_RITUAL_DEFAULT_CONFIDENCE.toDouble())
+                                .toFloat().coerceIn(0f, 1f),
+                            updatedAtMs = nowMs,
+                            createdAtMs = nowMs
+                        )
+                    }
+                    db.upsertLearnedRitual(record)
+                }
+            }
+
+            // 8. Living tastes
+            json.optJSONArray("living_tastes")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val item = DirectedSpeechGate.stripControlTags(o.optString("item", "")).trim()
+                    if (item.isEmpty() || UnifiedMemoryRepository.containsBlockedPrivateSecret(item)) continue
+                    val cat = o.optString("category", "general").trim().ifBlank { "general" }
+                    val tag = o.optString("tag", "general").trim().ifBlank { "general" }
+                    val isCore = o.optBoolean("core", false)
+                    val tasteId = o.optString("id", "").trim().ifBlank {
+                        "taste_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+                    }
+                    db.upsertLivingTaste(
+                        LivingTasteRecord(
+                            tasteId = tasteId,
+                            category = cat.lowercase(Locale.ROOT),
+                            contextTag = tag.lowercase(Locale.ROOT),
+                            itemLabel = item.take(120),
+                            coreFavorite = isCore,
+                            lastReinforcedMs = o.optLong("last_reinforced", nowMs),
+                            createdAtMs = o.optLong("created_at", nowMs)
+                        )
+                    )
+                }
+            }
+
+            // 9. Friendly bets
+            json.optJSONArray("friendly_bets")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val topic = DirectedSpeechGate.stripControlTags(o.optString("topic", "")).trim()
+                    if (topic.isEmpty() || UnifiedMemoryRepository.containsBlockedPrivateSecret(topic)) continue
+                    val bid = o.optString("id", "").trim().ifBlank {
+                        "bet_${UUID.randomUUID().toString().take(10)}"
+                    }
+                    val status = FriendlyBetStatus.fromWire(o.optString("status", "ACTIVE"))
+                    val checkAfter = o.optLong("check_after_ms", nowMs + 24L * 3600_000L)
+                    db.upsertFriendlyBet(
+                        FriendlyBetRecord(
+                            id = bid,
+                            betSummary = topic.take(180),
+                            targetCheckTimeMillis = checkAfter,
+                            status = status,
+                            createdAt = o.optLong("created_at", nowMs),
+                            betId = bid,
+                            topic = topic.take(180),
+                            checkAfterMs = checkAfter
+                        )
+                    )
+                }
+            }
+
+            // 10. Anti-repetition openers
+            json.optJSONArray("anti_repetition_openers")?.let { arr ->
+                val synced = mutableListOf<String>()
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i, "").trim()
+                    if (v.isNotEmpty()) synced.add(v)
+                }
+                if (synced.isNotEmpty()) {
+                    AntiRepetitionLedger.mergeSyncedOpeners(
+                        context = appCtx,
+                        syncedOpeners = synced,
+                        language = LanguageSoulEngine.activeRegister,
+                        nowMs = nowMs
+                    )
+                }
+            }
+
+            // 11. Telemetry acknowledgement (`curiosity_open_count`)
+            if (json.has("curiosity_open_count") && json.optInt("curiosity_open_count", -1) >= 0) {
+                JarvisPipelineDiagnostics.recordLiveVaultSync()
+            }
+
             true
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            JarvisPipelineDiagnostics.recordError(
+                component = "LivingVaultsSoulBridge",
+                message = "One-Soul snapshot apply failed",
+                throwable = err,
+                nowMs = nowMs
+            )
             false
         }
     }
 
+    fun importOneSoulSyncJson(context: Context, json: JSONObject): Boolean {
+        return applyCanonicalOneSoulSnapshot(context = context, json = json)
+    }
+
     fun resetToDay0() = synchronized(lock) {
         evolutionDeltas.clear()
+        deltasHydratedFromDb = false
         _evoHistoryFlow.value = emptyList()
     }
 }

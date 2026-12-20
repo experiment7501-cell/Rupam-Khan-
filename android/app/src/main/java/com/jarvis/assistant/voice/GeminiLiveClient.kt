@@ -24,6 +24,8 @@ import okhttp3.WebSocketListener
 import okio.ByteString
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -670,10 +672,12 @@ class GeminiLiveClient(
                     } else {
                         latestResumptionHandle
                     }
+                    val cleanShortModel = selectedModel.removePrefix("models/").trim().lowercase(Locale.ROOT)
                     val setupPayload = buildSetupPayload(
                         systemInstruction = activeSystemInstruction,
                         functionDeclarations = activeFunctionDeclarations,
                         webSearchEnabled = activeWebSearchEnabled,
+                        includeGoogleSearch = !combinedSearchUnsupportedModels.contains(cleanShortModel),
                         modelId = selectedModel,
                         voiceName = activeVoiceName,
                         enableAffectiveDialog = useAffective && !strippedOptionalSetupFields.contains(OPT_FIELD_AFFECTIVE),
@@ -903,6 +907,29 @@ class GeminiLiveClient(
         wsToClose: WebSocket? = null
     ): Boolean {
         if (code == 1007 || code == 1008 || code == 400) {
+            val cleanShortModel = selectedModel.removePrefix("models/").trim().lowercase(Locale.ROOT)
+            val sentCombinedTools = activeWebSearchEnabled && activeFunctionDeclarations.length() > 0 &&
+                !combinedSearchUnsupportedModels.contains(cleanShortModel)
+            val mentionsCombinedToolReject = lowerText.contains("google_search") ||
+                lowerText.contains("googlesearch") ||
+                lowerText.contains("multiple tools") ||
+                lowerText.contains("grounding") ||
+                (lowerText.contains("tool") && (
+                    lowerText.contains("unsupported") ||
+                        lowerText.contains("not supported") ||
+                        lowerText.contains("invalid") ||
+                        lowerText.contains("cannot")
+                    ))
+            if (sentCombinedTools && mentionsCombinedToolReject && combinedSearchUnsupportedModels.add(cleanShortModel)) {
+                com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                    "GeminiLiveClient",
+                    "Combined googleSearch + functionDeclarations rejected on $cleanShortModel (code=$code) — cached unsupported, falling back to perform_web_search"
+                )
+                runCatching { wsToClose?.close(1000, "Combined search fallback") }
+                openSocketInternal()
+                return true
+            }
+
             val fieldToStrip = detectUnsupportedOptionalField(lowerText)
             if (fieldToStrip != null && fieldToStrip != OPT_FIELD_AFFECTIVE) {
                 val newlyStripped = strippedOptionalSetupFields.add(fieldToStrip)
@@ -1290,7 +1317,7 @@ class GeminiLiveClient(
 
             val inputTx = serverContent.optJSONObject("inputTranscription")?.optString("text", "").orEmpty()
             if (inputTx.isNotEmpty()) {
-                val cleanIn = LiveTranscriptSanitizer.sanitize(inputTx, isUserInput = true)
+                val cleanIn = LiveTranscriptSanitizer.sanitizeStreamingChunk(inputTx, isUserInput = true)
                 if (cleanIn.tokensStrippedCount > 0) {
                     com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordLiveControlTokensStripped(
                         cleanIn.tokensStrippedCount.toLong()
@@ -1310,7 +1337,7 @@ class GeminiLiveClient(
 
             val outputTx = serverContent.optJSONObject("outputTranscription")?.optString("text", "").orEmpty()
             if (outputTx.isNotEmpty()) {
-                val cleanOut = LiveTranscriptSanitizer.sanitize(outputTx, isUserInput = false)
+                val cleanOut = LiveTranscriptSanitizer.sanitizeStreamingChunk(outputTx, isUserInput = false)
                 if (cleanOut.tokensStrippedCount > 0) {
                     com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordLiveControlTokensStripped(
                         cleanOut.tokensStrippedCount.toLong()
@@ -1368,7 +1395,7 @@ class GeminiLiveClient(
                     if (!part.optBoolean("thought", false) && outputTx.isEmpty()) {
                         val textPart = part.optString("text", "")
                         if (textPart.isNotEmpty()) {
-                            val cleanPart = LiveTranscriptSanitizer.sanitize(textPart, isUserInput = false)
+                            val cleanPart = LiveTranscriptSanitizer.sanitizeStreamingChunk(textPart, isUserInput = false)
                             if (cleanPart.tokensStrippedCount > 0) {
                                 com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordLiveControlTokensStripped(
                                     cleanPart.tokensStrippedCount.toLong()
@@ -1587,10 +1614,22 @@ class GeminiLiveClient(
             }
         }
 
+        private val combinedSearchUnsupportedModels = ConcurrentHashMap.newKeySet<String>()
+
+        internal fun isCombinedSearchUnsupported(modelId: String): Boolean {
+            val clean = modelId.removePrefix("models/").trim().lowercase(Locale.ROOT)
+            return combinedSearchUnsupportedModels.contains(clean)
+        }
+
+        fun clearCombinedSearchCacheForTesting() {
+            combinedSearchUnsupportedModels.clear()
+        }
+
         fun buildSetupPayload(
             systemInstruction: String,
             functionDeclarations: JSONArray = JSONArray(),
             webSearchEnabled: Boolean = true,
+            includeGoogleSearch: Boolean = webSearchEnabled,
             visionEnabled: Boolean = false,
             modelId: String = GeminiModelResolver.fallbackPrimaryLiveCandidate().modelId,
             voiceName: String = AssistantPersonality.LIVE_VOICE_NAME,
@@ -1608,7 +1647,8 @@ class GeminiLiveClient(
             val toolsArr = JSONArray()
             if (functionDeclarations.length() > 0) {
                 toolsArr.put(JSONObject().put("functionDeclarations", functionDeclarations))
-            } else if (webSearchEnabled) {
+            }
+            if (webSearchEnabled && includeGoogleSearch) {
                 toolsArr.put(JSONObject().put("googleSearch", JSONObject()))
             }
 

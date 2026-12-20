@@ -374,15 +374,25 @@ class PipelineAndBridgeIntegrationTest {
         assertFalse(JarvisSettings.isValidGeminiApiKeyFormat("short"))
         assertFalse(JarvisSettings.isValidGeminiApiKeyFormat("bad key spaces"))
 
-        // 4. Live setup tools keep functionDeclarations & googleSearch mutually exclusive
+        // 4. Live setup tools emit functionDeclarations & googleSearch as separate tool entries when enabled
         val withDecls = GeminiLiveClient.buildSetupPayload(
             systemInstruction = "Test",
             functionDeclarations = AssistantPersonality.buildFunctionDeclarations(true, true),
             webSearchEnabled = true
         ).getJSONObject("setup").getJSONArray("tools")
-        assertEquals(1, withDecls.length())
+        assertEquals(2, withDecls.length())
         assertTrue(withDecls.getJSONObject(0).has("functionDeclarations"))
         assertFalse(withDecls.getJSONObject(0).has("googleSearch"))
+        assertTrue(withDecls.getJSONObject(1).has("googleSearch"))
+
+        val declsOnlyAfterUnsupported = GeminiLiveClient.buildSetupPayload(
+            systemInstruction = "Test",
+            functionDeclarations = AssistantPersonality.buildFunctionDeclarations(true, true),
+            webSearchEnabled = true,
+            includeGoogleSearch = false
+        ).getJSONObject("setup").getJSONArray("tools")
+        assertEquals(1, declsOnlyAfterUnsupported.length())
+        assertTrue(declsOnlyAfterUnsupported.getJSONObject(0).has("functionDeclarations"))
 
         val searchOnly = GeminiLiveClient.buildSetupPayload(
             systemInstruction = "Test",

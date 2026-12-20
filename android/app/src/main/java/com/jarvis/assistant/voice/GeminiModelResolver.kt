@@ -305,6 +305,48 @@ object GeminiModelResolver {
     private const val DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com"
     private val RETIRED_LIVE_PREFIX = "gemini-2.0-" + "flash-live"
 
+    private val NON_TEXT_CHAT_EXCLUDED_FRAGMENTS = listOf(
+        "antigravity",
+        "lyria",
+        "music",
+        "audio",
+        "image",
+        "imagen",
+        "veo",
+        "nano-banana",
+        "speech",
+        "tts",
+        "realtime",
+        "-live",
+        "live-",
+        "chirp",
+        "learnlm",
+        "deep-research",
+        "medgemma",
+        "transcribe",
+        "computer-use",
+        "embedding",
+        "aqa",
+        "gemma-",
+        "robotics",
+        "bisect",
+        "moderation"
+    )
+
+    private val LIVE_EXCLUDED_FRAGMENTS = listOf(
+        "robotics",
+        "transcribe",
+        "translate",
+        "lyria",
+        "music",
+        "imagen",
+        "veo",
+        "embedding",
+        "aqa",
+        "gemma-",
+        "antigravity"
+    )
+
     private data class KeyModelCacheEntry(
         val fetchedAtMs: Long,
         val modelsByShortId: Map<String, DiscoveredGeminiModel>,
@@ -544,14 +586,6 @@ object GeminiModelResolver {
         val cleanFailed = normalizeShortModelId(modelId)
         val fp = _stateFlow.value.apiKeyFingerprint
         val cached = if (fp.isNotBlank()) cacheByKeyFingerprint[fp] else null
-        ModelHealthAndQuotaTracker.recordFailure(
-            lane = lane,
-            failedModelId = cleanFailed,
-            httpOrWsCode = httpOrWsCode,
-            detail = detail,
-            cooldownMsOverride = cooldownMsOverride,
-            nowMs = nowMs
-        )
         val nextHealthy = when {
             cached == null -> ""
             lane == ModelLane.LIVE -> orderLiveCandidatesWithHealth(
@@ -809,8 +843,11 @@ object GeminiModelResolver {
 
     fun rankLiveModels(discovered: List<DiscoveredGeminiModel>): List<LiveModelCandidate> {
         val bidiModels = discovered.filter { model ->
-            model.supportsBidiGenerateContent &&
-                !model.shortId.contains(RETIRED_LIVE_PREFIX, ignoreCase = true)
+            if (!model.supportsBidiGenerateContent) return@filter false
+            val lower = model.shortId.lowercase(Locale.ROOT)
+            lower.startsWith("gemini-") &&
+                !lower.contains(RETIRED_LIVE_PREFIX) &&
+                LIVE_EXCLUDED_FRAGMENTS.none { lower.contains(it) }
         }
         if (bidiModels.isEmpty()) return emptyList()
 
@@ -853,7 +890,8 @@ object GeminiModelResolver {
 
     fun rankTtsModels(discovered: List<DiscoveredGeminiModel>): List<String> {
         val ttsModels = discovered.filter { model ->
-            model.supportsGenerateContent && model.shortId.lowercase(Locale.ROOT).contains("-tts")
+            val lower = model.shortId.lowercase(Locale.ROOT)
+            model.supportsGenerateContent && lower.startsWith("gemini-") && lower.contains("-tts")
         }
         if (ttsModels.isEmpty()) return emptyList()
         return ttsModels
@@ -869,17 +907,12 @@ object GeminiModelResolver {
     }
 
     private fun filterTextGenerateModels(discovered: List<DiscoveredGeminiModel>): List<DiscoveredGeminiModel> {
-        val excludedFragments = listOf(
-            "-tts", "embedding", "imagen", "veo", "aqa", "robotics",
-            "computer-use", "transcribe", "native-audio", "live-"
-        )
         return discovered.filter { model ->
             if (!model.supportsGenerateContent) return@filter false
             val lower = model.shortId.lowercase(Locale.ROOT)
-            if (lower.contains(RETIRED_LIVE_PREFIX)) return@filter false
-            excludedFragments.none { lower.contains(it) } &&
-                !lower.endsWith("-live") &&
-                !lower.startsWith("gemma-")
+            if (!lower.startsWith("gemini-")) return@filter false
+            if (lower.contains(RETIRED_LIVE_PREFIX) || lower.endsWith("-live")) return@filter false
+            NON_TEXT_CHAT_EXCLUDED_FRAGMENTS.none { lower.contains(it) }
         }
     }
 
@@ -947,10 +980,22 @@ object GeminiModelResolver {
     }
 
     private fun extractMajorMinorScore(lowerId: String): Int {
-        val m = Regex("""gemini-(\d+)(?:\.(\d+))?""").find(lowerId) ?: return 10
-        val major = m.groupValues[1].toIntOrNull() ?: 0
-        val minor = m.groupValues[2].toIntOrNull() ?: 0
-        return major * 10 + minor
+        val normalized = lowerId.removePrefix("models/").trim().lowercase(Locale.ROOT)
+        if (!normalized.startsWith("gemini-")) return -1000
+        val numericMatch = Regex("""^gemini-(\d+)(?:\.(\d+))?(?:-|$)""").find(normalized)
+        if (numericMatch != null) {
+            val major = numericMatch.groupValues[1].toIntOrNull() ?: 0
+            val minor = numericMatch.groupValues[2].toIntOrNull() ?: 0
+            return major * 10 + minor
+        }
+        // Future codename families like gemini-<major>-<codename> or gemini-<codename>-<minor>
+        val embedded = Regex("""gemini-[a-z-]*?(\d+)(?:\.(\d+))?""").find(normalized)
+        if (embedded != null) {
+            val major = embedded.groupValues[1].toIntOrNull() ?: 0
+            val minor = embedded.groupValues[2].toIntOrNull() ?: 0
+            return major * 10 + minor
+        }
+        return 10
     }
 
     private fun extractPreviewDateScore(lowerId: String): Int {
@@ -1226,13 +1271,20 @@ object GeminiModelResolver {
 
         val discovered = fetchAllListModels(cleanKey)
         if (discovered.isEmpty()) {
-            if (memExisting != null && !forceRefresh) return memExisting
-            if (context != null && !forceRefresh) {
+            // Offline/network-failure fallback: keep last-known-good sanitized catalog (even if TTL expired
+            // or forceRefresh=true was requested) before dropping to static defaults.
+            if (memExisting != null && memExisting.usedListModels && memExisting.modelsByShortId.isNotEmpty()) {
+                val resanitized = resanitizeEntry(memExisting)
+                cacheByKeyFingerprint[fingerprint] = resanitized
+                return resanitized
+            }
+            if (context != null) {
                 loadPersistedCatalog(context, fingerprint)?.let { persisted ->
                     cacheByKeyFingerprint[fingerprint] = persisted
                     return persisted
                 }
             }
+            if (memExisting != null) return memExisting
             val fallbackEntry = KeyModelCacheEntry(
                 fetchedAtMs = nowMs,
                 modelsByShortId = emptyMap(),
@@ -1497,9 +1549,25 @@ object GeminiModelResolver {
         return digest.take(8).joinToString("") { "%02x".format(it) }
     }
 
+    private fun resanitizeEntry(entry: KeyModelCacheEntry): KeyModelCacheEntry {
+        if (entry.modelsByShortId.isEmpty()) return entry
+        val discovered = entry.modelsByShortId.values.toList()
+        return entry.copy(
+            liveRanked = rankLiveModels(discovered),
+            chatRanked = rankChatModels(discovered),
+            backgroundRanked = rankBackgroundModels(discovered),
+            ttsRanked = rankTtsModels(discovered)
+        )
+    }
+
     private fun fallbackLiveCandidates(): List<LiveModelCandidate> =
         AssistantPersonality.LIVE_MODEL_CANDIDATES
-            .filterNot { it.contains(RETIRED_LIVE_PREFIX, ignoreCase = true) }
+            .filter { id ->
+                val lower = normalizeShortModelId(id).lowercase(Locale.ROOT)
+                lower.startsWith("gemini-") &&
+                    !lower.contains(RETIRED_LIVE_PREFIX) &&
+                    LIVE_EXCLUDED_FRAGMENTS.none { lower.contains(it) }
+            }
             .map { id ->
                 LiveModelCandidate(
                     modelId = normalizeResourceName(id),
@@ -1515,11 +1583,17 @@ object GeminiModelResolver {
     private fun fallbackChatModels(): List<String> =
         AssistantPersonality.CHAT_MODEL_CANDIDATES
             .map { it.removePrefix("models/").trim() }
+            .filter { id ->
+                val lower = id.lowercase(Locale.ROOT)
+                lower.startsWith("gemini-") &&
+                    !lower.contains(RETIRED_LIVE_PREFIX) &&
+                    !lower.endsWith("-live") &&
+                    NON_TEXT_CHAT_EXCLUDED_FRAGMENTS.none { lower.contains(it) }
+            }
             .distinct()
 
     private fun fallbackBackgroundModels(): List<String> =
-        AssistantPersonality.CHAT_MODEL_CANDIDATES
-            .map { it.removePrefix("models/").trim() }
+        fallbackChatModels()
             .sortedByDescending { id ->
                 val lower = id.lowercase(Locale.ROOT)
                 if (lower.contains("lite")) 100 else if (lower.contains("flash")) 50 else 10

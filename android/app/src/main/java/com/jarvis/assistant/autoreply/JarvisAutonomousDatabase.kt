@@ -38,6 +38,7 @@ import com.jarvis.assistant.hyperawareness.RhythmPatternRecord
 import com.jarvis.assistant.hyperawareness.SharedSlangRecord
 import com.jarvis.assistant.hyperawareness.StoryArcStatus
 import com.jarvis.assistant.hyperawareness.CompanionOpinionRecord
+import com.jarvis.assistant.hyperawareness.OpinionEvolutionDelta
 import com.jarvis.assistant.hyperawareness.FriendshipChapterRecord
 import com.jarvis.assistant.hyperawareness.ParkedConversationThreadRecord
 import com.jarvis.assistant.hyperawareness.PersonalityCalibrationWeightRecord
@@ -947,6 +948,20 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             )
             """.trimIndent()
         )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_OPINION_EVOLUTION_DELTAS (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                topic_key TEXT NOT NULL,
+                prev_stance_enc TEXT NOT NULL,
+                evolved_stance_enc TEXT NOT NULL,
+                reason_enc TEXT NOT NULL DEFAULT '',
+                conviction_after INTEGER NOT NULL DEFAULT 70,
+                created_at_ms INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
     }
 
     private fun readExistingColumns(db: SQLiteDatabase, tableName: String): Set<String> {
@@ -1196,6 +1211,20 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
                 db.execSQL("ALTER TABLE $TABLE_PATTERN_OBSERVATIONS ADD COLUMN $col $ddl")
             }
         }
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_OPINION_EVOLUTION_DELTAS (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                topic_key TEXT NOT NULL,
+                prev_stance_enc TEXT NOT NULL,
+                evolved_stance_enc TEXT NOT NULL,
+                reason_enc TEXT NOT NULL DEFAULT '',
+                conviction_after INTEGER NOT NULL DEFAULT 70,
+                created_at_ms INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
     }
 
     @Volatile
@@ -1244,6 +1273,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_LEARNED_RITUALS_STATUS ON $TABLE_LEARNED_RITUALS(status, confidence DESC, updated_at_ms DESC)")
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_LIVING_TASTE_CAT_WEIGHT ON $TABLE_LIVING_TASTE_GRAPH(category, context_tag, last_reinforced_ms DESC)")
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_PATTERN_OBS_STATUS_SIG ON $TABLE_PATTERN_OBSERVATIONS(proposal_status, session_count DESC, last_observed_ms DESC)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_OPINION_EVO_DELTAS_TS ON $TABLE_OPINION_EVOLUTION_DELTAS(created_at_ms DESC, id DESC)")
         }
         supplementalSchemaEnsured = true
     }
@@ -1564,6 +1594,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             writableDatabase.delete(TABLE_LEARNED_RITUALS, null, null)
             writableDatabase.delete(TABLE_LIVING_TASTE_GRAPH, null, null)
             writableDatabase.delete(TABLE_PATTERN_OBSERVATIONS, null, null)
+            writableDatabase.delete(TABLE_OPINION_EVOLUTION_DELTAS, null, null)
             writableDatabase.setTransactionSuccessful()
         } finally {
             writableDatabase.endTransaction()
@@ -5083,6 +5114,72 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         return out
     }
 
+    // --- 3b. opinion_evolution_deltas (SQLite v23 additive encrypted ledger) ---
+
+    @Synchronized
+    fun insertOpinionEvolutionDelta(delta: OpinionEvolutionDelta) {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val cleanKey = delta.topicKey.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), "_").take(64)
+        val cleanEvolved = delta.evolvedStance.trim().take(220)
+        if (cleanKey.isBlank() || cleanEvolved.isBlank()) return
+        val cv = ContentValues().apply {
+            put("topic_key", cleanKey)
+            put("prev_stance_enc", encryptField(delta.previousStance.trim().take(220)))
+            put("evolved_stance_enc", encryptField(cleanEvolved))
+            put("reason_enc", encryptField(delta.reason.trim().take(180)))
+            put("conviction_after", delta.convictionAfter.coerceIn(0, 100))
+            put("created_at_ms", delta.timestampMs.coerceAtLeast(0L))
+        }
+        writableDatabase.insert(TABLE_OPINION_EVOLUTION_DELTAS, null, cv)
+        runCatching {
+            writableDatabase.execSQL(
+                """
+                DELETE FROM $TABLE_OPINION_EVOLUTION_DELTAS
+                WHERE id NOT IN (
+                    SELECT id FROM $TABLE_OPINION_EVOLUTION_DELTAS
+                    ORDER BY created_at_ms DESC, id DESC
+                    LIMIT 120
+                )
+                """.trimIndent()
+            )
+        }
+    }
+
+    @Synchronized
+    fun getOpinionEvolutionDeltas(limit: Int = 30): List<OpinionEvolutionDelta> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val out = mutableListOf<OpinionEvolutionDelta>()
+        readableDatabase.rawQuery(
+            """
+            SELECT topic_key, prev_stance_enc, evolved_stance_enc, reason_enc, conviction_after, created_at_ms
+            FROM $TABLE_OPINION_EVOLUTION_DELTAS
+            ORDER BY created_at_ms DESC, id DESC
+            LIMIT ?
+            """.trimIndent(),
+            arrayOf(limit.coerceIn(1, 120).toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                val key = c.getString(0).orEmpty()
+                val prev = decryptField(c.getString(1).orEmpty())
+                val evolved = decryptField(c.getString(2).orEmpty())
+                val reason = decryptField(c.getString(3).orEmpty())
+                if (key.isNotBlank() && evolved.isNotBlank()) {
+                    out.add(
+                        OpinionEvolutionDelta(
+                            topicKey = key,
+                            previousStance = prev,
+                            evolvedStance = evolved,
+                            reason = reason,
+                            convictionAfter = c.getInt(4).coerceIn(0, 100),
+                            timestampMs = c.getLong(5)
+                        )
+                    )
+                }
+            }
+        }
+        return out
+    }
+
     // --- 4. parked_conversation_threads (strict 2h TTL) ---
 
     @Synchronized
@@ -5260,6 +5357,17 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         }
         opinionKeys.forEach { totalDeleted += writableDatabase.delete(TABLE_COMPANION_OPINIONS_VAULT, "topic_key = ?", arrayOf(it)) }
 
+        val evoDeltaIds = mutableListOf<Long>()
+        readableDatabase.rawQuery("SELECT id, topic_key, evolved_stance_enc FROM $TABLE_OPINION_EVOLUTION_DELTAS", null).use { c ->
+            while (c.moveToNext()) {
+                val rowId = c.getLong(0)
+                val key = c.getString(1).orEmpty()
+                val evolved = decryptField(c.getString(2).orEmpty())
+                if (matches(key.replace("_", " ")) || matches(evolved)) evoDeltaIds.add(rowId)
+            }
+        }
+        evoDeltaIds.forEach { totalDeleted += writableDatabase.delete(TABLE_OPINION_EVOLUTION_DELTAS, "id = ?", arrayOf(it.toString())) }
+
         // 3. parked_conversation_threads
         val parkedIds = mutableListOf<String>()
         readableDatabase.rawQuery("SELECT id, topic_summary_enc FROM $TABLE_PARKED_CONVERSATION_THREADS", null).use { c ->
@@ -5321,6 +5429,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             }
             total += writableDatabase.delete(TABLE_SELF_EVOLUTION_LOG, null, null)
             total += writableDatabase.delete(TABLE_COMPANION_OPINIONS_VAULT, null, null)
+            total += writableDatabase.delete(TABLE_OPINION_EVOLUTION_DELTAS, null, null)
             total += writableDatabase.delete(TABLE_PARKED_CONVERSATION_THREADS, null, null)
             total += writableDatabase.delete(TABLE_PERSONALITY_CALIBRATION_WEIGHTS, null, null)
             total += writableDatabase.delete(TABLE_FRIENDSHIP_CHAPTERS, null, null)
@@ -6502,6 +6611,20 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         }
         root.put(TABLE_PATTERN_OBSERVATIONS, patArr)
 
+        val evoDeltaArr = JSONArray()
+        getOpinionEvolutionDeltas(limit = 60).forEach { ev ->
+            evoDeltaArr.put(
+                JSONObject()
+                    .put("topicKey", ev.topicKey)
+                    .put("previousStance", ev.previousStance)
+                    .put("evolvedStance", ev.evolvedStance)
+                    .put("reason", ev.reason)
+                    .put("convictionAfter", ev.convictionAfter)
+                    .put("timestampMs", ev.timestampMs)
+            )
+        }
+        root.put(TABLE_OPINION_EVOLUTION_DELTAS, evoDeltaArr)
+
         return root
     }
 
@@ -6683,6 +6806,27 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             }
         }
 
+        root.optJSONArray(TABLE_OPINION_EVOLUTION_DELTAS)?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val key = o.optString("topicKey", "").trim()
+                val evolved = o.optString("evolvedStance", "").trim()
+                if (key.isNotEmpty() && evolved.isNotEmpty()) {
+                    insertOpinionEvolutionDelta(
+                        OpinionEvolutionDelta(
+                            topicKey = key,
+                            previousStance = o.optString("previousStance", "Initial neutral stance"),
+                            evolvedStance = evolved,
+                            reason = o.optString("reason", ""),
+                            convictionAfter = o.optInt("convictionAfter", 70),
+                            timestampMs = o.optLong("timestampMs", System.currentTimeMillis())
+                        )
+                    )
+                    imported++
+                }
+            }
+        }
+
         return imported
     }
 
@@ -6777,6 +6921,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         const val TABLE_LEARNED_RITUALS = "learned_rituals"
         const val TABLE_LIVING_TASTE_GRAPH = "living_taste_graph"
         const val TABLE_PATTERN_OBSERVATIONS = "pattern_observations"
+        const val TABLE_OPINION_EVOLUTION_DELTAS = "opinion_evolution_deltas"
         private const val PC_TUNNEL_PRIMARY_SLOT_ID = "primary_pc_v56"
         private const val MAX_PC_AUDIT_ROWS = 300
         private const val BOND_STATE_PRIMARY_ID = "primary"
@@ -6819,6 +6964,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         const val IDX_LEARNED_RITUALS_STATUS = "idx_learned_rituals_status"
         const val IDX_LIVING_TASTE_CAT_WEIGHT = "idx_living_taste_cat_weight"
         const val IDX_PATTERN_OBS_STATUS_SIG = "idx_pattern_obs_status_sig"
+        const val IDX_OPINION_EVO_DELTAS_TS = "idx_opinion_evolution_deltas_ts"
 
         val HISTORY_INDEX_NAMES = listOf(
             IDX_HISTORY_TS,

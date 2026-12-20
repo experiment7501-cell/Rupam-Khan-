@@ -135,8 +135,11 @@ import com.jarvis.assistant.voice.NativeAudioEngine
 import com.jarvis.assistant.voice.OnlineConnectivityMonitor
 import com.jarvis.assistant.voice.ReturnContextBuilder
 import com.jarvis.assistant.voice.SituationalGreetingEngine
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -300,8 +303,12 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     private var compactionJob: Job? = null
     private var liveSessionLaunchJob: Job? = null
     private var liveTurnPipelineJob: Job? = null
+    private val livePostTurnScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val pendingLiveTurnTextRef = AtomicReference<String?>(null)
+    private val pendingUncommittedUserLine = AtomicReference("")
     private val userTurnAwaitingFreshUtterance = AtomicBoolean(true)
+    @Volatile
+    private var lastCommittedLiveUserTurn: Pair<String, Long>? = null
     private val activeChatGeneration = AtomicLong(0L)
     @Volatile
     private var activeLiveHistorySessionId: String? = null
@@ -562,14 +569,28 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     private val internalLiveLock = Any()
 
     private fun recordInternalLiveTurn(mode: String, userText: String, assistantText: String) {
-        val cleanUser = userText.trim()
+        val rawUser = userText.trim()
         val cleanAssistant = assistantText.trim()
-        if (cleanUser.isEmpty() && cleanAssistant.isEmpty()) return
-        synchronized(internalLiveLock) {
-            internalLiveTurns.addLast(InternalLiveTurn(mode = mode, userText = cleanUser, assistantText = cleanAssistant))
+        val nowMs = System.currentTimeMillis()
+        val cleanUser = synchronized(internalLiveLock) {
+            val deduplicatedUser = if (rawUser.isNotEmpty() &&
+                lastCommittedLiveUserTurn?.let { (prevText, prevTs) ->
+                    prevText.equals(rawUser, ignoreCase = true) && (nowMs - prevTs) in 0L..5_000L
+                } == true
+            ) {
+                ""
+            } else {
+                rawUser
+            }
+            if (deduplicatedUser.isEmpty() && cleanAssistant.isEmpty()) return
+            if (deduplicatedUser.isNotEmpty()) {
+                lastCommittedLiveUserTurn = deduplicatedUser to nowMs
+            }
+            internalLiveTurns.addLast(InternalLiveTurn(mode = mode, userText = deduplicatedUser, assistantText = cleanAssistant, timestampMs = nowMs))
             while (internalLiveTurns.size > 24) {
                 internalLiveTurns.removeFirst()
             }
+            deduplicatedUser
         }
         persistLiveOrVoiceTurnToHistory(mode = mode, userText = cleanUser, assistantText = cleanAssistant)
     }
@@ -596,12 +617,13 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         val segId = activeSegmentIdRef.get()
         val activeLangWire = settings.value.language.wireValue
 
-        viewModelScope.launch(Dispatchers.IO) {
-            val pendingId = _pendingUndoDelete.value?.session?.id
-            if (pendingId == "hub_$dayKey") return@launch
+        livePostTurnScope.launch {
+            runCatching {
+                val pendingId = _pendingUndoDelete.value?.session?.id
+                if (pendingId == "hub_$dayKey") return@launch
 
-            var latestMemState: com.jarvis.assistant.data.DailyMemoryState? = null
-            var targetSessionId = "hub_$dayKey"
+                var latestMemState: com.jarvis.assistant.data.DailyMemoryState? = null
+                var targetSessionId = "hub_$dayKey"
 
             if (userText.isNotEmpty()) {
                 val (sess, stateAfterUser) = vault.appendDailyHubTurn(
@@ -638,8 +660,15 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 _activeSessionSegments.value = vault.getSegmentsForDay(dayKey)
             }
 
-            if ((latestMemState?.turnsSinceCompaction ?: 0) >= DailyLiveMemoryManager.COMPACT_EVERY_ASSISTANT_TURNS) {
-                triggerRollingCompactionAsync(dayKey = dayKey, force = false)
+                if ((latestMemState?.turnsSinceCompaction ?: 0) >= DailyLiveMemoryManager.COMPACT_EVERY_ASSISTANT_TURNS) {
+                    triggerRollingCompactionAsync(dayKey = dayKey, force = false)
+                }
+            }.onFailure { err ->
+                com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                    component = "LiveHistoryPersist",
+                    message = "Failed persisting live turn to daily hub",
+                    throwable = err
+                )
             }
         }
     }
@@ -794,7 +823,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 if (text.trim().startsWith("[INTERNAL_CONTEXT_DO_NOT_READ_ALOUD]", ignoreCase = true)) {
                     return
                 }
-                val sanitizedIn = com.jarvis.assistant.voice.LiveTranscriptSanitizer.sanitize(text, isUserInput = true)
+                val sanitizedIn = com.jarvis.assistant.voice.LiveTranscriptSanitizer.sanitizeStreamingChunk(text, isUserInput = true)
                 if (sanitizedIn.extractedUserEmotion != null || sanitizedIn.extractedModelEmotion != null) {
                     com.jarvis.assistant.hyperawareness.EmotionalArcDirector.ingestInternalEmotionSignal(
                         sanitizedIn.extractedUserEmotion,
@@ -826,8 +855,13 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     val isFreshTurn = userTurnAwaitingFreshUtterance.compareAndSet(true, false)
                     val mergedUserCaption = com.jarvis.assistant.voice.LiveCaptionSanitizer.mergeUserCaptionUpdate(
                         previousValidCaption = if (isFreshTurn) "" else _liveState.value.liveUserTranscript,
-                        incomingRaw = cleanIncoming
+                        incomingRaw = sanitizedIn.cleanText,
+                        preserveChunkEdges = true
                     )
+                    val trimmedCandidate = mergedUserCaption.trim()
+                    if (trimmedCandidate.isNotEmpty()) {
+                        pendingUncommittedUserLine.set(trimmedCandidate)
+                    }
                     ProactivePresenceEngine.recordUserDirectInteraction()
                     val cfg = autoReplyConfig.value
                     val contactFirstNames = contacts.value
@@ -1121,7 +1155,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     userTurnAwaitingFreshUtterance.set(true)
                     flushPendingLiveTurnPipelineIfQueued()
                 }
-                if (text.isNotBlank()) {
+                if (text.isNotEmpty()) {
                     appendStreamingTranscriptChunk(text)
                     val parsedSoFar = ConversationalHyperAwarenessEngine.applyLlmSilentContract(assistantTurnBuffer.toString())
                     val isSilentTag = parsedSoFar.tag == com.jarvis.assistant.hyperawareness.LlmSilentControlTag.SILENT_HOLD ||
@@ -1159,7 +1193,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                         return
                     }
                     val rawCleanCompleted = parsedFull.cleanedText
-                    val userLine = _liveState.value.liveUserTranscript.trim()
+                    val userLine = pendingUncommittedUserLine.getAndSet("").trim()
                     val autoCfgNow = autoReplyConfig.value
                     val liveManifestNow = com.jarvis.assistant.hyperawareness.SelfIdentityManifestRepository.currentManifest
                     val creatorGuardedLive = com.jarvis.assistant.hyperawareness.CreatorAttributionGuard.guardOutgoingReply(
@@ -1208,27 +1242,67 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                         recordInternalLiveTurn(mode = mode, userText = userLine, assistantText = completedText)
                         if (!_liveState.value.isIncognitoLive) {
                             val activeRegName = com.jarvis.assistant.hyperawareness.LanguageSoulEngine.activeRegister.name
-                            viewModelScope.launch(Dispatchers.IO) {
-                                UnifiedConversationMemory.recordTurn(
-                                    surface = UnifiedDialogueSurface.LIVE_VOICE,
-                                    role = UnifiedDialogueRole.JARVIS,
-                                    rawText = completedText
-                                )
-                                com.jarvis.assistant.hyperawareness.AntiRepetitionLedger.observeAssistantTurn(
-                                    assistantText = completedText,
-                                    vocalCue = com.jarvis.assistant.hyperawareness.NativeVocalMicroExpressionDirector.lastSelectedExpressionWire,
-                                    language = settingsStore.current.language,
-                                    context = appContext
-                                )
+                            val turnUserLine = userLine
+                            val turnAssistantLine = completedText
+                            livePostTurnScope.launch {
+                                runCatching {
+                                    UnifiedConversationMemory.recordTurn(
+                                        surface = UnifiedDialogueSurface.LIVE_VOICE,
+                                        role = UnifiedDialogueRole.JARVIS,
+                                        rawText = turnAssistantLine
+                                    )
+                                }.onFailure { err ->
+                                    com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                                        component = "LiveUnifiedMemory",
+                                        message = "Assistant memory turn record failed",
+                                        throwable = err
+                                    )
+                                }
+                                runCatching {
+                                    com.jarvis.assistant.hyperawareness.AntiRepetitionLedger.observeAssistantTurn(
+                                        assistantText = turnAssistantLine,
+                                        vocalCue = com.jarvis.assistant.hyperawareness.NativeVocalMicroExpressionDirector.lastSelectedExpressionWire,
+                                        language = settingsStore.current.language,
+                                        context = appContext
+                                    )
+                                }.onFailure { err ->
+                                    com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                                        component = "LiveAntiRepetition",
+                                        message = "Anti-repetition observe failed",
+                                        throwable = err
+                                    )
+                                }
                                 runCatching {
                                     com.jarvis.assistant.memory.UnifiedTimelineRepository.getInstance(appContext).appendEvent(
                                         com.jarvis.assistant.memory.TimelineEventRecord(
                                             surface = "LIVE_VOICE",
                                             role = "assistant",
-                                            content = completedText,
+                                            content = turnAssistantLine,
                                             languageRegister = activeRegName
                                         )
                                     )
+                                }.onFailure { err ->
+                                    com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                                        component = "LiveTimeline",
+                                        message = "Timeline assistant append failed",
+                                        throwable = err
+                                    )
+                                }
+                                if (turnUserLine.isNotEmpty()) {
+                                    runCatching {
+                                        com.jarvis.assistant.hyperawareness.LivingVaultsSoulBridge
+                                            .evaluateAndRecordStanceEvolutionIfTriggered(
+                                                context = appContext,
+                                                userText = turnUserLine,
+                                                assistantReply = turnAssistantLine
+                                            )
+                                    }.onFailure { err ->
+                                        com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                                            component = "LiveLivingVaultsEvo",
+                                            message = "Live opinion evolution check failed",
+                                            throwable = err
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -2089,6 +2163,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         stopAnySpokenReply()
         stopBackgroundVoiceStandby(keepAlive = false, awaitAudioRelease = true)
         assistantTurnBuffer.clear()
+        pendingUncommittedUserLine.set("")
         isReconnectCycle.set(false)
         userTurnAwaitingFreshUtterance.set(true)
         _liveState.update {
@@ -2510,7 +2585,15 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         liveSessionLaunchJob = null
         liveTurnPipelineJob?.cancel()
         liveTurnPipelineJob = null
-        pendingLiveTurnTextRef.set(null)
+        val pendingFinalUserTurn = pendingLiveTurnTextRef.getAndSet(null)
+            ?.takeIf { it.isNotBlank() }
+            ?: pendingUncommittedUserLine.getAndSet("").takeIf { it.isNotBlank() }
+        pendingUncommittedUserLine.set("")
+        if (!pendingFinalUserTurn.isNullOrBlank()) {
+            livePostTurnScope.launch {
+                runFinalizedLiveUserTurnPipeline(pendingFinalUserTurn)
+            }
+        }
         userTurnAwaitingFreshUtterance.set(true)
         val wasIncognitoStop = _liveState.value.isIncognitoLive
         val stopModality = when (activeHubModeRef.get()) {
@@ -3575,6 +3658,14 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                                     languageRegister = v6ActiveRegister.name
                                 )
                             )
+                        }.onFailure { err ->
+                            com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                                component = "ChatTimeline",
+                                message = "Chat timeline append failed",
+                                throwable = err
+                            )
+                        }
+                        runCatching {
                             com.jarvis.assistant.hyperawareness.CuriosityEngine.evaluateTurn(
                                 context = appContext,
                                 userText = effectivePrompt,
@@ -3584,11 +3675,42 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                                 isWingmanShieldActive = com.jarvis.assistant.hyperawareness.SocialContextShield.isActive(v5NowMs),
                                 nowMs = v5NowMs
                             )
-                            if (zeroTouchPcTunnel.snapshot.value.isConnected) {
+                        }.onFailure { err ->
+                            com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                                component = "ChatCuriosity",
+                                message = "Chat curiosity evaluation failed",
+                                throwable = err
+                            )
+                        }
+                        runCatching {
+                            com.jarvis.assistant.hyperawareness.LivingVaultsSoulBridge
+                                .evaluateAndRecordStanceEvolutionIfTriggered(
+                                    context = appContext,
+                                    userText = effectivePrompt,
+                                    assistantReply = replyText,
+                                    nowMs = System.currentTimeMillis()
+                                )
+                        }.onFailure { err ->
+                            com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                                component = "ChatLivingVaultsEvo",
+                                message = "Chat opinion evolution check failed",
+                                throwable = err
+                            )
+                        }
+                        if (zeroTouchPcTunnel.snapshot.value.isConnected) {
+                            runCatching {
                                 val soulPayload = com.jarvis.assistant.hyperawareness.LivingVaultsSoulBridge
                                     .exportOneSoulSyncJson(appContext)
                                     .toString()
-                                zeroTouchPcTunnel.sendOneSoulSync(soulPayload)
+                                if (zeroTouchPcTunnel.sendOneSoulSync(soulPayload)) {
+                                    com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordLiveVaultSync()
+                                }
+                            }.onFailure { err ->
+                                com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                                    component = "ChatVaultSync",
+                                    message = "Chat One-Soul sync failed",
+                                    throwable = err
+                                )
                             }
                         }
                         refreshV5Diagnostics()
@@ -5766,7 +5888,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         if (trimmed.isEmpty()) return
         pendingLiveTurnTextRef.set(trimmed)
         liveTurnPipelineJob?.cancel()
-        liveTurnPipelineJob = viewModelScope.launch(Dispatchers.IO) {
+        liveTurnPipelineJob = livePostTurnScope.launch {
             kotlinx.coroutines.delay(LIVE_TURN_PIPELINE_DEBOUNCE_MS)
             val textToProcess = pendingLiveTurnTextRef.getAndSet(null) ?: return@launch
             runFinalizedLiveUserTurnPipeline(textToProcess)
@@ -5776,7 +5898,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     private fun flushPendingLiveTurnPipelineIfQueued() {
         val queued = pendingLiveTurnTextRef.getAndSet(null) ?: return
         liveTurnPipelineJob?.cancel()
-        liveTurnPipelineJob = viewModelScope.launch(Dispatchers.IO) {
+        livePostTurnScope.launch {
             runFinalizedLiveUserTurnPipeline(queued)
         }
     }
@@ -5790,12 +5912,20 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         val currentSettings = settings.value
         val cfg = autoReplyConfig.value
 
-        UnifiedConversationMemory.recordTurn(
-            surface = UnifiedDialogueSurface.LIVE_VOICE,
-            role = UnifiedDialogueRole.USER,
-            rawText = cleanText,
-            contextForBondEvolution = appContext
-        )
+        runCatching {
+            UnifiedConversationMemory.recordTurn(
+                surface = UnifiedDialogueSurface.LIVE_VOICE,
+                role = UnifiedDialogueRole.USER,
+                rawText = cleanText,
+                contextForBondEvolution = appContext
+            )
+        }.onFailure { err ->
+            com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                component = "LiveUnifiedMemory",
+                message = "User memory turn record failed",
+                throwable = err
+            )
+        }
 
         // 1. Live Language Resolution & Auto-Persist Switch
         val langBefore = currentSettings.language
@@ -5829,6 +5959,12 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     createdAtMs = liveNowMs
                 )
             )
+        }.onFailure { err ->
+            com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                component = "LiveTimeline",
+                message = "Live timeline user append failed",
+                throwable = err
+            )
         }
 
         if (ProactiveBriefingManager.isBriefingQueryIntent(cleanText)) {
@@ -5837,6 +5973,12 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     context = appContext,
                     triggerLabel = "Requested Catch-Up",
                     allowEvenIfArbitratorBusy = true
+                )
+            }.onFailure { err ->
+                com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                    component = "LiveBriefing",
+                    message = "Live briefing build failed",
+                    throwable = err
                 )
             }
         }
@@ -6020,6 +6162,12 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     apiKey = currentSettings.geminiApiKey,
                     nowMs = liveNowMs
                 )
+            }.onFailure { err ->
+                com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                    component = "LiveLayer7Ritual",
+                    message = "Layer 7 ritual extraction failed",
+                    throwable = err
+                )
             }.getOrNull()
             if (ritualRes?.handled == true) {
                 learnedCount++
@@ -6031,14 +6179,36 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                         userText = cleanText,
                         nowMs = liveNowMs
                     )
+                }.onFailure { err ->
+                    com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                        component = "LiveStoryArc",
+                        message = "StoryArc observation failed",
+                        throwable = err
+                    )
                 }.getOrNull()
                 if (storyArcUpdated != null) {
                     learnedCount++
                 }
-                if (extractAndRecordLiveTastePreference(cleanText, liveNowMs)) {
+                if (runCatching { extractAndRecordLiveTastePreference(cleanText, liveNowMs) }
+                        .onFailure { err ->
+                            com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                                component = "LiveTaste",
+                                message = "Taste capture failed",
+                                throwable = err
+                            )
+                        }.getOrDefault(false)
+                ) {
                     learnedCount++
                 }
-                if (captureSalientEpisodicHintIfWarranted(cleanText)) {
+                if (runCatching { captureSalientEpisodicHintIfWarranted(cleanText) }
+                        .onFailure { err ->
+                            com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                                component = "LiveEpisodicMemory",
+                                message = "Episodic capture failed",
+                                throwable = err
+                            )
+                        }.getOrDefault(false)
+                ) {
                     learnedCount++
                 }
             }
@@ -6197,10 +6367,13 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private fun isCleanLearnableLiveUtterance(cleanText: String): Boolean {
-        if (cleanText.length < 12) return false
+        if (cleanText.length < 8) return false
         val words = cleanText.split(Regex("\\s+")).filter { it.isNotBlank() }
-        if (words.size < 3) return false
-        if (cleanText.count { it.isLetterOrDigit() } < 8) return false
+        if (words.size < 2) return false
+        if (cleanText.count { it.isLetterOrDigit() } < 6) return false
+        if (!com.jarvis.assistant.voice.LiveTranscriptSanitizer.isMemoryWorthyText(cleanText, minCleanLength = 6)) {
+            return false
+        }
         // Guard against random corrupted foreign-script ASR hallucinations outside Latin/Devanagari/Bengali
         val unexpectedForeignLetters = cleanText.count { ch ->
             ch.isLetter() &&
@@ -6351,6 +6524,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         onlineConnectivityMonitor.release()
         PcTunnelBackgroundGuardian.unregisterNetworkCallback(appContext)
         stopLiveSession()
+        livePostTurnScope.cancel()
         cameraVisionController.unbind()
         super.onCleared()
     }

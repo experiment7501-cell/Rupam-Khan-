@@ -102,9 +102,30 @@ object LiveTranscriptSanitizer {
     }
 
     fun sanitize(raw: String, isUserInput: Boolean = false): SanitizedTranscriptResult {
+        return sanitizeInternal(raw = raw, isUserInput = isUserInput, preserveChunkEdges = false)
+    }
+
+    /**
+     * Streaming-safe variant of [sanitize] for live WebSocket delta chunks (`inputTranscription`,
+     * `outputTranscription`, `textPart`). Strips `<ctrl*>`, emotion tags, pseudo-XML, and stage
+     * directions while preserving real boundary spaces on surviving text so adjacent words do
+     * not glue together (`"Maintoh"` -> `"Main toh"`).
+     */
+    fun sanitizeStreamingChunk(raw: String, isUserInput: Boolean = false): SanitizedTranscriptResult {
+        return sanitizeInternal(raw = raw, isUserInput = isUserInput, preserveChunkEdges = true)
+    }
+
+    private fun sanitizeInternal(
+        raw: String,
+        isUserInput: Boolean,
+        preserveChunkEdges: Boolean
+    ): SanitizedTranscriptResult {
         if (raw.isEmpty()) {
             return SanitizedTranscriptResult(cleanText = "", droppedAsControlOnly = true)
         }
+        val origLeadWs = raw.first().isWhitespace()
+        val origTrailWs = raw.last().isWhitespace()
+
         var working = raw
         var strippedCount = 0
         var userEmotion: String? = null
@@ -149,14 +170,37 @@ object LiveTranscriptSanitizer {
             working = BRACKET_MARKUP_REGEX.replace(working, " ")
         }
 
-        // 6. Delegate acoustic tag stripping to existing LiveCaptionSanitizer
-        val legacySanitized = LiveCaptionSanitizer.sanitizeCaptionChunk(working)
-        if (legacySanitized != working.trim() && legacySanitized.length < working.trim().length) {
-            strippedCount++
+        // 6. Delegate acoustic tag stripping to LiveCaptionSanitizer
+        if (preserveChunkEdges) {
+            val edgeClean = LiveCaptionSanitizer.sanitizeStreamingChunkPreservingEdges(working)
+            if (edgeClean.trim().length < working.trim().length) {
+                strippedCount++
+            }
+            if (edgeClean.isEmpty()) {
+                working = ""
+            } else if (edgeClean.isBlank()) {
+                working = if (strippedCount > 0) "" else " "
+            } else {
+                val body = edgeClean.trim()
+                working = buildString(body.length + 2) {
+                    if (origLeadWs && body[0] !in listOf('.', ',', '!', '?', ';', ':', ')', ']', '।')) {
+                        append(' ')
+                    }
+                    append(body)
+                    if (origTrailWs) {
+                        append(' ')
+                    }
+                }
+            }
+        } else {
+            val legacySanitized = LiveCaptionSanitizer.sanitizeCaptionChunk(working)
+            if (legacySanitized != working.trim() && legacySanitized.length < working.trim().length) {
+                strippedCount++
+            }
+            working = legacySanitized
+                .replace(MULTI_SPACE_REGEX, " ")
+                .trim()
         }
-        working = legacySanitized
-            .replace(MULTI_SPACE_REGEX, " ")
-            .trim()
 
         if (working.isEmpty()) {
             return SanitizedTranscriptResult(
@@ -165,6 +209,16 @@ object LiveTranscriptSanitizer {
                 extractedUserEmotion = userEmotion,
                 extractedModelEmotion = modelEmotion,
                 droppedAsControlOnly = strippedCount > 0,
+                poisonedControlSignalDetected = poisoned
+            )
+        }
+        if (preserveChunkEdges && working.isBlank()) {
+            return SanitizedTranscriptResult(
+                cleanText = working,
+                tokensStrippedCount = strippedCount,
+                extractedUserEmotion = userEmotion,
+                extractedModelEmotion = modelEmotion,
+                droppedAsControlOnly = false,
                 poisonedControlSignalDetected = poisoned
             )
         }
@@ -194,7 +248,19 @@ object LiveTranscriptSanitizer {
             }
             if (droppedChars > 0) {
                 strippedCount += droppedChars
-                working = sb.toString().replace(MULTI_SPACE_REGEX, " ").trim()
+                val filtered = sb.toString().replace(MULTI_SPACE_REGEX, " ")
+                working = if (preserveChunkEdges) {
+                    val body = filtered.trim()
+                    if (body.isEmpty()) "" else buildString(body.length + 2) {
+                        if (origLeadWs && body[0] !in listOf('.', ',', '!', '?', ';', ':', ')', ']', '।')) {
+                            append(' ')
+                        }
+                        append(body)
+                        if (origTrailWs) append(' ')
+                    }
+                } else {
+                    filtered.trim()
+                }
             }
         }
 

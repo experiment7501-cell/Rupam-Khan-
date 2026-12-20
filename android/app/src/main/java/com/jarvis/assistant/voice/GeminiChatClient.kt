@@ -16,6 +16,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.coroutineContext
@@ -535,15 +537,15 @@ class GeminiChatClient(
         contents: JSONArray,
         functionDeclarations: JSONArray,
         webSearchEnabled: Boolean,
+        includeGoogleSearch: Boolean,
         thinkingBudget: Int?,
         includeThinkingConfig: Boolean
     ): JSONObject {
-        val toolsArr = JSONArray()
-        if (functionDeclarations.length() > 0) {
-            toolsArr.put(JSONObject().put("functionDeclarations", functionDeclarations))
-        } else if (webSearchEnabled) {
-            toolsArr.put(JSONObject().put("googleSearch", JSONObject()))
-        }
+        val toolsArr = buildChatToolsArray(
+            functionDeclarations = functionDeclarations,
+            webSearchEnabled = webSearchEnabled,
+            includeGoogleSearch = includeGoogleSearch
+        )
 
         return JSONObject().apply {
             put(
@@ -575,11 +577,14 @@ class GeminiChatClient(
         thinkingBudget: Int?,
         onTokenDelta: (String) -> Unit
     ): SingleRoundOutcome {
+        val cleanModel = model.removePrefix("models/").trim().lowercase(Locale.ROOT)
         val hadThinkingConfig = buildGenerationConfig(
             model = model,
             thinkingBudget = thinkingBudget,
             includeThinkingConfig = true
         ).has("thinkingConfig")
+        var includeThinking = true
+        var includeGoogleSearch = webSearchEnabled && !combinedSearchUnsupportedModels.contains(cleanModel)
 
         var outcome = executeSsePost(
             apiKey = apiKey,
@@ -588,24 +593,74 @@ class GeminiChatClient(
             contents = contents,
             functionDeclarations = functionDeclarations,
             webSearchEnabled = webSearchEnabled,
+            includeGoogleSearch = includeGoogleSearch,
             thinkingBudget = thinkingBudget,
-            includeThinkingConfig = true,
+            includeThinkingConfig = includeThinking,
             onTokenDelta = onTokenDelta
         )
 
-        if (hadThinkingConfig && outcome.httpStatus == 400 && !outcome.isAuthError) {
-            android.util.Log.w(TAG, "Retrying $model SSE without thinkingConfig after HTTP 400: ${outcome.error}")
-            outcome = executeSsePost(
-                apiKey = apiKey,
-                model = model,
-                systemInstruction = systemInstruction,
-                contents = contents,
-                functionDeclarations = functionDeclarations,
-                webSearchEnabled = webSearchEnabled,
-                thinkingBudget = thinkingBudget,
-                includeThinkingConfig = false,
-                onTokenDelta = onTokenDelta
-            )
+        repeat(2) {
+            if (outcome.httpStatus != 400 || outcome.isAuthError) return@repeat
+            val lowerErr = outcome.error.orEmpty().lowercase(Locale.ROOT)
+            val combinedWasSent = includeGoogleSearch && webSearchEnabled && functionDeclarations.length() > 0
+            val explicitSearchReject = combinedWasSent && looksLikeCombinedSearchRejection(lowerErr)
+            val shouldStripSearchFirst = explicitSearchReject || (combinedWasSent && !includeThinking)
+            val shouldStripThinking = includeThinking && hadThinkingConfig && !explicitSearchReject
+
+            if (shouldStripSearchFirst && combinedSearchUnsupportedModels.add(cleanModel)) {
+                JarvisPipelineDiagnostics.recordError(
+                    "GeminiChatClient",
+                    "Combined googleSearch + functionDeclarations rejected HTTP 400 on $cleanModel — caching unsupported & retrying with perform_web_search"
+                )
+                includeGoogleSearch = false
+                outcome = executeSsePost(
+                    apiKey = apiKey,
+                    model = model,
+                    systemInstruction = systemInstruction,
+                    contents = contents,
+                    functionDeclarations = functionDeclarations,
+                    webSearchEnabled = webSearchEnabled,
+                    includeGoogleSearch = false,
+                    thinkingBudget = thinkingBudget,
+                    includeThinkingConfig = includeThinking,
+                    onTokenDelta = onTokenDelta
+                )
+            } else if (shouldStripThinking) {
+                android.util.Log.w(TAG, "Retrying $model SSE without thinkingConfig after HTTP 400: ${outcome.error}")
+                includeThinking = false
+                outcome = executeSsePost(
+                    apiKey = apiKey,
+                    model = model,
+                    systemInstruction = systemInstruction,
+                    contents = contents,
+                    functionDeclarations = functionDeclarations,
+                    webSearchEnabled = webSearchEnabled,
+                    includeGoogleSearch = includeGoogleSearch,
+                    thinkingBudget = thinkingBudget,
+                    includeThinkingConfig = false,
+                    onTokenDelta = onTokenDelta
+                )
+            } else if (combinedWasSent && combinedSearchUnsupportedModels.add(cleanModel)) {
+                JarvisPipelineDiagnostics.recordError(
+                    "GeminiChatClient",
+                    "Combined googleSearch + functionDeclarations fallback HTTP 400 on $cleanModel — caching unsupported"
+                )
+                includeGoogleSearch = false
+                outcome = executeSsePost(
+                    apiKey = apiKey,
+                    model = model,
+                    systemInstruction = systemInstruction,
+                    contents = contents,
+                    functionDeclarations = functionDeclarations,
+                    webSearchEnabled = webSearchEnabled,
+                    includeGoogleSearch = false,
+                    thinkingBudget = thinkingBudget,
+                    includeThinkingConfig = includeThinking,
+                    onTokenDelta = onTokenDelta
+                )
+            } else {
+                return@repeat
+            }
         }
 
         // Unary :generateContent fallback ONLY if SSE yielded zero visible text/tool-calls AND
@@ -648,6 +703,7 @@ class GeminiChatClient(
         contents: JSONArray,
         functionDeclarations: JSONArray,
         webSearchEnabled: Boolean,
+        includeGoogleSearch: Boolean,
         thinkingBudget: Int?,
         includeThinkingConfig: Boolean,
         onTokenDelta: (String) -> Unit
@@ -658,6 +714,7 @@ class GeminiChatClient(
             contents = contents,
             functionDeclarations = functionDeclarations,
             webSearchEnabled = webSearchEnabled,
+            includeGoogleSearch = includeGoogleSearch,
             thinkingBudget = thinkingBudget,
             includeThinkingConfig = includeThinkingConfig
         )
@@ -770,20 +827,23 @@ class GeminiChatClient(
         thinkingBudget: Int?,
         onTokenDelta: (String) -> Unit
     ): SingleRoundOutcome {
+        val cleanModelLower = model.removePrefix("models/").trim().lowercase(Locale.ROOT)
         var includeThinking = true
+        var includeGoogleSearch = webSearchEnabled && !combinedSearchUnsupportedModels.contains(cleanModelLower)
         val hadThinkingConfig = buildGenerationConfig(
             model = model,
             thinkingBudget = thinkingBudget,
             includeThinkingConfig = true
         ).has("thinkingConfig")
 
-        repeat(if (hadThinkingConfig) 2 else 1) { attempt ->
+        repeat(3) {
             val bodyJson = buildRequestPayload(
                 model = model,
                 systemInstruction = systemInstruction,
                 contents = contents,
                 functionDeclarations = functionDeclarations,
                 webSearchEnabled = webSearchEnabled,
+                includeGoogleSearch = includeGoogleSearch,
                 thinkingBudget = thinkingBudget,
                 includeThinkingConfig = includeThinking
             )
@@ -845,8 +905,25 @@ class GeminiChatClient(
                 activeCallRef.compareAndSet(call, null)
             }
 
-            if (attempt == 0 && hadThinkingConfig && res.httpStatus == 400 && !res.isAuthError) {
-                includeThinking = false
+            if (res.httpStatus == 400 && !res.isAuthError) {
+                val lowerErr = res.error.orEmpty().lowercase(Locale.ROOT)
+                val combinedWasSent = includeGoogleSearch && webSearchEnabled && functionDeclarations.length() > 0
+                val explicitSearchReject = combinedWasSent && looksLikeCombinedSearchRejection(lowerErr)
+                if ((explicitSearchReject || (combinedWasSent && !includeThinking)) &&
+                    combinedSearchUnsupportedModels.add(cleanModelLower)
+                ) {
+                    JarvisPipelineDiagnostics.recordError(
+                        "GeminiChatClient",
+                        "Unary HTTP 400 rejected combined search on $cleanModelLower — caching unsupported & retrying without googleSearch"
+                    )
+                    includeGoogleSearch = false
+                } else if (includeThinking && hadThinkingConfig) {
+                    includeThinking = false
+                } else if (combinedWasSent && combinedSearchUnsupportedModels.add(cleanModelLower)) {
+                    includeGoogleSearch = false
+                } else {
+                    return res
+                }
             } else {
                 return res
             }
@@ -1009,6 +1086,45 @@ class GeminiChatClient(
         private const val DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com"
         private const val MAX_INLINE_MEDIA_BYTES = 8L * 1024L * 1024L
         const val DEFAULT_EXPRESSIVE_CHAT_TEMPERATURE = 0.9
+
+        private val combinedSearchUnsupportedModels = ConcurrentHashMap.newKeySet<String>()
+
+        internal fun isCombinedSearchUnsupported(modelId: String): Boolean {
+            val clean = modelId.removePrefix("models/").trim().lowercase(Locale.ROOT)
+            return combinedSearchUnsupportedModels.contains(clean)
+        }
+
+        fun clearCombinedSearchCacheForTesting() {
+            combinedSearchUnsupportedModels.clear()
+        }
+
+        internal fun buildChatToolsArray(
+            functionDeclarations: JSONArray,
+            webSearchEnabled: Boolean,
+            includeGoogleSearch: Boolean = webSearchEnabled
+        ): JSONArray {
+            val toolsArr = JSONArray()
+            if (functionDeclarations.length() > 0) {
+                toolsArr.put(JSONObject().put("functionDeclarations", functionDeclarations))
+            }
+            if (webSearchEnabled && includeGoogleSearch) {
+                toolsArr.put(JSONObject().put("googleSearch", JSONObject()))
+            }
+            return toolsArr
+        }
+
+        private fun looksLikeCombinedSearchRejection(lowerError: String): Boolean {
+            return lowerError.contains("google_search") ||
+                lowerError.contains("googlesearch") ||
+                lowerError.contains("multiple tools") ||
+                lowerError.contains("grounding") ||
+                (lowerError.contains("tool") && (
+                    lowerError.contains("unsupported") ||
+                        lowerError.contains("not supported") ||
+                        lowerError.contains("invalid") ||
+                        lowerError.contains("cannot")
+                    ))
+        }
 
         private val COMPLEX_THINKING_KEYWORDS = listOf(
             "code", "kotlin", "python", "java", "script", "debug", "error", "stack",

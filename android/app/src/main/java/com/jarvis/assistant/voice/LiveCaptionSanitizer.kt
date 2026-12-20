@@ -35,10 +35,39 @@ object LiveCaptionSanitizer {
     }
 
     /**
-     * Returns `true` when [raw] contains ONLY noise/inaudible tags or empty punctuation.
+     * Streaming-safe chunk cleaner that preserves a single leading/trailing boundary space
+     * so incremental subword vs word tokens from Gemini Live never glue words together or
+     * fracture subwords mid-word.
      */
-    fun shouldDropNoiseOnlyTranscript(raw: String): Boolean {
-        return sanitizeCaptionChunk(raw).isEmpty()
+    fun sanitizeStreamingChunkPreservingEdges(raw: String): String {
+        if (raw.isEmpty()) return ""
+        val hadBracketedArtifact = BRACKETED_ARTIFACT_REGEX.containsMatchIn(raw)
+        val hadLeadingWs = raw.first().isWhitespace()
+        val hadTrailingWs = raw.last().isWhitespace()
+        val withoutTags = BRACKETED_ARTIFACT_REGEX.replace(raw, " ")
+        if (hadBracketedArtifact && withoutTags.isBlank()) {
+            return ""
+        }
+        if (raw.isBlank()) {
+            return " "
+        }
+        val normalizedBody = withoutTags
+            .replace(Regex("""[ \t\r\n]+"""), " ")
+            .replace(Regex("""\s+([,.;:!?।])"""), "$1")
+            .trim()
+        if (normalizedBody.isEmpty()) return ""
+        if (hadBracketedArtifact && PUNCTUATION_ONLY_REGEX.matches(normalizedBody)) {
+            return ""
+        }
+        return buildString(normalizedBody.length + 2) {
+            if (hadLeadingWs && normalizedBody[0] !in listOf('.', ',', '!', '?', ';', ':', ')', ']', '।')) {
+                append(' ')
+            }
+            append(normalizedBody)
+            if (hadTrailingWs) {
+                append(' ')
+            }
+        }
     }
 
     /**
@@ -50,35 +79,101 @@ object LiveCaptionSanitizer {
     fun mergeUserCaptionUpdate(
         previousValidCaption: String,
         incomingRaw: String
-    ): String {
-        val cleanIncoming = sanitizeCaptionChunk(incomingRaw)
-        if (cleanIncoming.isEmpty()) {
-            return previousValidCaption
-        }
-        val prevClean = previousValidCaption.trim()
-        if (prevClean.isEmpty()) return cleanIncoming
+    ): String = mergeUserCaptionUpdate(
+        previousValidCaption = previousValidCaption,
+        incomingRaw = incomingRaw,
+        preserveChunkEdges = false
+    )
 
-        val prevLower = prevClean.lowercase(Locale.ROOT)
-        val incLower = cleanIncoming.lowercase(Locale.ROOT)
+    fun mergeUserCaptionUpdate(
+        previousValidCaption: String,
+        incomingRaw: String,
+        preserveChunkEdges: Boolean
+    ): String {
+        if (!preserveChunkEdges) {
+            val cleanIncoming = sanitizeCaptionChunk(incomingRaw)
+            if (cleanIncoming.isEmpty()) {
+                return previousValidCaption
+            }
+            val prevClean = previousValidCaption.trim()
+            if (prevClean.isEmpty()) return cleanIncoming
+
+            val prevLower = prevClean.lowercase(Locale.ROOT)
+            val incLower = cleanIncoming.lowercase(Locale.ROOT)
+            if (incLower == prevLower || incLower.startsWith(prevLower)) {
+                return cleanIncoming
+            }
+            if (prevLower.startsWith(incLower)) {
+                return prevClean
+            }
+            val prevWords = prevClean.split(' ').filter { it.isNotEmpty() }
+            val incWords = cleanIncoming.split(' ').filter { it.isNotEmpty() }
+            if (prevWords.isNotEmpty() && incWords.size >= 2) {
+                val sharedPrefixWords = prevWords.zip(incWords).takeWhile { (a, b) ->
+                    a.equals(b, ignoreCase = true)
+                }.size
+                if (sharedPrefixWords >= 1) {
+                    return cleanIncoming
+                }
+            }
+            return joinWordChunks(prevClean, cleanIncoming)
+        }
+
+        val cleanEdgeChunk = sanitizeStreamingChunkPreservingEdges(incomingRaw)
+        val trimmedIncoming = cleanEdgeChunk.trim()
+        if (trimmedIncoming.isEmpty()) {
+            // Preserve standalone single space only if appending to an existing non-empty caption
+            return if (cleanEdgeChunk == " " && previousValidCaption.isNotEmpty() && !previousValidCaption.last().isWhitespace()) {
+                "$previousValidCaption "
+            } else {
+                previousValidCaption
+            }
+        }
+        val prevTrimmed = previousValidCaption.trim()
+        if (prevTrimmed.isEmpty()) {
+            return if (PUNCTUATION_ONLY_REGEX.matches(trimmedIncoming)) {
+                ""
+            } else {
+                cleanEdgeChunk.trimStart()
+            }
+        }
+        if (PUNCTUATION_ONLY_REGEX.matches(trimmedIncoming)) {
+            val punctOnly = trimmedIncoming
+            return if (punctOnly.length <= 2 && punctOnly[0] in listOf('.', ',', '!', '?', ';', ':', '।')) {
+                previousValidCaption.trimEnd() + punctOnly + if (cleanEdgeChunk.endsWith(' ')) " " else ""
+            } else {
+                previousValidCaption
+            }
+        }
+
+        val prevLower = prevTrimmed.lowercase(Locale.ROOT)
+        val incLower = trimmedIncoming.lowercase(Locale.ROOT)
         if (incLower == prevLower || incLower.startsWith(prevLower)) {
-            return cleanIncoming
+            return cleanEdgeChunk.trimStart()
         }
         if (prevLower.startsWith(incLower)) {
-            return prevClean
+            return previousValidCaption
         }
-        // Heuristic: if incoming already contains >= 3 words and looks like a fresh utterance or updated hypothesis
-        val prevWords = prevClean.split(' ').filter { it.isNotEmpty() }
-        val incWords = cleanIncoming.split(' ').filter { it.isNotEmpty() }
+        val prevWords = prevTrimmed.split(' ').filter { it.isNotEmpty() }
+        val incWords = trimmedIncoming.split(' ').filter { it.isNotEmpty() }
         if (prevWords.isNotEmpty() && incWords.size >= 2) {
             val sharedPrefixWords = prevWords.zip(incWords).takeWhile { (a, b) ->
                 a.equals(b, ignoreCase = true)
             }.size
             if (sharedPrefixWords >= 1) {
-                return cleanIncoming
+                return cleanEdgeChunk.trimStart()
             }
         }
-        // Incremental sub-chunk append
-        return joinWordChunks(prevClean, cleanIncoming)
+
+        val prevHasTrailingSpace = previousValidCaption.last().isWhitespace()
+        val incHasLeadingSpace = cleanEdgeChunk.first().isWhitespace()
+        val startsWithPunct = trimmedIncoming[0] in listOf('.', ',', '!', '?', ';', ':', ')', ']', '।')
+        return when {
+            startsWithPunct -> previousValidCaption.trimEnd() + cleanEdgeChunk.trimStart()
+            prevHasTrailingSpace || incHasLeadingSpace ->
+                previousValidCaption.trimEnd() + " " + cleanEdgeChunk.trimStart()
+            else -> previousValidCaption + cleanEdgeChunk
+        }
     }
 
     /**
@@ -148,8 +243,14 @@ object LiveCaptionSanitizer {
             return true
         }
 
-        if (buffer[buffer.length - 1].isWhitespace() && normalized.startsWith(' ')) {
-            normalized = normalized.trimStart()
+        val trimmedLead = normalized.trimStart()
+        if (trimmedLead.isNotEmpty() && trimmedLead[0] in listOf(',', '.', '!', '?', ';', ':', '।')) {
+            while (buffer.isNotEmpty() && buffer[buffer.length - 1].isWhitespace()) {
+                buffer.deleteCharAt(buffer.length - 1)
+            }
+            normalized = trimmedLead
+        } else if (buffer[buffer.length - 1].isWhitespace() && normalized.startsWith(' ')) {
+            normalized = trimmedLead
         }
         if (normalized.isEmpty()) return false
 
