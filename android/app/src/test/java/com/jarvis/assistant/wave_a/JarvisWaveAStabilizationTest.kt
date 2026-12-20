@@ -104,20 +104,42 @@ class JarvisWaveAStabilizationTest {
             DiscoveredGeminiModel("models/gemini-2.5-flash-preview-tts", "Gemini TTS", setOf("generateContent"), setOf("v1beta")),
             DiscoveredGeminiModel("models/gemini-2.5-deep-research-preview", "Deep Research", setOf("generateContent"), setOf("v1beta")),
             DiscoveredGeminiModel("models/gemini-2.5-computer-use-preview", "Computer Use", setOf("generateContent"), setOf("v1beta")),
-            DiscoveredGeminiModel("models/gemini-robotics-er-1.5-preview", "Robotics", setOf("generateContent"), setOf("v1beta")),
+            DiscoveredGeminiModel("models/gemini-robotics-er-1.5-preview", "Robotics", setOf("generateContent", "bidiGenerateContent"), setOf("v1beta")),
+            DiscoveredGeminiModel("models/gemini-2.5-flash-transcribe", "Transcribe", setOf("generateContent", "bidiGenerateContent"), setOf("v1beta")),
+            DiscoveredGeminiModel("models/gemini-2.5-flash-translate", "Translate", setOf("bidiGenerateContent"), setOf("v1beta")),
             DiscoveredGeminiModel("models/gemini-embedding-001", "Embedding", setOf("generateContent", "embedContent"), setOf("v1beta")),
             DiscoveredGeminiModel("models/gemini-2.5-flash-live", "Live Suffix", setOf("generateContent", "bidiGenerateContent"), setOf("v1beta"))
         )
 
         val chatRanked = GeminiModelResolver.rankChatModels(discovered)
         assertEquals(listOf("gemini-4-aurora-flash", "gemini-2.5-flash", "gemini-2.5-flash-lite"), chatRanked)
-        assertFalse(chatRanked.any { it.contains("gemma") || it.contains("lyria") || it.contains("tts") || it.contains("nano-banana") || it.endsWith("-live") })
+        assertFalse(
+            chatRanked.any {
+                it.contains("gemma") || it.contains("lyria") || it.contains("tts") ||
+                    it.contains("nano-banana") || it.endsWith("-live") ||
+                    it.contains("robotics") || it.contains("transcribe")
+            }
+        )
 
         val bgRanked = GeminiModelResolver.rankBackgroundModels(discovered)
         assertEquals("gemini-2.5-flash-lite", bgRanked.first())
+        assertFalse(bgRanked.any { it.endsWith("-live") || it.contains("robotics") || it.contains("transcribe") })
 
         val liveRanked = GeminiModelResolver.rankLiveModels(discovered)
-        assertEquals(listOf("models/gemini-2.5-flash-native-audio-preview-12-2025"), liveRanked.map { it.modelId })
+        val liveIds = liveRanked.map { it.modelId }
+        assertEquals(
+            listOf(
+                "models/gemini-2.5-flash-native-audio-preview-12-2025",
+                "models/gemini-2.5-flash-live"
+            ),
+            liveIds
+        )
+        assertFalse(
+            liveIds.any {
+                it.contains("robotics") || it.contains("transcribe") || it.contains("translate") ||
+                    it.contains("lyria") || it.contains("gemini-2.0-flash-live")
+            }
+        )
 
         val ttsRanked = GeminiModelResolver.rankTtsModels(discovered)
         assertEquals(listOf("gemini-2.5-flash-preview-tts"), ttsRanked)
