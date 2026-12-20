@@ -102,14 +102,21 @@ object LiveTranscriptSanitizer {
         ) {
             return true
         }
-        // Catch tiny ASR echo hallucinations containing Turkish/non-Indic diacritics (e.g., "sektörü ya")
-        if (trimmed.length <= 24 && FOREIGN_ECHO_GIBBERISH_REGEX.containsMatchIn(trimmed)) {
+        // Catch tiny ASR echo hallucinations containing Turkish-exclusive diacritics (case-sensitive so ASCII i/I never matches ı/İ) or known echo words
+        if (trimmed.length <= 24 &&
+            (TURKISH_EXCLUSIVE_CHARS_REGEX.containsMatchIn(trimmed) ||
+                TURKISH_ECHO_WORDS_REGEX.containsMatchIn(trimmed))
+        ) {
             return true
         }
         return false
     }
 
-    private val FOREIGN_ECHO_GIBBERISH_REGEX = Regex("[ğşıİöüçĞŞİÖÜÇ]|\\bsektör\\w*\\b", RegexOption.IGNORE_CASE)
+    private val TURKISH_EXCLUSIVE_CHARS_REGEX = Regex("[ğşıĞŞİ]")
+    private val TURKISH_ECHO_WORDS_REGEX = Regex(
+        "\\b(?:sekt[oö]r\\w*|te[sş]ekk[uü]r\\w*|g[oö]r[uü][sş][uü]r[uü]z|merhaba|l[uü]tfen)\\b",
+        RegexOption.IGNORE_CASE
+    )
 
     fun sanitize(raw: String, isUserInput: Boolean = false): SanitizedTranscriptResult {
         return sanitizeInternal(raw = raw, isUserInput = isUserInput, preserveChunkEdges = false)

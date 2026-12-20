@@ -182,12 +182,13 @@ class JarvisEndToEndSoulAuditTest {
         val db = JarvisAutonomousDatabase.getInstance(context)
         assertEquals(BondStage.STAGE_1_CHILL_DOST, db.getCompanionBondState().effectiveStageAt(now, 70))
 
-        // Simulate steady organic user engagement
+        // Simulate steady organic user engagement across multi-session intervals (respects anti-spam session pacing)
         repeat(40) { idx ->
+            val sessionOffsetMs = (idx / 5) * 35L * 60_000L + (idx % 5) * 60_000L
             BondEscalationEngine.onUserTurnObserved(
                 context = context,
                 userText = "Haha mast yaar, aaj ka din kaafi fun tha #$idx!",
-                nowMs = now + idx * 60_000L
+                nowMs = now + sessionOffsetMs
             )
         }
         val grown = db.getCompanionBondState()

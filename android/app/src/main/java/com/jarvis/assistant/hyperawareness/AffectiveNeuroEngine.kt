@@ -86,7 +86,7 @@ object AffectiveNeuroEngine {
     private val DEEP_PERSONAL_REGEX = Regex(
         "\\b(?:stressed|anxious|tired|exhausted|lonely|scared|worried|heartbroken|overwhelmed|crying|miss\\s+my|family|parents|career|future|dream|confession|honestly|sach\\s+batau|thak\\s+gaya|tension|pareshaan|udaas|dar\\s+lag|mann\\s+nahi|bura\\s+lag)\\b|" +
             "(?:थक\\s*गया|थक\\s*गयी|परेशान|उदास|डर\\s*लग|टेंशन|चिंता|अकेला|सच\\s*बताऊं|मन\\s*नहीं|बुरा\\s*लग|परिवार|" +
-            "ক্লান্ত|চিন্তিত|ভয়\\s*লাগছে|একা\\s*লাগছে|মন\\s*খারাপ|পরিবার|ভবিষ্যৎ)",
+            "ক্লান্ত|চিন্তিত|ভয়\\s*লাগছে|একা\\s*লাগছে|মন\\s*(?:টা\\s*)?(?:(?:খুব|অনেক|ভীষণ|একদম|বড্ড)\\s+)?খারাপ|পরিবার|ভবিষ্যৎ)",
         RegexOption.IGNORE_CASE
     )
 
@@ -119,8 +119,8 @@ object AffectiveNeuroEngine {
 
     private val SADNESS_DISTRESS_REGEX = Regex(
         "\\b(?:crying|heartbroken|depressed|hopeless|so\\s+alone|lonely|broken\\s+inside|can'?t\\s+take\\s+this|grief|miss\\s+(?:him|her|them|mom|dad)|rona\\s+aa|toot\\s+gaya|akela\\s+hoon|sab\\s+khatam|khub\\s+kosto|mon\\s+kharap|eka\\s+lagche|kanna\\s+pacchi)\\b|" +
-            "(?:रोना\\s*आ|टूट\\s*गया|टूट\\s*गयी|अकेला\\s*हूँ|सब\\s*खत्म|बहुत\\s*दुख|दुखी|दिल\\s*टूट|उदास\\s*हूँ|" +
-            "খুব\\s*কষ্ট|মন\\s*খারাপ|কান্না\\s*পাচ্ছে|ভেঙে\\s*পড়েছি|একা\\s*লাগছে|সব\\s*শেষ)",
+            "(?:रोना\\s*आ|टूट\\s*गया|टूट\\s*गयी|अकेला\\s*हूँ|सब\\s*खत्म|बहुत\\s*(?:दुख|उदास)|दुखी|दिल\\s*टूट|उदास\\s*हूँ|मन\\s*(?:बहुत|काफी|काफ़ी|थोड़ा)?\\s*(?:उदास|दुखी|भारी)|" +
+            "খুব\\s*কষ্ট|মন\\s*(?:টা\\s*)?(?:(?:খুব|অনেক|ভীষণ|একদম|বড্ড)\\s+)?খারাপ|কান্না\\s*পাচ্ছে|ভেঙে\\s*পড়েছি|একা\\s*লাগছে|সব\\s*শেষ)",
         RegexOption.IGNORE_CASE
     )
 

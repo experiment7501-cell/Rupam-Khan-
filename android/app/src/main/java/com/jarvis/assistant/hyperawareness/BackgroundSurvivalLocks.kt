@@ -67,19 +67,56 @@ object BackgroundSurvivalLocks {
     @Volatile
     var lastUserPresentUnlockAtMs: Long = 0L
 
+    private val lifecycleCallbacksRegistered = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val activeActivityTokens = java.util.Collections.synchronizedSet(HashSet<Int>())
     private val startedActivityCount = java.util.concurrent.atomic.AtomicInteger(0)
+    private val configChangeGraceUntilMs = java.util.concurrent.atomic.AtomicLong(0L)
 
     @Volatile
-    var isAppInForegroundProvider: () -> Boolean = { startedActivityCount.get() > 0 }
+    var isAppInForegroundProvider: () -> Boolean = {
+        activeActivityTokens.isNotEmpty() ||
+            startedActivityCount.get() > 0 ||
+            System.currentTimeMillis() < configChangeGraceUntilMs.get()
+    }
+
+    fun registerLifecycleCallbacksOnce(application: android.app.Application) {
+        if (!lifecycleCallbacksRegistered.compareAndSet(false, true)) return
+        application.registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
+            override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) = Unit
+            override fun onActivityStarted(activity: android.app.Activity) {
+                configChangeGraceUntilMs.set(0L)
+                activeActivityTokens.add(System.identityHashCode(activity))
+            }
+            override fun onActivityResumed(activity: android.app.Activity) = Unit
+            override fun onActivityPaused(activity: android.app.Activity) = Unit
+            override fun onActivityStopped(activity: android.app.Activity) {
+                activeActivityTokens.remove(System.identityHashCode(activity))
+                if (activity.isChangingConfigurations) {
+                    configChangeGraceUntilMs.set(System.currentTimeMillis() + 1_500L)
+                } else {
+                    configChangeGraceUntilMs.set(0L)
+                }
+            }
+            override fun onActivitySaveInstanceState(activity: android.app.Activity, outState: android.os.Bundle) = Unit
+            override fun onActivityDestroyed(activity: android.app.Activity) {
+                activeActivityTokens.remove(System.identityHashCode(activity))
+            }
+        })
+    }
 
     fun onActivityStarted() {
+        configChangeGraceUntilMs.set(0L)
         startedActivityCount.incrementAndGet()
     }
 
     fun onActivityStopped(isConfigurationChange: Boolean) {
-        if (isConfigurationChange) return
         val next = startedActivityCount.decrementAndGet()
         if (next < 0) startedActivityCount.set(0)
+        if (isConfigurationChange) {
+            configChangeGraceUntilMs.set(System.currentTimeMillis() + 1_500L)
+        } else {
+            configChangeGraceUntilMs.set(0L)
+        }
     }
 
     fun isAppCurrentlyInForeground(): Boolean = isAppInForegroundProvider()
@@ -375,8 +412,14 @@ object BackgroundSurvivalLocks {
     fun clearForTesting(context: Context? = null) {
         clockOverrideForTesting = null
         lastUserPresentUnlockAtMs = 0L
+        activeActivityTokens.clear()
         startedActivityCount.set(0)
-        isAppInForegroundProvider = { startedActivityCount.get() > 0 }
+        configChangeGraceUntilMs.set(0L)
+        isAppInForegroundProvider = {
+            activeActivityTokens.isNotEmpty() ||
+                startedActivityCount.get() > 0 ||
+                System.currentTimeMillis() < configChangeGraceUntilMs.get()
+        }
         audioFocusObserverForTesting = null
         context?.let {
             runCatching {

@@ -58,6 +58,8 @@ class CompanionPlayfulBanterTest {
         ProactivePresenceEngine.clearForTesting()
         ProactiveBriefingManager.clearForTesting()
         BondEscalationEngine.clearForTesting()
+        BackgroundSurvivalLocks.clearForTesting(appCtx)
+        com.jarvis.assistant.voice.ProactiveFollowUpMicController.clearForTesting(appCtx)
         UnifiedConversationMemory.clearForTesting()
         RealLifeHabitObserver.clearForTesting()
         PlayfulTtsModulator.clearDiagnosticsForTesting()
@@ -559,25 +561,30 @@ class CompanionPlayfulBanterTest {
         assertEquals(1, geminiCalls.get())
         assertEquals(0, spokenCount.get())
 
-        // Case B: BALANCED/ALIVE + Audio-Safe Gate 6 -> Spoken-First [PROACTIVE_SPEAK] with clean tag stripping
+        // Case B: BALANCED/ALIVE + Audio-Safe Gate 6 (app in foreground) -> Spoken-First [PROACTIVE_SPEAK] + 10s listen
         var spokenTextCaptured = ""
-        val spokenRes = ProactiveCompanionWorker.evaluateAndTriggerCompanionCheckIn(
-            context = context,
-            evalCtxOverride = baseEvalCtx,
-            configOverride = baseConfig.copy(companionMode = AutonomousCompanionMode.BALANCED),
-            memoryRepoOverride = repo,
-            arbitratorOverride = JarvisGlobalArbitrator.createIsolatedSandbox(),
-            llmOpenerGenerator = {
-                geminiCalls.incrementAndGet()
-                "[PROACTIVE_SPEAK] [ROAST] Oye Rupam, itni der se chup ho — reels ka world record bana rahe ho kya?"
-            },
-            speakOpener = { text ->
-                spokenTextCaptured = text
-                spokenCount.incrementAndGet()
-            },
-            open10sGentleListenWindow = { listenWindowCount.incrementAndGet() },
-            randomRoll = { 0.05 }
-        )
+        BackgroundSurvivalLocks.onActivityStarted()
+        val spokenRes = try {
+            ProactiveCompanionWorker.evaluateAndTriggerCompanionCheckIn(
+                context = context,
+                evalCtxOverride = baseEvalCtx,
+                configOverride = baseConfig.copy(companionMode = AutonomousCompanionMode.BALANCED),
+                memoryRepoOverride = repo,
+                arbitratorOverride = JarvisGlobalArbitrator.createIsolatedSandbox(),
+                llmOpenerGenerator = {
+                    geminiCalls.incrementAndGet()
+                    "[PROACTIVE_SPEAK] [ROAST] Oye Rupam, itni der se chup ho — reels ka world record bana rahe ho kya?"
+                },
+                speakOpener = { text ->
+                    spokenTextCaptured = text
+                    spokenCount.incrementAndGet()
+                },
+                open10sGentleListenWindow = { listenWindowCount.incrementAndGet() },
+                randomRoll = { 0.05 }
+            )
+        } finally {
+            BackgroundSurvivalLocks.onActivityStopped(isConfigurationChange = false)
+        }
         assertTrue("Audio-safe BALANCED check-in must trigger", spokenRes.triggered)
         assertEquals(CompanionDeliveryMode.SPEAK_AND_WHISPER_CARD, spokenRes.deliveryMode)
         assertEquals(1, spokenCount.get())

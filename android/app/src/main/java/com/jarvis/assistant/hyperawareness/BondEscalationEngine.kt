@@ -57,8 +57,8 @@ object BondEscalationEngine {
 
     private val STRESS_OR_DISTRESS_REGEX = Regex(
         "\\b(stressed|stress|depressed|anxious|anxiety|panic|exhausted|burnt\\s*out|burnout|overwhelmed|crying|heartbroken|gussa|angry|furious|pissed|dukhi|pareshan|bahut\\s+thak|thak\\s+gaya|thak\\s+gayi|bura\\s+lag|mann\\s+nahi|mood\\s+off|headache|migraine|sick|fever|hospital|emergency|mon\\s+kharap|khub\\s+klanto|not\\s+in\\s+the\\s+mood|leave\\s+me\\s+alone|i\\s+am\\s+sad|feeling\\s+low)\\b|" +
-            "(?:परेशान|तनाव|थक\\s*गया|थक\\s*गयी|गुस्सा|दुखी|उदास|बुखार|सिरदर्द|अस्पताल|मन\\s*नहीं|बुरा\\s*लग|" +
-            "চিন্তিত|ক্লান্ত|রাগ|মন\\s*খারাপ|জ্বর|মাথাব্যথা|খুব\\s*কষ্ট)",
+            "(?:परेशान|तनाव|थक\\s*गया|थक\\s*गयी|गुस्सा|दुखी|उदास|मन\\s*(?:बहुत|काफी|काफ़ी|थोड़ा)?\\s*(?:उदास|दुखी|भारी)|बुखार|सिरदर्द|अस्पताल|मन\\s*नहीं|बुरा\\s*लग|" +
+            "চিন্তিত|ক্লান্ত|রাগ|মন\\s*(?:টা\\s*)?(?:(?:খুব|অনেক|ভীষণ|একদম|বড্ড)\\s+)?খারাপ|জ্বর|মাথাব্যথা|খুব\\s*কষ্ট)",
         RegexOption.IGNORE_CASE
     )
 
@@ -156,7 +156,10 @@ object BondEscalationEngine {
         val rawGain = if (detectLaughOrTeaseBack(clean)) 4 else 2
         val current = getCurrentState(context)
         val pacedGain = synchronized(stateLock) {
-            if (sessionEscalationWindowStartMs == 0L || nowMs - sessionEscalationWindowStartMs >= SESSION_ESCALATION_WINDOW_MS) {
+            if (sessionEscalationWindowStartMs == 0L ||
+                nowMs < sessionEscalationWindowStartMs ||
+                nowMs - sessionEscalationWindowStartMs >= SESSION_ESCALATION_WINDOW_MS
+            ) {
                 sessionEscalationWindowStartMs = nowMs
                 sessionEscalationGainAccumulated = 0
             }
@@ -167,12 +170,14 @@ object BondEscalationEngine {
             allowed
         }
         return if (pacedGain <= 0) {
-            // Still refresh mood dynamically from affective core even when bond gain is paced
+            // Track active banterStreak while keeping bondScore protected by the per-session gain cap
             mutateState(context, nowMs) { cur ->
+                val nextStreak = cur.banterStreak + 1
                 cur.copy(
+                    banterStreak = nextStreak,
                     currentJarvisMood = inferMoodForStageAndStreak(
                         BondStage.fromScore(cur.bondScore),
-                        cur.banterStreak,
+                        nextStreak,
                         cur.isStressOverrideActiveAt(nowMs),
                         nowMs
                     )
@@ -315,7 +320,7 @@ object BondEscalationEngine {
             val reset = JarvisAutonomousDatabase.getInstance(context.applicationContext)
                 .resetCompanionBondState(nowMs)
             sessionEscalationGainAccumulated = 0
-            sessionEscalationWindowStartMs = nowMs
+            sessionEscalationWindowStartMs = 0L
             _bondState.value = reset
             reset
         }

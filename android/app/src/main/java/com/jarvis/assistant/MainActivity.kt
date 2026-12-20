@@ -91,6 +91,7 @@ class MainActivity : FragmentActivity() {
 
         // Ensure intro choreography & sound play on every fresh app launch / reopen (skip on rotation)
         BootIntroSessionGuard.onActivityCreated(isFreshLaunch = savedInstanceState == null)
+        com.jarvis.assistant.hyperawareness.BackgroundSurvivalLocks.registerLifecycleCallbacksOnce(application)
 
         // Keep Message Auto-Reply service alive after first frame & window focus settle
         window.decorView.post {
@@ -201,7 +202,6 @@ class MainActivity : FragmentActivity() {
     override fun onStart() {
         super.onStart()
         BootIntroSessionGuard.onActivityStarted()
-        com.jarvis.assistant.hyperawareness.BackgroundSurvivalLocks.onActivityStarted()
     }
 
     override fun onResume() {
@@ -213,7 +213,6 @@ class MainActivity : FragmentActivity() {
 
     override fun onStop() {
         viewModel.flushPendingDeleteImmediately()
-        com.jarvis.assistant.hyperawareness.BackgroundSurvivalLocks.onActivityStopped(isChangingConfigurations)
         BootIntroSessionGuard.onActivityStopped(isConfigurationChange = isChangingConfigurations)
         super.onStop()
     }

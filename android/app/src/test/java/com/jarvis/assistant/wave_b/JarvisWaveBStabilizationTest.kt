@@ -200,6 +200,21 @@ class JarvisWaveBStabilizationTest {
             JarvisCompanionMood.CHILL,
             updatedBond.currentJarvisMood
         )
+
+        // Verify 13 rapid-fire messages inside a single 30m fresh-install session stay paced below Stage 5
+        BondEscalationEngine.resetBondToStage1(context, fixedNowMs + 10_000L)
+        var afterBurst = BondEscalationEngine.getCurrentState(context)
+        repeat(13) { idx ->
+            afterBurst = BondEscalationEngine.onUserTurnObserved(
+                context = context,
+                userText = "Haha mast joke #$idx",
+                nowMs = fixedNowMs + 10_000L + idx * 10_000L
+            )
+        }
+        assertTrue(
+            "13 rapid messages in one session must stay paced below Stage 5 (got stage=${afterBurst.highestUnlockedStage}, bond=${afterBurst.bondScore})",
+            afterBurst.highestUnlockedStage < 5 && afterBurst.bondScore <= 30
+        )
     }
 
     @Test
@@ -306,6 +321,9 @@ class JarvisWaveBStabilizationTest {
         assertEquals("কা", benBuffer.toString())
 
         assertTrue(LiveTranscriptSanitizer.isForeignNoiseOnly("sektörü ya"))
+        assertFalse(LiveTranscriptSanitizer.isForeignNoiseOnly("Main"))
+        assertFalse(LiveTranscriptSanitizer.isForeignNoiseOnly("Hello Sir"))
+        assertFalse(LiveTranscriptSanitizer.isForeignNoiseOnly("Kal shaam को milte hain"))
         assertFalse(LiveTranscriptSanitizer.isForeignNoiseOnly("नमस्ते भाई कैसे हो"))
     }
 
@@ -325,12 +343,13 @@ class JarvisWaveBStabilizationTest {
             SensorContextSnapshot(proximityState = ProximityReadState.UNKNOWN).formatProximityDiagnostic()
         )
 
-        // Real FG/BG lifecycle counter ignores config-change stops (rotation-safe)
+        // Real FG/BG lifecycle counter preserves FG across rotation and returns to BG without leak
         assertFalse(BackgroundSurvivalLocks.isAppCurrentlyInForeground())
         BackgroundSurvivalLocks.onActivityStarted()
         assertTrue(BackgroundSurvivalLocks.isAppCurrentlyInForeground())
         BackgroundSurvivalLocks.onActivityStopped(isConfigurationChange = true)
         assertTrue(BackgroundSurvivalLocks.isAppCurrentlyInForeground())
+        BackgroundSurvivalLocks.onActivityStarted()
         BackgroundSurvivalLocks.onActivityStopped(isConfigurationChange = false)
         assertFalse(BackgroundSurvivalLocks.isAppCurrentlyInForeground())
 

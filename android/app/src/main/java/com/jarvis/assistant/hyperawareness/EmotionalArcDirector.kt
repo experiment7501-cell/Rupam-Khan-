@@ -54,15 +54,15 @@ object EmotionalArcDirector {
 
     private val SADNESS_TURN1_REGEX = Regex(
         "(?:\\b(?:" +
-            "so\\s+sad|feel\\s+so\\s+sad|i\\s+am\\s+sad|i'?m\\s+sad|heartbroken|crying|tears|" +
-            "depressed|hopeless|feel\\s+empty|so\\s+alone|lonely|broken\\s+inside|grief|" +
+            "(?:so|very|really)\\s+sad|feel\\s+(?:so|very|really|super|pretty|quite)?\\s*sad|i\\s+am\\s+sad|i'?m\\s+sad|heartbroken|crying|tears|" +
+            "depressed|hopeless|feel\\s+empty|so\\s+alone|lonely|broken\\s+inside|sad\\s+and\\s+(?:broken|empty|lost|exhausted)|grief|" +
             "can'?t\\s+stop\\s+crying|miss\\s+(?:him|her|them|mom|dad)|failed\\s+everything|" +
             "rona\\s+aa|ro\\s+raha|toot\\s+gaya|bohot\\s+bura\\s+lag|bahut\\s+bura\\s+lag|" +
             "akela\\s+hoon|akela\\s+lag|sab\\s+khatam|mann\\s+bohot\\s+bhaari|dukh\\s+ho|" +
             "khub\\s+kosto|mon\\s+kharap|eka\\s+lagche|kanna\\s+pacchi|bhenge\\s+porechi" +
             ")\\b)|" +
-            "(?:रोना\\s*आ|टूट\\s*गया|टूट\\s*गयी|बहुत\\s*दुख|दुखी|उदास\\s*हूँ|सब\\s*खत्म|" +
-            "খুব\\s*কষ্ট|মন\\s*খারাপ|কান্না\\s*পাচ্ছে|ভেঙে\\s*পড়েছি|একা\\s*লাগছে)",
+            "(?:रोना\\s*आ|टूट\\s*गया|टूट\\s*गयी|बहुत\\s*(?:दुख|उदास)|दुखी|उदास\\s*हूँ|मन\\s*(?:बहुत|काफी|काफ़ी|थोड़ा)?\\s*(?:उदास|दुखी|भारी)|सब\\s*खत्म|" +
+            "খুব\\s*কষ্ট|মন\\s*(?:টা\\s*)?(?:(?:খুব|অনেক|ভীষণ|একদম|বড্ড)\\s+)?খারাপ|কান্না\\s*পাচ্ছে|ভেঙে\\s*পড়েছি|একা\\s*লাগছে)",
         RegexOption.IGNORE_CASE
     )
 
