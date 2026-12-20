@@ -674,6 +674,8 @@ class GeminiLiveClient(
             webSocket = okHttp.newWebSocket(
                 req,
                 object : WebSocketListener() {
+                    private val receivedServerClose = AtomicReference<Pair<Int, String>?>(null)
+
                     override fun onOpen(ws: WebSocket, response: Response) {
                         if (intentionallyClosed.get() || gen != socketGeneration.get()) {
                             ws.cancel()
@@ -717,6 +719,11 @@ class GeminiLiveClient(
                 }
 
                 override fun onClosing(ws: WebSocket, code: Int, reason: String) {
+                    if (intentionallyClosed.get() || gen != socketGeneration.get()) {
+                        ws.cancel()
+                        return
+                    }
+                    receivedServerClose.compareAndSet(null, code to reason)
                     ws.close(1000, null)
                 }
 
@@ -724,7 +731,7 @@ class GeminiLiveClient(
                     if (intentionallyClosed.get() || gen != socketGeneration.get()) return
                     val wasSetup = setupComplete.getAndSet(false)
 
-                    val lowerReason = reason.lowercase()
+                    val lowerReason = reason.lowercase(Locale.ROOT)
                     if (isAuthFailureReason(code, lowerReason)) {
                         val isInvalidKey = lowerReason.contains("api_key_invalid") ||
                             lowerReason.contains("api key not valid") ||
@@ -805,20 +812,34 @@ class GeminiLiveClient(
                     val wasSetup = setupComplete.getAndSet(false)
 
                     val httpCode = response?.code ?: 0
-                    val respErr = try { response?.body?.string()?.lowercase().orEmpty() } catch (_: Exception) { "" }
-                    val errMsg = ((t.message ?: "") + " " + respErr).lowercase()
+                    val respErr = try { response?.body?.string()?.lowercase(Locale.ROOT).orEmpty() } catch (_: Exception) { "" }
+                    val closeFallback = receivedServerClose.get()
+                    val effectiveCode = if (httpCode != 0) httpCode else (closeFallback?.first ?: 0)
+                    val closeReason = closeFallback?.second.orEmpty()
+                    val errMsg = buildString {
+                        append(t.message.orEmpty())
+                        if (respErr.isNotBlank()) {
+                            append(' ')
+                            append(respErr)
+                        }
+                        if (closeReason.isNotBlank()) {
+                            append(' ')
+                            append(closeReason)
+                        }
+                    }.lowercase(Locale.ROOT)
                     com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
                         "GeminiLiveClient",
-                        "WebSocket failure (HTTP $httpCode)",
+                        "WebSocket failure (HTTP $httpCode, close=$effectiveCode)",
                         t
                     )
-                    if (isAuthFailureReason(httpCode, errMsg)) {
+                    if (isAuthFailureReason(effectiveCode, errMsg)) {
                         val isInvalidKey = errMsg.contains("api_key_invalid") ||
                             errMsg.contains("api key not valid") ||
                             errMsg.contains("invalid api key") ||
                             errMsg.contains("unauthenticated") ||
-                            httpCode == 401
-                        if (!isInvalidKey && httpCode == 403 && !wasSetup && modelCandidateIndex.get() + 1 < candidates.size) {
+                            effectiveCode == 401
+                        if (!isInvalidKey && effectiveCode == 403 && !wasSetup && modelCandidateIndex.get() + 1 < candidates.size) {
+                            strippedOptionalSetupFields.clear()
                             advanceCandidateOrRefreshAndRetry(
                                 failureDetail = "Gemini Live model restricted ($selectedModel: HTTP 403).",
                                 reasonCode = 403
@@ -828,12 +849,13 @@ class GeminiLiveClient(
                         intentionallyClosed.set(true)
                         callbacks.onStateChanged(
                             LiveConnectionState.AUTH_ERROR,
-                            "Gemini API key rejected${if (httpCode > 0) " (HTTP $httpCode)" else ""}. Check Settings."
+                            "Gemini API key rejected${if (effectiveCode > 0) " (code $effectiveCode)" else ""}. Check Settings."
                         )
                         return
                     }
-                    if (httpCode == 429 || isQuotaFailureReason(httpCode, errMsg)) {
+                    if (effectiveCode == 429 || isQuotaFailureReason(effectiveCode, errMsg)) {
                         if (!wasSetup && modelCandidateIndex.get() + 1 < candidates.size) {
+                            strippedOptionalSetupFields.clear()
                             advanceCandidateOrRefreshAndRetry(
                                 failureDetail = "Gemini Live rate limit reached on $selectedModel (HTTP 429).",
                                 reasonCode = 429
@@ -853,8 +875,17 @@ class GeminiLiveClient(
                         )
                         return
                     }
+                    if (!wasSetup && closeFallback != null && wasResumingWithHandleOnCurrentSocket.getAndSet(false) && !latestResumptionHandle.isNullOrBlank()) {
+                        latestResumptionHandle = null
+                        com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                            "GeminiLiveClient",
+                            "Setup rejected resumption handle (code=$effectiveCode: $closeReason) — cleared handle and retrying clean session"
+                        )
+                        openSocketInternal()
+                        return
+                    }
                     if (!wasSetup && tryHandlePreSetupAffectiveOrOptionalReject(
-                            code = httpCode,
+                            code = effectiveCode,
                             lowerText = errMsg,
                             candidate = candidate,
                             candidates = candidates,
@@ -865,9 +896,15 @@ class GeminiLiveClient(
                     ) {
                         return
                     }
-                    if (!wasSetup && isModelRejectedReason(httpCode, errMsg)) {
+                    if (!wasSetup && isModelRejectedReason(effectiveCode, errMsg)) {
+                        strippedOptionalSetupFields.clear()
+                        val detailSuffix = when {
+                            httpCode > 0 -> "HTTP $httpCode"
+                            closeFallback != null -> "$effectiveCode: $closeReason"
+                            else -> t.message ?: "rejected"
+                        }
                         advanceCandidateOrRefreshAndRetry(
-                            failureDetail = "Gemini Live model unavailable (${if (httpCode > 0) "HTTP $httpCode" else t.message ?: "rejected"})."
+                            failureDetail = "Gemini Live model unavailable ($detailSuffix)."
                         )
                         return
                     }
@@ -886,8 +923,7 @@ class GeminiLiveClient(
             lowerText.contains("invalid api key") ||
             lowerText.contains("permission_denied") ||
             lowerText.contains("unauthenticated") ||
-            lowerText.contains("401") ||
-            lowerText.contains("403")
+            AUTH_CODE_REGEX.containsMatchIn(lowerText)
     }
 
     private fun isQuotaFailureReason(code: Int, lowerText: String): Boolean {
@@ -895,7 +931,7 @@ class GeminiLiveClient(
             lowerText.contains("resource_exhausted") ||
             lowerText.contains("quota") ||
             lowerText.contains("rate limit") ||
-            lowerText.contains("429")
+            QUOTA_CODE_REGEX.containsMatchIn(lowerText)
     }
 
     private fun hasUntriedAffectiveCandidateAhead(candidates: List<LiveModelCandidate>): Boolean {
@@ -1515,6 +1551,8 @@ class GeminiLiveClient(
         const val MAX_POISONED_RECOVERIES_PER_WINDOW = 2
         const val LIVE_API_VERSION_AFFECTIVE = "v1alpha"
         const val LIVE_API_VERSION_COMPAT = "v1beta"
+        private val AUTH_CODE_REGEX = Regex("""(?<!\d)(?:401|403)(?!\d)""")
+        private val QUOTA_CODE_REGEX = Regex("""(?<!\d)429(?!\d)""")
 
         fun buildWebSocketUrl(apiKey: String, enableAffectiveDialog: Boolean = true): String {
             val apiVersion = if (enableAffectiveDialog) LIVE_API_VERSION_AFFECTIVE else LIVE_API_VERSION_COMPAT
