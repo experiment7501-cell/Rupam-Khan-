@@ -425,6 +425,8 @@ object AutoReplyHyperContextEngine {
             val charCount = Character.charCount(cp)
             val type = Character.getType(cp)
             when {
+                // Skip emoji modifier skin tones & flag/tag sequences (not letters/digits)
+                cp in 0x1F3FB..0x1F3FF || cp in 0xE0020..0xE007F -> hasEmojiOrSymbol = true
                 Character.isLetterOrDigit(cp) -> hasLetterOrDigit = true
                 isEmojiCodePoint(cp, type) -> hasEmojiOrSymbol = true
             }
@@ -437,6 +439,7 @@ object AutoReplyHyperContextEngine {
     private fun isEmojiCodePoint(cp: Int, type: Int): Boolean {
         if (type == Character.OTHER_SYMBOL.toInt()) return true
         return cp in 0x1F000..0x1FAFF ||
+            cp in 0x1F3FB..0x1F3FF ||
             cp in 0x2600..0x27BF ||
             cp in 0x2300..0x23FF ||
             cp in 0x2B00..0x2BFF ||

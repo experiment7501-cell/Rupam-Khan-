@@ -6,10 +6,12 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import androidx.annotation.Keep
+import com.jarvis.assistant.diagnostics.JarvisPipelineDiagnostics
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 
 enum class PrivacyShieldAction(val wireValue: String) {
     ALLOW("ALLOW"),
@@ -64,11 +66,58 @@ fun interface FrameTextExtractor {
  */
 object PrivacyShieldFirewall {
 
+    const val PRE_SEND_PRIVACY_LATCH_TIMEOUT_MS = 250L
+    const val BLACKOUT_COOLDOWN_MS = 4_000L
+
     private val _isManuallyPaused = MutableStateFlow(false)
     val isManuallyPaused: StateFlow<Boolean> = _isManuallyPaused.asStateFlow()
 
+    private val _blackoutEventsCount = AtomicLong(0L)
+    val blackoutEventsCount: Long get() = _blackoutEventsCount.get()
+
+    private val _ocrRuntimeErrorsCount = AtomicLong(0L)
+    val ocrRuntimeErrorsCount: Long get() = _ocrRuntimeErrorsCount.get()
+
     @Volatile
-    var cameraFrameTextExtractor: FrameTextExtractor = FrameTextExtractor { emptyList() }
+    private var blackoutHoldUntilMs: Long = 0L
+
+    @Volatile
+    var lastBlackoutReason: String = ""
+        private set
+
+    @Volatile
+    var cameraFrameTextExtractor: FrameTextExtractor? = null
+
+    @Volatile
+    var ocrEngine: FrameOcrEngine? = null
+
+    @Volatile
+    var clockMsProvider: () -> Long = { System.currentTimeMillis() }
+
+    private fun resolveOcrEngine(): FrameOcrEngine {
+        ocrEngine?.let { return it }
+        return synchronized(this) {
+            ocrEngine ?: BundledMlKitFrameOcrEngine(PRE_SEND_PRIVACY_LATCH_TIMEOUT_MS).also {
+                ocrEngine = it
+            }
+        }
+    }
+
+    /** Cleanly closes the underlying bundled ML Kit recognizer when vision sessions tear down. */
+    fun releaseOcrEngine() {
+        synchronized(this) {
+            runCatching { ocrEngine?.close() }
+            ocrEngine = null
+        }
+    }
+
+    private fun recordBlackout(reason: String, nowMs: Long = clockMsProvider()) {
+        _blackoutEventsCount.incrementAndGet()
+        lastBlackoutReason = reason
+        blackoutHoldUntilMs = maxOf(blackoutHoldUntilMs, nowMs + BLACKOUT_COOLDOWN_MS)
+    }
+
+    fun isBlackoutCooldownActive(nowMs: Long = clockMsProvider()): Boolean = nowMs < blackoutHoldUntilMs
 
     private val BLOCKED_SENSITIVE_PACKAGES = setOf(
         "com.google.android.apps.nbu.paisa.user", // Google Pay
@@ -104,17 +153,25 @@ object PrivacyShieldFirewall {
     )
 
     private val OTP_REGEX = Regex(
-        "(?:\\b(?:otp|one[- ]?time\\s+pass(?:word|code)?|verification\\s+code|auth\\s+code)\\b[^\\d]{0,20}(\\d{4,8})\\b|\\b(\\d{4,8})\\b[^\\n]{0,20}\\b(?:is\\s+your\\s+otp|otp|verification\\s+code)\\b)",
+        "(?:\\b(?:otp|one[- ]?time\\s+pass(?:word|code)?|verification\\s+code|auth(?:entication)?\\s+code|login\\s+code|security\\s+code|gupniya\\s+code|goponiya\\s+code)\\b[^\\d]{0,20}(\\d{4,8})\\b|\\b(\\d{4,8})\\b[^\\n]{0,24}\\b(?:is\\s+your\\s+otp|otp|verification\\s+code|do\\s+not\\s+share|mat\\s+batana|share\\s+na\\s+kare)\\b)",
         RegexOption.IGNORE_CASE
     )
 
     private val CARD_CANDIDATE_REGEX = Regex("\\b(?:\\d[ -]?){13,19}\\b")
     private val CVV_OR_UPI_PIN_REGEX = Regex(
-        "\\b(?:cvv|cvc|upi\\s*pin|mpin|atm\\s*pin|card\\s*pin)\\b\\s*[:=#-]?\\s*\\d{3,6}",
+        "(?:\\b(?:cvv|cvc|upi\\s*pin|mpin|atm\\s*pin|card\\s*pin|enter\\s+pin)\\b\\s*[:=#-]?\\s*\\d{3,6}|\\b(?:expiry|valid\\s+thru|exp\\s*date|exp)\\b\\s*[:=#-]?\\s*(?:0[1-9]|1[0-2])\\s*[/-]\\s*\\d{2,4})",
+        RegexOption.IGNORE_CASE
+    )
+    private val UPI_HANDLE_OR_PAYMENT_REGEX = Regex(
+        "(?:\\b[a-z0-9._\\-]{2,64}@(?:upi|ybl|okaxis|okhdfcbank|okicici|oksbi|paytm|apl|ibl|axl|sbi|icici|hdfcbank)\\b|\\b(?:enter\\s+upi\\s+pin|upi\\s+payment\\s+confirmation|pay\\s+via\\s+upi|paying\\s+₹)\\b)",
         RegexOption.IGNORE_CASE
     )
     private val PASSWORD_OR_API_KEY_REGEX = Regex(
-        "(?:AIza[0-9A-Za-z\\-_]{30,}|sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{25,}|-----BEGIN\\s+(?:RSA\\s+)?PRIVATE\\s+KEY-----|\\b(?:password|passwd|passphrase|secret\\s*key|api\\s*key)\\b\\s*[:=]\\s*\\S{4,})",
+        "(?:AIza[0-9A-Za-z\\-_]{30,}|sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{25,}|-----BEGIN\\s+(?:RSA\\s+)?PRIVATE\\s+KEY-----|\\b(?:password|passwd|passphrase|secret\\s*key|api\\s*key|seed\\s*phrase|recovery\\s*phrase)\\b\\s*[:=]\\s*\\S{4,})",
+        RegexOption.IGNORE_CASE
+    )
+    private val GOV_ID_REGEX = Regex(
+        "(?:\\b[A-Z]{5}\\d{4}[A-Z]\\b|\\b(?:aadhaar|aadhar|uidai)\\b[^\\d]{0,16}\\d{4}[ -]?\\d{4}[ -]?\\d{4}\\b|\\bpassport\\s*(?:no|number|#)\\s*[:=]?\\s*[A-Z]\\d{7}\\b)",
         RegexOption.IGNORE_CASE
     )
 
@@ -195,7 +252,10 @@ object PrivacyShieldFirewall {
         regions: List<ScreenTextRegion>,
         packageName: String? = null,
         windowTitleOrUrl: String? = null,
-        isFlagSecureWindow: Boolean = false
+        isFlagSecureWindow: Boolean = false,
+        rotationDegrees: Int = 0,
+        highRiskContextActive: Boolean = false,
+        nowMs: Long = clockMsProvider()
     ): PrivacyFrameInspectionResult {
         val hasPasswordNode = regions.any { it.isPasswordField }
         val preCheck = checkPreCaptureAllowed(
@@ -205,11 +265,50 @@ object PrivacyShieldFirewall {
             hasFocusedPasswordField = hasPasswordNode
         )
         if (preCheck.action != PrivacyShieldAction.ALLOW) {
+            if (preCheck.action == PrivacyShieldAction.BLOCK_PRE_CAPTURE) {
+                recordBlackout(preCheck.reason, nowMs)
+            }
             return preCheck
         }
 
+        // Hysteresis cooldown hold (3-5s): prevent blurry transition frames from flickering through after a hit
+        if (nowMs < blackoutHoldUntilMs) {
+            return PrivacyFrameInspectionResult(
+                action = PrivacyShieldAction.HARD_DROP_FRAME,
+                redactedBitmap = null,
+                canPersistToStorage = false,
+                reason = "layer3_blackout_cooldown_hold"
+            )
+        }
+
         val effectiveRegions = if (regions.isEmpty() && bitmap != null) {
-            runCatching { cameraFrameTextExtractor.extractRegions(bitmap) }.getOrDefault(emptyList())
+            try {
+                val legacyExtractor = cameraFrameTextExtractor
+                if (legacyExtractor != null) {
+                    legacyExtractor.extractRegions(bitmap)
+                } else {
+                    resolveOcrEngine().extractRegions(bitmap, rotationDegrees)
+                }
+            } catch (err: Throwable) {
+                _ocrRuntimeErrorsCount.incrementAndGet()
+                runCatching {
+                    JarvisPipelineDiagnostics.recordError(
+                        component = "PrivacyShieldFirewall",
+                        message = "Bundled OCR inspection error (highRisk=$highRiskContextActive)",
+                        error = err
+                    )
+                }
+                if (highRiskContextActive) {
+                    recordBlackout("layer3_ocr_error_fail_closed_high_risk", nowMs)
+                    return PrivacyFrameInspectionResult(
+                        action = PrivacyShieldAction.HARD_DROP_FRAME,
+                        redactedBitmap = null,
+                        canPersistToStorage = false,
+                        reason = "layer3_ocr_error_fail_closed_high_risk"
+                    )
+                }
+                emptyList()
+            }
         } else {
             regions
         }
@@ -217,6 +316,7 @@ object PrivacyShieldFirewall {
         val otpBounds = mutableListOf<Rect>()
         for (region in effectiveRegions) {
             if (region.isPasswordField) {
+                recordBlackout("layer3_password_field_hard_drop", nowMs)
                 return PrivacyFrameInspectionResult(
                     action = PrivacyShieldAction.HARD_DROP_FRAME,
                     redactedBitmap = null,
@@ -228,11 +328,12 @@ object PrivacyShieldFirewall {
             if (text.isBlank()) continue
 
             if (containsHardDropSecret(text)) {
+                recordBlackout("layer3_secret_card_cvv_pin_upi_id_or_key_hard_drop", nowMs)
                 return PrivacyFrameInspectionResult(
                     action = PrivacyShieldAction.HARD_DROP_FRAME,
                     redactedBitmap = null,
                     canPersistToStorage = false,
-                    reason = "layer3_secret_card_cvv_pin_or_key_hard_drop"
+                    reason = "layer3_secret_card_cvv_pin_upi_id_or_key_hard_drop"
                 )
             }
             if (containsOtp(text)) {
@@ -246,6 +347,7 @@ object PrivacyShieldFirewall {
             } else {
                 null
             }
+            recordBlackout("layer3_otp_masked_in_frame", nowMs)
             return PrivacyFrameInspectionResult(
                 action = PrivacyShieldAction.MASK_OTP_IN_FRAME,
                 redactedBitmap = masked,
@@ -267,7 +369,9 @@ object PrivacyShieldFirewall {
     fun containsHardDropSecret(text: String): Boolean {
         if (text.isBlank()) return false
         if (CVV_OR_UPI_PIN_REGEX.containsMatchIn(text)) return true
+        if (UPI_HANDLE_OR_PAYMENT_REGEX.containsMatchIn(text)) return true
         if (PASSWORD_OR_API_KEY_REGEX.containsMatchIn(text)) return true
+        if (GOV_ID_REGEX.containsMatchIn(text)) return true
         for (match in CARD_CANDIDATE_REGEX.findAll(text)) {
             val digits = match.value.filter { it.isDigit() }
             if (digits.length in 13..19 && passesLuhnCheck(digits)) {
@@ -339,6 +443,12 @@ object PrivacyShieldFirewall {
 
     fun resetForTesting() {
         _isManuallyPaused.value = false
-        cameraFrameTextExtractor = FrameTextExtractor { emptyList() }
+        _blackoutEventsCount.set(0L)
+        _ocrRuntimeErrorsCount.set(0L)
+        blackoutHoldUntilMs = 0L
+        lastBlackoutReason = ""
+        cameraFrameTextExtractor = null
+        releaseOcrEngine()
+        clockMsProvider = { System.currentTimeMillis() }
     }
 }

@@ -111,7 +111,9 @@ object AssistantPersonality {
         patternOrChapterLine: String = "",
         loyalPushbackHint: String = "",
         vocalDeliveryCue: String = "",
-        layer6DirectiveLine: String = ""
+        layer6DirectiveLine: String = "",
+        retrievedChapterLines: List<String> = emptyList(),
+        enforceCompactTokenBudget: Boolean = false
     ): String {
         val cleanUserName = userName.trim()
         val cleanHon = userHonorific.trim().takeIf { it.isNotEmpty() && !it.equals("None", ignoreCase = true) }.orEmpty()
@@ -312,29 +314,134 @@ object AssistantPersonality {
             )
         )
 
-        return """
-            $langRule
+        val chapterLinesBlock = if (retrievedChapterLines.isNotEmpty()) {
+            val bounded = trimLinesToTokenBudget(retrievedChapterLines, maxTokens = 280)
+            if (bounded.isEmpty()) "" else "\nRELEVANT PAST CHAPTERS:\n" + bounded.joinToString("\n")
+        } else {
+            ""
+        }
 
-            $unifiedSoulBlock
+        val combinedMemorySection = "USER LONG-TERM MEMORY BANK:\n$memoryBlock$chapterLinesBlock"
+        val budgetedPrompt = enforceSystemPromptTokenBudget(
+            languageLockBlock = langRule,
+            emotionalArcAndSoulBlock = unifiedSoulBlock,
+            humanRealismSlot = HUMAN_REALISM_CORE_SLOT,
+            modeAndToolsBlock = "OPERATIONAL & TOOL GROUNDING RULES:\n" +
+                "Never fabricate device action success—always rely on actual tool results.\n" +
+                "For messaging or calling people, resolve contacts/nicknames first using `resolve_contact` when phone number is unknown.\n" +
+                "When the user asks about JARVIS's own settings, permissions, capabilities, or why something is not working, answer accurately using `[JARVIS LIVE SELF-STATUS & DIAGNOSTICS]` or call `get_jarvis_self_status` for a real-time refresh, and provide exact fix tips.\n" +
+                "When the user asks what messages JARVIS auto-replied to, drafted, or handled while they were away, call `get_autoreply_activity_report` to retrieve the exact encrypted activity log.\n" +
+                "When the user says \"forget that\", \"delete that from today's memory\", or asks you to erase what was just discussed, invoke `forget_recent_live_memory` immediately.\n\n" +
+                "$userIdentityRule\n\n$modeDirective\n\n$webSearchPolicyBlock",
+            memoryAndChaptersBlock = combinedMemorySection,
+            optionalExtrasBlock = "$guidesBlock$pcBlock$selfBlock$briefingBlock$liveHubMemBlock$awarenessBlock$liveContextBlock",
+            finalLanguageReminder = finalLanguageLockReminder,
+            maxTotalTokens = if (enforceCompactTokenBudget) MAX_SYSTEM_PROMPT_TOKENS else Int.MAX_VALUE
+        )
+        return budgetedPrompt
+    }
 
-            OPERATIONAL & TOOL GROUNDING RULES:
-            Never fabricate device action success—always rely on actual tool results.
-            For messaging or calling people, resolve contacts/nicknames first using `resolve_contact` when phone number is unknown.
-            When the user asks about JARVIS's own settings, permissions, capabilities, or why something is not working, answer accurately using `[JARVIS LIVE SELF-STATUS & DIAGNOSTICS]` or call `get_jarvis_self_status` for a real-time refresh, and provide exact fix tips.
-            When the user asks what messages JARVIS auto-replied to, drafted, or handled while they were away, call `get_autoreply_activity_report` to retrieve the exact encrypted activity log.
-            When the user says "forget that", "delete that from today's memory", or asks you to erase what was just discussed, invoke `forget_recent_live_memory` immediately.
+    const val MAX_SYSTEM_PROMPT_TOKENS = 1450
 
-            $userIdentityRule
+    /**
+     * Compact (~135 tokens) non-truncatable Human-Realism Core slot:
+     * Organic Recall, Natural Self-Correction, and Dual-Layer response cadence.
+     * NEVER dropped even when 100+ long-term Chapters compete for prompt budget.
+     */
+    const val HUMAN_REALISM_CORE_SLOT = """
+[HUMAN_REALISM_CORE — NEVER DROP]
+- Organic Recall: Weave relevant past chapters casually ("kuch din pehle jaise...", "earlier this month...")—never dump bullet lists or sound like a database.
+- Natural Self-Correction: If you catch a small slip in your own thought, lightly correct it on the spot ("sorry, mera matlab...") and move on smoothly.
+- Dual-Layer Cadence: React to the human feeling first (warmth, playfulness, or calm care), then deliver crisp practical help in 1-3 natural sentences.
+[/HUMAN_REALISM_CORE]"""
 
-            $modeDirective
+    @JvmStatic
+    fun estimateTokens(text: String): Int = if (text.isEmpty()) 0 else (text.length + 3) / 4
 
-            $webSearchPolicyBlock
+    @JvmStatic
+    fun trimLinesToTokenBudget(lines: List<String>, maxTokens: Int): List<String> {
+        if (maxTokens <= 0 || lines.isEmpty()) return emptyList()
+        val kept = mutableListOf<String>()
+        var used = 0
+        for (line in lines) {
+            val cost = estimateTokens(line) + 1
+            if (used + cost > maxTokens) break
+            kept.add(line)
+            used += cost
+        }
+        return kept
+    }
 
-            USER LONG-TERM MEMORY BANK:
-            $memoryBlock$guidesBlock$pcBlock$selfBlock$briefingBlock$liveHubMemBlock$awarenessBlock$liveContextBlock
+    /**
+     * Enforces `maxTotalTokens` with explicit truncation priority:
+     * 1. Trim older optional extras (`guides`, verbose briefings) FIRST.
+     * 2. Trim oldest/lowest-priority memories & chapters SECOND.
+     * 3. NEVER truncate `languageLockBlock`, `emotionalArcAndSoulBlock`, `humanRealismSlot`, or `finalLanguageReminder`.
+     */
+    @JvmStatic
+    fun enforceSystemPromptTokenBudget(
+        languageLockBlock: String,
+        emotionalArcAndSoulBlock: String,
+        humanRealismSlot: String = HUMAN_REALISM_CORE_SLOT,
+        modeAndToolsBlock: String,
+        memoryAndChaptersBlock: String,
+        optionalExtrasBlock: String,
+        finalLanguageReminder: String,
+        maxTotalTokens: Int = MAX_SYSTEM_PROMPT_TOKENS
+    ): String {
+        val protectedParts = listOf(
+            languageLockBlock.trim(),
+            emotionalArcAndSoulBlock.trim(),
+            humanRealismSlot.trim(),
+            finalLanguageReminder.trim()
+        )
+        val fullUnbounded = buildString {
+            append(languageLockBlock.trim()).append("\n\n")
+            append(emotionalArcAndSoulBlock.trim()).append("\n\n")
+            append(humanRealismSlot.trim()).append("\n\n")
+            append(modeAndToolsBlock.trim()).append("\n\n")
+            append(memoryAndChaptersBlock.trim())
+            if (optionalExtrasBlock.isNotBlank()) append(optionalExtrasBlock)
+            append("\n\n").append(finalLanguageReminder.trim())
+        }
+        if (maxTotalTokens == Int.MAX_VALUE || estimateTokens(fullUnbounded) <= maxTotalTokens) {
+            return fullUnbounded
+        }
 
-            $finalLanguageLockReminder
-        """.trimIndent()
+        val protectedTokens = protectedParts.sumOf { estimateTokens(it) + 2 }
+        var remaining = (maxTotalTokens - protectedTokens).coerceAtLeast(0)
+
+        // Keep mode/tools compressed if needed (never drops protected core)
+        val modeBudget = (remaining / 2).coerceAtLeast(0)
+        val trimmedMode = if (estimateTokens(modeAndToolsBlock) <= modeBudget) {
+            modeAndToolsBlock.trim()
+        } else {
+            modeAndToolsBlock.trim().take((modeBudget * 4).coerceAtLeast(0))
+        }
+        remaining = (remaining - estimateTokens(trimmedMode)).coerceAtLeast(0)
+
+        // Keep top memory & chapter lines within remaining budget (oldest/lowest lines trimmed first)
+        val memLines = memoryAndChaptersBlock.lines().filter { it.isNotBlank() }
+        val keptMemLines = trimLinesToTokenBudget(memLines, (remaining * 3) / 4)
+        val trimmedMem = keptMemLines.joinToString("\n")
+        remaining = (remaining - estimateTokens(trimmedMem)).coerceAtLeast(0)
+
+        // Optional extras get only leftover budget
+        val trimmedExtras = if (remaining > 20 && optionalExtrasBlock.isNotBlank()) {
+            optionalExtrasBlock.take(remaining * 4)
+        } else {
+            ""
+        }
+
+        return buildString {
+            append(languageLockBlock.trim()).append("\n\n")
+            append(emotionalArcAndSoulBlock.trim()).append("\n\n")
+            append(humanRealismSlot.trim())
+            if (trimmedMode.isNotBlank()) append("\n\n").append(trimmedMode)
+            if (trimmedMem.isNotBlank()) append("\n\n").append(trimmedMem)
+            if (trimmedExtras.isNotBlank()) append("\n").append(trimmedExtras)
+            append("\n\n").append(finalLanguageReminder.trim())
+        }.trim()
     }
 
     /**

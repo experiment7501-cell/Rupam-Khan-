@@ -22,6 +22,8 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
+import com.jarvis.assistant.privacy.PrivacyShieldAction
+import com.jarvis.assistant.privacy.PrivacyShieldFirewall
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -181,6 +183,7 @@ class CameraVisionController(private val appContext: Context) {
     fun unbind() {
         torchController.attachCameraXControl(null)
         runCatching { cameraProvider?.unbindAll() }
+        PrivacyShieldFirewall.releaseOcrEngine()
         boundCamera = null
         imageCapture = null
         lastUnavailableLens = null
@@ -243,26 +246,66 @@ class CameraVisionController(private val appContext: Context) {
         }
         lastFrameSentMs.set(now)
 
+        // Synchronously copy & downscale ImageProxy into an owned Bitmap BEFORE closing imageProxy
+        // (zero closed-MediaImage crashes and zero CameraX pipeline stall after 3-4 frames).
+        val rotationDegrees = imageProxy.imageInfo.rotationDegrees
+        val ownedBitmap: Bitmap? = try {
+            imageProxyToDownscaledBitmap(imageProxy, maxDim = 768)
+        } catch (_: Exception) {
+            null
+        } finally {
+            imageProxy.close()
+        }
+
+        if (ownedBitmap == null) {
+            isEncodingFrame.set(false)
+            return
+        }
+
         encodeScope.launch {
+            var redactedToRecycle: Bitmap? = null
             try {
-                val b64 = imageProxyToResizedJpegBase64(imageProxy, maxDim = 768, quality = 70)
-                if (!b64.isNullOrBlank()) {
+                val inspection = PrivacyShieldFirewall.inspectAndSanitizeFrame(
+                    bitmap = ownedBitmap,
+                    regions = emptyList(),
+                    rotationDegrees = rotationDegrees,
+                    highRiskContextActive = false
+                )
+                if (inspection.action == PrivacyShieldAction.HARD_DROP_FRAME ||
+                    inspection.action == PrivacyShieldAction.BLOCK_PRE_CAPTURE ||
+                    inspection.action == PrivacyShieldAction.PAUSED_BY_USER
+                ) {
+                    return@launch
+                }
+                val bitmapToSend = inspection.redactedBitmap ?: ownedBitmap
+                if (bitmapToSend !== ownedBitmap) {
+                    redactedToRecycle = bitmapToSend
+                }
+                val upright = if (rotationDegrees != 0) {
+                    rotateAndDownscale(bitmapToSend, rotationDegrees, 768)
+                } else {
+                    bitmapToSend
+                }
+                val out = ByteArrayOutputStream(32 * 1024)
+                upright.compress(Bitmap.CompressFormat.JPEG, 70, out)
+                if (upright !== bitmapToSend && upright !== ownedBitmap) {
+                    upright.recycle()
+                }
+                val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                if (b64.isNotBlank()) {
                     _framesStreamed.value = _framesStreamed.value + 1L
                     onFrameBase64?.invoke(b64)
                 }
             } catch (_: Exception) {
             } finally {
-                imageProxy.close()
+                redactedToRecycle?.takeIf { !it.isRecycled }?.recycle()
+                if (!ownedBitmap.isRecycled) ownedBitmap.recycle()
                 isEncodingFrame.set(false)
             }
         }
     }
 
-    private fun imageProxyToResizedJpegBase64(
-        image: ImageProxy,
-        maxDim: Int,
-        quality: Int
-    ): String? {
+    private fun imageProxyToDownscaledBitmap(image: ImageProxy, maxDim: Int): Bitmap? {
         val rawBitmap = if (image.format == ImageFormat.JPEG) {
             val buf = image.planes[0].buffer
             val bytes = ByteArray(buf.remaining())
@@ -271,11 +314,37 @@ class CameraVisionController(private val appContext: Context) {
         } else {
             yuv420ToBitmap(image)
         } ?: return null
+        val longest = maxOf(rawBitmap.width, rawBitmap.height)
+        if (longest <= maxDim) return rawBitmap
+        val scaled = rotateAndDownscale(rawBitmap, rotationDegrees = 0, maxDim = maxDim)
+        if (scaled !== rawBitmap) rawBitmap.recycle()
+        return scaled
+    }
 
-        val rotated = rotateAndDownscale(rawBitmap, image.imageInfo.rotationDegrees, maxDim)
-        if (rotated !== rawBitmap) {
+    private fun imageProxyToResizedJpegBase64(
+        image: ImageProxy,
+        maxDim: Int,
+        quality: Int
+    ): String? {
+        val rawBitmap = imageProxyToDownscaledBitmap(image, maxDim) ?: return null
+        val rotationDegrees = image.imageInfo.rotationDegrees
+        val inspection = PrivacyShieldFirewall.inspectAndSanitizeFrame(
+            bitmap = rawBitmap,
+            regions = emptyList(),
+            rotationDegrees = rotationDegrees,
+            highRiskContextActive = false
+        )
+        if (inspection.action == PrivacyShieldAction.HARD_DROP_FRAME ||
+            inspection.action == PrivacyShieldAction.BLOCK_PRE_CAPTURE ||
+            inspection.action == PrivacyShieldAction.PAUSED_BY_USER
+        ) {
             rawBitmap.recycle()
+            return null
         }
+        val toRotate = inspection.redactedBitmap ?: rawBitmap
+        val rotated = rotateAndDownscale(toRotate, rotationDegrees, maxDim)
+        if (toRotate !== rawBitmap && !toRotate.isRecycled) toRotate.recycle()
+        if (rotated !== rawBitmap && !rawBitmap.isRecycled) rawBitmap.recycle()
 
         val out = ByteArrayOutputStream(32 * 1024)
         rotated.compress(Bitmap.CompressFormat.JPEG, quality, out)

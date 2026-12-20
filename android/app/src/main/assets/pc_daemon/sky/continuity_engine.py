@@ -168,6 +168,7 @@ KNOWN_WIRE_KEYS = frozenset(
         "living_taste_graph",
         "livingTasteGraph",
         "friendly_bets",
+        "chapters",
         "friendlyBets",
         "pattern_observations",
         "patternObservations",
@@ -754,7 +755,18 @@ class PcContinuityEngine:
             for vk in ("evo", "opinions", "parked", "chapters", "lore", "arcs", "sparks"):
                 v_items = in_vaults.get(vk)
                 if isinstance(v_items, list):
-                    cur_vaults[vk] = self._merge_list_by_id(list(cur_vaults.get(vk) or []), v_items, ("id", "topic_key", "title"), self.firewall)
+                    cur_vaults[vk] = self._merge_list_by_id(list(cur_vaults.get(vk) or []), v_items, ("id", "topic_key", "title", "chapter_num"), self.firewall)
+            s["living_vaults"] = cur_vaults
+
+        in_top_chapters = payload.get("chapters")
+        if isinstance(in_top_chapters, list):
+            cur_vaults = dict(s.get("living_vaults") or {})
+            cur_vaults["chapters"] = self._merge_list_by_id(
+                list(cur_vaults.get("chapters") or []),
+                in_top_chapters,
+                ("chapter_num", "id", "summary"),
+                self.firewall,
+            )
             s["living_vaults"] = cur_vaults
 
         in_turns = payload.get("recent_turns", payload.get("recentTurns"))
@@ -1131,10 +1143,21 @@ class PcContinuityEngine:
             turns = list(s.get("recent_turns") or [])[-max(1, int(max_turns_in_prompt)):]
             corrections = list(s.get("self_corrections") or [])[-6:]
             opinions = list(s.get("opinions") or [])[-4:]
+            bets = list(s.get("friendly_bets") or [])[-4:]
             parked = list(s.get("parked_threads") or [])[-4:]
+            vaults = s.get("living_vaults") if isinstance(s.get("living_vaults"), dict) else {}
+            chapters = list(vaults.get("chapters") or [])[-5:]
+
+            human_realism_slot = (
+                "Human-Realism Core (DO NOT DROP): "
+                "1) Organic Recall: weave only real retrieved chapters/memories naturally with relative time cues (never invent facts). "
+                "2) Natural Self-Correction: smoothly refine a slip or updated thought mid-turn when context clarifies. "
+                "3) Dual-Layer Cadence: avoid repetitive openers, speak with calm breath/stillness rhythm, and code-switch naturally."
+            )
 
             lines: List[str] = [
                 PC_CLOSE_FRIEND_RESPECT_PROMPT.strip(),
+                human_realism_slot,
                 f"Active Companion Addressing: {user_label} (use 'Aap/Aapka/Aapko' in Hindi/Hinglish and 'Apni/Apnar' in Bengali/Banglish).",
                 f"Bond Stage: {s.get('bond_stage')} | Bond Score: {s.get('bond_score')} | Roast Tolerance: {s.get('roast_tolerance')}",
                 f"Mood & Neuro-State: mood={s.get('current_mood')} | valence={eff_neuro['valence']:.2f} | arousal={eff_neuro['arousal']:.2f} | attachment={eff_neuro['attachment']:.2f} | hurt={eff_neuro['hurt']:.3f} | afterglow={s.get('afterglow', 'NONE')} | momentum={s.get('momentum', 'STEADY')}",
@@ -1142,7 +1165,7 @@ class PcContinuityEngine:
             ]
             active_arcs = list(s.get("active_arcs") or [])[:3]
             if active_arcs:
-                lines.append("Active Emotional Arcs: " + ", ".join(str(a) for a in active_arcs))
+                lines.append("Active Emotional Arcs: " + ", ".join(str(a.get("label") if isinstance(a, dict) else a) for a in active_arcs))
             if s.get("last_vocal_cue"):
                 lines.append(f"Last Vocal Cue: {s['last_vocal_cue']}")
             if corrections:
@@ -1152,13 +1175,31 @@ class PcContinuityEngine:
                 )
                 lines.append(f"Self-Corrections & Learned Habits: {corr_str}")
             if opinions:
-                op_str = "; ".join(f"{o.get('topic_key', '')}:{o.get('stance', '')}" for o in opinions if isinstance(o, dict))
+                op_str = "; ".join(
+                    f"{o.get('topic_key') or o.get('topic', '')}:{o.get('stance') or o.get('stance_summary', '')}"
+                    for o in opinions
+                    if isinstance(o, dict)
+                )
                 if op_str:
                     lines.append(f"Shared Opinions: {op_str}")
+            if bets:
+                bet_str = "; ".join(
+                    str(b.get("summary") or b.get("claim") or b.get("topic") or b)
+                    for b in bets
+                )
+                if bet_str:
+                    lines.append(f"Open Friendly Bets: {bet_str}")
             if parked:
-                pk_str = "; ".join(str(p.get("summary") or p) for p in parked)
+                pk_str = "; ".join(str(p.get("summary") or p.get("topic_summary") or p) for p in parked)
                 if pk_str:
                     lines.append(f"Open Parked Threads: {pk_str}")
+            if chapters:
+                ch_str = "; ".join(
+                    str(c.get("summary") or c.get("title") or c)
+                    for c in chapters
+                )
+                if ch_str:
+                    lines.append(f"Durable Timeline Chapters: {ch_str}")
 
             if turns:
                 clean_turns_rendered: List[str] = []

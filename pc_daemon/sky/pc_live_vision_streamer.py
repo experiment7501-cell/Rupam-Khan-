@@ -31,8 +31,9 @@ from typing import Any, Callable, Dict, Optional, Tuple
 
 LOGGER = logging.getLogger("jarvis.pc_daemon.sky.live_vision")
 
-MAX_FRAME_WIDTH = 768
-JPEG_QUALITY = 65
+MAX_FRAME_WIDTH = 1024
+MAX_FRAME_LONG_EDGE = 1024
+JPEG_QUALITY = 74
 MAX_FRAME_BYTES = 45 * 1024
 AUTO_PAUSE_CHAT_SEC = 15.0
 
@@ -49,11 +50,13 @@ class LazyMssDesktopCaptureBackend:
                 mon = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
                 shot = sct.grab(mon)
                 img = Image.frombytes("RGB", shot.size, shot.rgb)
-            if img.width > max_width:
-                scale = max_width / float(img.width)
-                img = img.resize((max_width, max(1, int(img.height * scale))))
+            effective_max = max(64, min(int(max_width), MAX_FRAME_LONG_EDGE))
+            longest = max(img.width, img.height)
+            if longest > effective_max:
+                scale = effective_max / float(longest)
+                img = img.resize((max(1, int(img.width * scale)), max(1, int(img.height * scale))))
             buf = io.BytesIO()
-            q = int(quality)
+            q = max(70, min(80, int(quality)))
             img.save(buf, format="JPEG", quality=q, optimize=True)
             data = buf.getvalue()
             while len(data) > MAX_FRAME_BYTES and q > 30:

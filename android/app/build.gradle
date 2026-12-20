@@ -150,6 +150,9 @@ dependencies {
     // Offline QR Code Decoder for CameraX Zero-Touch PC Pairing (zero Play Services)
     implementation "com.google.zxing:core:3.5.3"
 
+    // Bundled On-Device ML Kit Latin Text Recognition (offline, 16KB page-size safe)
+    implementation "com.google.mlkit:text-recognition:16.0.1"
+
     // DataStore Preferences (App Settings, API Key, PC Bridge & Auto-Reply Config)
     implementation "androidx.datastore:datastore-preferences:1.1.1"
 

@@ -1,7 +1,6 @@
 package com.jarvis.assistant.autoreply
 
 import android.content.Context
-import java.util.Locale
 
 data class AutoReplyLlmRequest(
     val config: UserPersonalizationConfig,
@@ -109,7 +108,7 @@ object AutoReplyLlmProviderRegistry {
             return AutoReplyLlmResponse(
                 result = null,
                 providerId = providerId,
-                diagnosticError = "No LLM provider registered (${Locale.ROOT})"
+                diagnosticError = "No LLM provider registered"
             )
         }
     }

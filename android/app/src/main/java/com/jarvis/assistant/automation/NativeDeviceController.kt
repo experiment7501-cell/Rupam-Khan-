@@ -3,6 +3,7 @@ package com.jarvis.assistant.automation
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.ActivityOptions
+import android.app.KeyguardManager
 import android.app.NotificationManager
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -29,6 +30,7 @@ import android.view.KeyEvent
 import androidx.core.content.ContextCompat
 import com.jarvis.assistant.JarvisAccessibilityService
 import com.jarvis.assistant.JarvisScreenShareService
+import com.jarvis.assistant.autoreply.AutoReplyGuardrailEngine
 import com.jarvis.assistant.autoreply.JarvisNotificationListenerService
 import com.jarvis.assistant.data.ContactRecord
 import com.jarvis.assistant.data.DevicePermissionsHealth
@@ -942,6 +944,13 @@ class NativeDeviceController(private val appContext: Context) {
         }
     }
 
+    fun isDeviceKeyguardLocked(): Boolean {
+        val km = runCatching {
+            appContext.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        }.getOrNull()
+        return km?.isKeyguardLocked == true
+    }
+
     fun sendPlatformMessage(
         platform: String,
         recipientName: String,
@@ -951,6 +960,13 @@ class NativeDeviceController(private val appContext: Context) {
     ): Pair<Boolean, String> {
         val cleanPlatform = platform.trim().lowercase(Locale.ROOT)
         val cleanMode = mode.trim().lowercase(Locale.ROOT)
+        val sanitizedMessage = AutoReplyGuardrailEngine.sanitizeOutboundMessageText(message)
+        if (sanitizedMessage.isEmpty()) {
+            return false to "Message was empty after safety sanitization."
+        }
+        if (isDeviceKeyguardLocked()) {
+            return false to "Phone is locked — unlock your screen before Direct Send UI automation."
+        }
         val a11y = JarvisAccessibilityService.getInstance()
 
         return when (cleanPlatform) {
@@ -961,10 +977,10 @@ class NativeDeviceController(private val appContext: Context) {
                     else -> digits
                 }
                 if (a11y != null) {
-                    JarvisAccessibilityService.armWhatsAppAutoSend(message, recipientName)
+                    JarvisAccessibilityService.armWhatsAppAutoSend(sanitizedMessage, recipientName)
                 }
                 try {
-                    val encoded = URLEncoder.encode(message, "UTF-8")
+                    val encoded = URLEncoder.encode(sanitizedMessage, "UTF-8")
                     val uri = if (intlDigits.length >= 10) {
                         Uri.parse("https://api.whatsapp.com/send?phone=$intlDigits&text=$encoded")
                     } else {
@@ -986,14 +1002,14 @@ class NativeDeviceController(private val appContext: Context) {
                     val cleanRecipient = recipientName.trim()
                     val screenSharingActive = JarvisScreenShareService.isRunning() || ScreenVisionGate.isScreenVisionStreamActive()
                     if (cleanMode == "notification" && !screenSharingActive) {
-                        val notifRes = a11y.replyToTelegramNotification(cleanRecipient.ifBlank { null }, message)
+                        val notifRes = a11y.replyToTelegramNotification(cleanRecipient.ifBlank { null }, sanitizedMessage)
                         if (notifRes.success) return true to notifRes.message
                     }
                     if (cleanMode == "open_chat" ||
                         (cleanRecipient.isEmpty() && JarvisAccessibilityService.isTelegramChatCurrentlyOpen()) ||
                         (cleanRecipient.isNotEmpty() && JarvisAccessibilityService.isTelegramChatOpenForRecipient(cleanRecipient))
                     ) {
-                        val openRes = a11y.sendTelegramInOpenChat(message)
+                        val openRes = a11y.sendTelegramInOpenChat(sanitizedMessage)
                         if (openRes.success) return true to openRes.message
                     }
 
@@ -1042,7 +1058,7 @@ class NativeDeviceController(private val appContext: Context) {
                     val outcome = a11y.sendTelegramVerified(
                         cleanRecipient,
                         extraCandidates,
-                        message,
+                        sanitizedMessage,
                         true,
                         launchedDirectResolve && hasDirectPhone,
                         launchedDirectResolve && isExplicitHandle
@@ -1055,7 +1071,7 @@ class NativeDeviceController(private val appContext: Context) {
 
             "instagram", "ig", "insta" -> {
                 if (a11y != null) {
-                    JarvisAccessibilityService.armInstagramAutoSend(message, recipientName)
+                    JarvisAccessibilityService.armInstagramAutoSend(sanitizedMessage, recipientName)
                 }
                 launchApp("instagram").let { (ok, msg) ->
                     ok to if (ok) "Instagram opened & armed for $recipientName." else msg
@@ -1067,13 +1083,13 @@ class NativeDeviceController(private val appContext: Context) {
                     val cleanRecipient = recipientName.trim()
                     val screenSharingActive = JarvisScreenShareService.isRunning() || ScreenVisionGate.isScreenVisionStreamActive()
                     if (cleanMode == "notification" && !screenSharingActive) {
-                        val notifRes = a11y.replyToFacebookNotification(cleanRecipient.ifBlank { null }, message)
+                        val notifRes = a11y.replyToFacebookNotification(cleanRecipient.ifBlank { null }, sanitizedMessage)
                         if (notifRes.success) return true to notifRes.message
                     }
                     if (cleanMode == "open_chat" ||
                         (cleanRecipient.isEmpty() && JarvisAccessibilityService.isFacebookChatCurrentlyOpen())
                     ) {
-                        val openRes = a11y.sendFacebookInOpenChat(message)
+                        val openRes = a11y.sendFacebookInOpenChat(sanitizedMessage)
                         if (openRes.success) return true to openRes.message
                     }
 
@@ -1086,7 +1102,7 @@ class NativeDeviceController(private val appContext: Context) {
                     val outcome = a11y.sendFacebookVerified(
                         cleanRecipient,
                         extraCandidates,
-                        message,
+                        sanitizedMessage,
                         true
                     )
                     outcome.success to outcome.message
@@ -1098,7 +1114,7 @@ class NativeDeviceController(private val appContext: Context) {
             "sms" -> {
                 try {
                     val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${Uri.encode(phoneNumber)}")).apply {
-                        putExtra("sms_body", message)
+                        putExtra("sms_body", sanitizedMessage)
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
                     startActivityBackgroundSafe(intent)

@@ -104,6 +104,8 @@ fun AutoReplySettingsScreen(
         "org.telegram.messenger.web" to "Telegram Web",
         "com.google.android.apps.messaging" to "Google Messages",
         "com.samsung.android.messaging" to "Samsung Messages",
+        "com.android.mms" to "Messages",
+        "com.motorola.messaging" to "Moto Messages",
         "org.thoughtcrime.securesms" to "Signal",
         "com.snapchat.android" to "Snapchat",
         "com.linkedin.android" to "LinkedIn"

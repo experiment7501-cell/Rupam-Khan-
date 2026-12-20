@@ -226,6 +226,8 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         MacroExecutionLock.registerOnReleasedListener(macroLockReleaseListener)
         scope.launch {
             loadPersistedNotifications(applicationContext)
+            AutoReplyGuardrailEngine.hydrateState(applicationContext)
+            hydrateThreadWatermarks(applicationContext)
             syncActiveNotificationsFromBinder()
         }
     }
@@ -305,7 +307,16 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         // Check ongoing/upload progress banners without discarding missing-RemoteInput messages silently
         if (isBlockedSystemOrProgressNotification(notification, senderName, messageText, hasDirectReply = true)) return
 
-        val convKey = "$pkg|$senderName"
+        val convKey = if (extracted.isGroupConversation) {
+            "$pkg|g|${extracted.conversationTitle.ifBlank { senderName }}"
+        } else {
+            "$pkg|$senderName"
+        }
+
+        // Stale MessagingStyle epoch watermark: drop re-posted history arrays older than the last processed message
+        if (extracted.latestMessageEpochMs > 0L && isStaleThreadWatermark(convKey, extracted.latestMessageEpochMs)) {
+            return
+        }
 
         // SAFEGUARD 1: Ignore RemoteInput Echoes (Notification.EXTRA_REMOTE_INPUT_HISTORY)
         if (isRemoteInputEchoUpdate(
@@ -355,13 +366,16 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         }
 
         // Dedup identical notification bursts within 6 seconds (prevents duplicate Skipped or Burst entries)
-        val signature = "$pkg|$senderName|${normalizeEchoText(messageText)}"
+        val signature = "$convKey|${normalizeEchoText(messageText)}"
         val prevTime = recentSignatures[signature] ?: 0L
         if (now - prevTime < 6_000L) return
         recentSignatures[signature] = now
         if (recentSignatures.size > 240) {
             val cutoff = now - 60_000L
             recentSignatures.entries.removeIf { it.value < cutoff }
+        }
+        if (extracted.latestMessageEpochMs > 0L) {
+            recordThreadWatermark(convKey, extracted.latestMessageEpochMs, applicationContext)
         }
 
         val appLabel = mapAppLabel(pkg)
@@ -827,7 +841,8 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             senderName = burst.senderName,
             rawMessage = mergedIncoming,
             config = cfg,
-            nowMs = now
+            nowMs = now,
+            isGroupConversation = burst.isGroupConversation
         )) {
             is ProbingBoundaryDecision.SendBoundaryReplyOnce -> {
                 val boundaryReply = probingDecision.boundaryReply
@@ -1054,7 +1069,8 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             packageName = burst.packageName,
             senderName = burst.senderName,
             config = cfg,
-            nowMs = now
+            nowMs = now,
+            isGroupConversation = burst.isGroupConversation
         )
         if (!turnCapCheck.allowed) {
             val turnCapSkipped = baseEvent.copy(
@@ -1274,8 +1290,10 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             AutoReplyGuardrailEngine.recordAutoReplySent(
                 packageName = burst.packageName,
                 senderName = burst.senderName,
-                nowMs = System.currentTimeMillis()
+                nowMs = System.currentTimeMillis(),
+                isGroupConversation = burst.isGroupConversation
             )
+            AutoReplyGuardrailEngine.persistState(applicationContext)
             recordSentReplyHistory(burst.convKey, cfg.assistantName, analysis.replyText, applicationContext)
             recordSentFingerprint(burstFingerprint, applicationContext, now)
             prunePendingDraftsForSentMessage(
@@ -1517,7 +1535,8 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         val subText: String = "",
         val summaryText: String = "",
         val rawText: String = "",
-        val rawBigText: String = ""
+        val rawBigText: String = "",
+        val latestMessageEpochMs: Long = 0L
     )
 
     private fun extractMessagingStyleOrFallback(
@@ -1621,7 +1640,8 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                         subText = subText,
                         summaryText = summaryText,
                         rawText = rawText,
-                        rawBigText = rawBigText
+                        rawBigText = rawBigText,
+                        latestMessageEpochMs = lastMsg.timestamp
                     )
                 }
             }
@@ -1835,6 +1855,12 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         val lowerTitle = title.lowercase(Locale.ROOT)
         val lowerText = text.lowercase(Locale.ROOT)
         val combined = "$lowerTitle $lowerText"
+        if (Regex("^\\d+\\s+(?:new\\s+)?messages?\\s+from\\s+\\d+\\s+(?:chats?|conversations?)$")
+                .matches(lowerText.trim()) ||
+            Regex("^\\d+\\s+(?:new\\s+)?messages?$").matches(lowerText.trim())
+        ) {
+            return true
+        }
         if (Regex("\\b(?:story|reel|video|photo|media|file)?\\s*(?:uploading|downloading|posting|processing|preparing\\s+upload|finishing\\s+up)\\b")
                 .containsMatchIn(combined)
         ) {
@@ -2225,6 +2251,12 @@ class JarvisNotificationListenerService : NotificationListenerService() {
 
             val trimmedText = text.trim()
             val combined = "${title.trim()} $trimmedText".lowercase(Locale.ROOT)
+            if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0 &&
+                (Regex("\\b\\d+\\s+(?:new\\s+)?messages?\\s+from\\s+\\d+\\s+(?:chats?|conversations?)\\b").containsMatchIn(combined) ||
+                    Regex("^\\s*\\d+\\s+(?:new\\s+)?messages?\\s*$").matches(trimmedText.lowercase(Locale.ROOT)))
+            ) {
+                return true
+            }
             if (Regex("\\b(uploading|downloading|posting\\s+story|posting\\s+reel|processing\\s+video|preparing\\s+upload|sending\\s+(?:photo|video|media|file)|finishing\\s+up|backup\\s+in\\s+progress|backing\\s+up)\\b")
                     .containsMatchIn(combined)
             ) {
@@ -3322,6 +3354,8 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 "org.telegram.messenger.web" -> "Telegram Web"
                 "com.google.android.apps.messaging" -> "Google Messages"
                 "com.samsung.android.messaging" -> "Samsung Messages"
+                "com.android.mms" -> "Messages"
+                "com.motorola.messaging" -> "Moto Messages"
                 "org.thoughtcrime.securesms" -> "Signal"
                 "com.snapchat.android" -> "Snapchat"
                 "com.linkedin.android" -> "LinkedIn"
@@ -3688,6 +3722,11 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             if (!CallerIntelligencePipeline.isSafeOutgoingReplyText(replyText)) {
                 return false
             }
+            val sanitizedReply = AutoReplyGuardrailEngine.sanitizeOutboundMessageText(replyText)
+            if (sanitizedReply.isEmpty() || !CallerIntelligencePipeline.isSafeOutgoingReplyText(sanitizedReply)) {
+                Log.w(LOG_TAG, "Blocked outbound RemoteInput reply after Zero-Leak sanitization.")
+                return false
+            }
             val svc = instance ?: return false
             if (cachedReplyActions[notificationKey]?.actionIntent == null &&
                 Looper.myLooper() != Looper.getMainLooper()
@@ -3702,7 +3741,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 val fillIntent = Intent()
                 val bundle = Bundle()
                 for (input in remoteInputs) {
-                    bundle.putCharSequence(input.resultKey, replyText)
+                    bundle.putCharSequence(input.resultKey, sanitizedReply)
                 }
                 RemoteInput.addResultsToIntent(remoteInputs, fillIntent, bundle)
 
@@ -3724,20 +3763,89 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                     actionIntent.send(svc.applicationContext, 0, fillIntent)
                 }
                 true
+            } catch (canceled: PendingIntent.CanceledException) {
+                Log.w(LOG_TAG, "RemoteInput PendingIntent canceled for key=$notificationKey: ${canceled.message}")
+                cachedReplyActions.remove(notificationKey)
+                false
+            } catch (sec: SecurityException) {
+                Log.w(LOG_TAG, "RemoteInput PendingIntent background launch blocked for key=$notificationKey: ${sec.message}")
+                false
             } catch (_: Exception) {
                 try {
                     val fillIntent = Intent()
                     val bundle = Bundle()
                     for (input in remoteInputs) {
-                        bundle.putCharSequence(input.resultKey, replyText)
+                        bundle.putCharSequence(input.resultKey, sanitizedReply)
                     }
                     RemoteInput.addResultsToIntent(remoteInputs, fillIntent, bundle)
                     actionIntent.send(svc.applicationContext, 0, fillIntent)
                     true
+                } catch (_: PendingIntent.CanceledException) {
+                    cachedReplyActions.remove(notificationKey)
+                    false
+                } catch (_: SecurityException) {
+                    false
                 } catch (_: Exception) {
                     false
                 }
             }
+        }
+
+        private const val WATERMARK_PREFS_NAME = "jarvis_nls_watermarks_v1"
+        private const val KEY_WATERMARKS_JSON = "thread_watermarks"
+        private val threadEpochWatermarks = ConcurrentHashMap<String, Long>()
+
+        @JvmStatic
+        fun isStaleThreadWatermark(convKey: String, messageEpochMs: Long): Boolean {
+            if (convKey.isBlank() || messageEpochMs <= 0L) return false
+            val lastSeen = threadEpochWatermarks[convKey] ?: return false
+            return messageEpochMs < lastSeen
+        }
+
+        @JvmStatic
+        @JvmOverloads
+        fun recordThreadWatermark(convKey: String, messageEpochMs: Long, context: Context? = null) {
+            if (convKey.isBlank() || messageEpochMs <= 0L) return
+            val prev = threadEpochWatermarks[convKey] ?: 0L
+            if (messageEpochMs <= prev) return
+            threadEpochWatermarks[convKey] = messageEpochMs
+            if (threadEpochWatermarks.size > 300) {
+                val oldest = threadEpochWatermarks.entries.minByOrNull { it.value }?.key
+                if (oldest != null) threadEpochWatermarks.remove(oldest)
+            }
+            if (context != null) {
+                runCatching {
+                    val obj = JSONObject()
+                    threadEpochWatermarks.forEach { (k, v) -> obj.put(k, v) }
+                    context.applicationContext.getSharedPreferences(WATERMARK_PREFS_NAME, Context.MODE_PRIVATE)
+                        .edit()
+                        .putString(KEY_WATERMARKS_JSON, obj.toString())
+                        .apply()
+                }
+            }
+        }
+
+        @JvmStatic
+        fun hydrateThreadWatermarks(context: Context) {
+            runCatching {
+                val raw = context.applicationContext.getSharedPreferences(WATERMARK_PREFS_NAME, Context.MODE_PRIVATE)
+                    .getString(KEY_WATERMARKS_JSON, null) ?: return
+                val obj = JSONObject(raw)
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = obj.optLong(k, 0L)
+                    if (v > 0L) {
+                        val existing = threadEpochWatermarks[k] ?: 0L
+                        if (v > existing) threadEpochWatermarks[k] = v
+                    }
+                }
+            }
+        }
+
+        @JvmStatic
+        fun clearThreadWatermarksForTesting() {
+            threadEpochWatermarks.clear()
         }
 
         private data class DeferredAccessibilityReply(

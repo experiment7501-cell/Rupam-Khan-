@@ -3,6 +3,7 @@ package com.jarvis.assistant.hyperawareness
 import android.content.Context
 import com.jarvis.assistant.autoreply.JarvisAutonomousDatabase
 import com.jarvis.assistant.autoreply.UserConfigRepository
+import com.jarvis.assistant.data.AssistantLanguage
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -776,6 +777,16 @@ object AntiFatigueCalibrator {
 object FriendshipChaptersEngine {
 
     const val CHAPTER_INTERVAL_MS = 28L * 24L * 3600_000L // Monthly chapter
+    const val EVICTED_ROLLUP_BATCH_SIZE = 12
+    const val CHAPTER_RETRIEVAL_MAX_TOKENS = 280
+
+    private val MULTILINGUAL_STOPWORDS = setOf(
+        "the", "and", "for", "with", "this", "that", "from", "have", "what", "when", "where",
+        "your", "about", "just", "like", "very", "mera", "meri", "mere", "karna", "kya", "hai",
+        "hoon", "tha", "thi", "the", "aap", "aapka", "aapki", "aur", "nahi", "haan", "toh",
+        "bhi", "mein", "main", "hum", "tum", "kuch", "bahut", "bhai", "ami", "amar", "apni",
+        "apnar", "ache", "chilo", "hobe", "koro", "kore", "theke", "bhalo", "ektu", "eta", "ota"
+    )
 
     fun synthesizeMonthlyChapterIfDue(
         context: Context,
@@ -783,7 +794,7 @@ object FriendshipChaptersEngine {
         zoneId: ZoneId = ZoneId.systemDefault()
     ): FriendshipChapterRecord? {
         val db = JarvisAutonomousDatabase.getInstance(context.applicationContext)
-        val existing = db.getAllFriendshipChapters(limit = 24)
+        val existing = db.getAllFriendshipChapters(limit = 500)
         val latest = existing.firstOrNull()
         if (latest != null && (nowMs - latest.createdAtMillis) < CHAPTER_INTERVAL_MS) {
             return null
@@ -814,6 +825,158 @@ object FriendshipChaptersEngine {
         )
         db.upsertFriendshipChapter(record)
         return record
+    }
+
+    /**
+     * Batched 1-Year Durable Timeline Rollup:
+     * Rolls up evicted Live Voice & Text Chat turns from `durable_evicted_turns_queue`
+     * every `EVICTED_ROLLUP_BATCH_SIZE` (12) turns or on session close.
+     * Falls back cleanly to a deterministic extractive milestone summary when offline/503.
+     * CRITICAL: Advances the rolled-up watermark ONLY AFTER SQLite commit succeeds.
+     */
+    @JvmOverloads
+    fun rollupEvictedTurnsIfDue(
+        context: Context,
+        forceOnSessionClose: Boolean = false,
+        nowMs: Long = System.currentTimeMillis(),
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        summarizer: ((List<UnifiedDialogueTurn>) -> String?)? = null
+    ): FriendshipChapterRecord? {
+        val db = JarvisAutonomousDatabase.getInstance(context.applicationContext)
+        val pending = db.getPendingEvictedTurns(limit = 30)
+        if (pending.isEmpty()) return null
+        if (!forceOnSessionClose && pending.size < EVICTED_ROLLUP_BATCH_SIZE) return null
+
+        val rawSummary = runCatching { summarizer?.invoke(pending) }.getOrNull()?.trim().orEmpty()
+        val finalSummary = if (rawSummary.isNotEmpty() && !UnifiedMemoryRepository.containsBlockedPrivateSecret(rawSummary)) {
+            rawSummary
+        } else {
+            buildExtractiveMilestoneSummary(pending)
+        }
+        if (finalSummary.isBlank() || UnifiedMemoryRepository.containsBlockedPrivateSecret(finalSummary)) {
+            return null
+        }
+
+        val existing = db.getAllFriendshipChapters(limit = 500)
+        val nextNum = (existing.firstOrNull()?.chapterNum ?: 0) + 1
+        val zdt = Instant.ofEpochMilli(nowMs).atZone(zoneId)
+        val periodLabel = "${zdt.dayOfMonth} ${zdt.month.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)} ${zdt.year}"
+        val record = FriendshipChapterRecord(
+            chapterNum = nextNum,
+            periodLabel = periodLabel,
+            evolutionSummary = finalSummary.take(255),
+            createdAtMillis = nowMs
+        )
+
+        // Commit Chapter FIRST; advance rolled-up watermark ONLY AFTER commit returns cleanly
+        db.upsertFriendshipChapter(record)
+        db.markEvictedTurnsRolledUp(pending.map { it.turnId })
+        return record
+    }
+
+    internal fun buildExtractiveMilestoneSummary(turns: List<UnifiedDialogueTurn>): String {
+        val userHighlights = turns
+            .filter { it.role == UnifiedDialogueRole.USER && it.text.isNotBlank() }
+            .map { it.text.trim().replace(Regex("\\s+"), " ") }
+            .filter { !UnifiedMemoryRepository.containsBlockedPrivateSecret(it) && it.length >= 6 }
+            .distinctBy { it.lowercase(Locale.ROOT) }
+        val chosen = if (userHighlights.isNotEmpty()) {
+            userHighlights.take(3).joinToString(" | ") { it.take(65) }
+        } else {
+            turns.filter { !UnifiedMemoryRepository.containsBlockedPrivateSecret(it.text) }
+                .take(2)
+                .joinToString(" | ") { it.text.trim().take(65) }
+        }
+        if (chosen.isBlank()) return ""
+        val surfaces = turns.map { it.surface.wireValue }.distinct().joinToString("/")
+        return "Talked via $surfaces (${turns.size} turns): $chosen"
+    }
+
+    /**
+     * Multilingual Top-K Chapter Retrieval (Hinglish / Hindi / Bengali / English)
+     * strictly capped to `<= maxTokens` (~280 tokens) with dynamic relative time anchors.
+     */
+    @JvmOverloads
+    fun retrieveRelevantChaptersForPrompt(
+        context: Context,
+        query: String,
+        nowMs: Long = System.currentTimeMillis(),
+        maxResults: Int = 4,
+        maxTokens: Int = CHAPTER_RETRIEVAL_MAX_TOKENS,
+        language: AssistantLanguage = AssistantLanguage.HINGLISH
+    ): List<String> {
+        val db = JarvisAutonomousDatabase.getInstance(context.applicationContext)
+        val chapters = db.getAllFriendshipChapters(limit = 500)
+        if (chapters.isEmpty()) return emptyList()
+
+        val queryTokens = tokenizeMultilingual(query)
+        val scored = chapters.mapIndexed { idx, ch ->
+            val chTokens = tokenizeMultilingual("${ch.periodLabel} ${ch.evolutionSummary}")
+            val overlap = if (queryTokens.isEmpty()) 0 else queryTokens.count { it in chTokens }
+            val ageDays = ((nowMs - ch.createdAtMillis).coerceAtLeast(0L) / 86_400_000.0)
+            val recencyScore = 1.0 / (1.0 + ageDays / 14.0)
+            val salienceBonus = if (ch.evolutionSummary.length >= 40) 0.25 else 0.0
+            val totalScore = (overlap * 2.5) + recencyScore + salienceBonus - (idx * 0.001)
+            ch to totalScore
+        }.sortedByDescending { it.second }
+
+        val out = mutableListOf<String>()
+        var usedTokens = 0
+        for ((ch, _) in scored) {
+            if (out.size >= maxResults.coerceIn(1, 5)) break
+            val anchor = formatRelativeTimeAnchor(ch.createdAtMillis, nowMs, language)
+            val line = "- [$anchor] ${ch.evolutionSummary.trim().take(180)}"
+            val est = (line.length + 3) / 4
+            if (usedTokens + est > maxTokens && out.isNotEmpty()) break
+            if (usedTokens + est <= maxTokens) {
+                out.add(line)
+                usedTokens += est
+            }
+        }
+        return out
+    }
+
+    internal fun tokenizeMultilingual(text: String): Set<String> {
+        if (text.isBlank()) return emptySet()
+        return text.lowercase(Locale.ROOT)
+            .split(Regex("[^\\p{L}\\p{N}\\p{M}]+"))
+            .map { it.trim() }
+            .filter { it.length >= 2 && it !in MULTILINGUAL_STOPWORDS }
+            .toSet()
+    }
+
+    internal fun formatRelativeTimeAnchor(
+        eventEpochMs: Long,
+        nowMs: Long,
+        language: AssistantLanguage
+    ): String {
+        val days = ((nowMs - eventEpochMs).coerceAtLeast(0L) / 86_400_000L)
+        return when (language) {
+            AssistantLanguage.HINGLISH -> when {
+                days == 0L -> "aaj"
+                days == 1L -> "kal"
+                days < 7L -> "kuch din pehle"
+                days < 28L -> "pichhle hafte"
+                days < 60L -> "pichhle mahine"
+                else -> "${(days / 30L).coerceAtLeast(2)} mahine pehle"
+            }
+            AssistantLanguage.BENGLISH -> when {
+                days == 0L -> "aaj"
+                days == 1L -> "kaal"
+                days < 7L -> "koyekdin age"
+                days < 28L -> "goto soptaho"
+                days < 60L -> "goto maase"
+                else -> "${(days / 30L).coerceAtLeast(2)} maas age"
+            }
+            AssistantLanguage.ENGLISH -> when {
+                days == 0L -> "today"
+                days == 1L -> "yesterday"
+                days < 7L -> "a few days ago"
+                days < 28L -> "earlier this month"
+                days < 60L -> "last month"
+                else -> "${(days / 30L).coerceAtLeast(2)} months ago"
+            }
+        }
     }
 
     fun buildChapterReflectionIfEligible(

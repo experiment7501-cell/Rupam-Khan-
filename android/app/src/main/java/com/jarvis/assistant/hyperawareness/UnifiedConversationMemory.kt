@@ -57,6 +57,10 @@ object UnifiedConversationMemory {
     private val syncLock = Any()
     private val turns = ArrayDeque<UnifiedDialogueTurn>(MAX_TURNS)
     private val seenTurnIds = LinkedHashSet<String>()
+    private val evictedPendingBuffer = ArrayDeque<UnifiedDialogueTurn>(64)
+
+    @Volatile
+    private var lastEvictedTurn: UnifiedDialogueTurn? = null
 
     private val _recentTurnsFlow = MutableStateFlow<List<UnifiedDialogueTurn>>(emptyList())
     val recentTurnsFlow: StateFlow<List<UnifiedDialogueTurn>> = _recentTurnsFlow.asStateFlow()
@@ -85,6 +89,7 @@ object UnifiedConversationMemory {
             )
         }
         if (inserted != null && contextForBondEvolution != null) {
+            flushEvictedTurnsAndRollupIfDue(contextForBondEvolution, inserted.timestampMs)
             persistToDisk(contextForBondEvolution)
         }
         if (inserted != null && role == UnifiedDialogueRole.USER && contextForBondEvolution != null) {
@@ -114,6 +119,7 @@ object UnifiedConversationMemory {
             vibeTag = vibeTag
         )
         if (inserted != null && contextForBondEvolution != null) {
+            flushEvictedTurnsAndRollupIfDue(contextForBondEvolution, inserted.timestampMs)
             persistToDisk(contextForBondEvolution)
         }
         if (inserted != null && role == UnifiedDialogueRole.USER && contextForBondEvolution != null) {
@@ -360,11 +366,57 @@ object UnifiedConversationMemory {
             if (turns.size >= MAX_TURNS) {
                 val evicted = turns.removeFirst()
                 seenTurnIds.remove(evicted.turnId)
+                lastEvictedTurn = evicted
+                if (evicted.surface == UnifiedDialogueSurface.LIVE_VOICE ||
+                    evicted.surface == UnifiedDialogueSurface.TEXT_CHAT
+                ) {
+                    if (evictedPendingBuffer.size >= 64) evictedPendingBuffer.removeFirst()
+                    evictedPendingBuffer.addLast(evicted)
+                }
             }
             turns.addLast(item)
             seenTurnIds.add(cleanId)
             _recentTurnsFlow.value = turns.toList()
             return item
+        }
+    }
+
+    /**
+     * Flushes any evicted Live Voice / Text Chat turns into the durable SQLite v23 queue
+     * and triggers a batched Friendship Chapter rollup when due (every 12 turns or session close).
+     */
+    @JvmOverloads
+    fun flushEvictedTurnsAndRollupIfDue(
+        context: Context,
+        nowMs: Long = this.nowMs(),
+        forceOnSessionClose: Boolean = false
+    ) {
+        val batch = synchronized(syncLock) {
+            if (evictedPendingBuffer.isEmpty()) emptyList()
+            else {
+                val out = evictedPendingBuffer.toList()
+                evictedPendingBuffer.clear()
+                out
+            }
+        }
+        if (batch.isEmpty() && !forceOnSessionClose) return
+        runCatching {
+            val db = com.jarvis.assistant.autoreply.JarvisAutonomousDatabase.getInstance(context.applicationContext)
+            batch.forEach { db.enqueueDurableEvictedTurn(it) }
+            FriendshipChaptersEngine.rollupEvictedTurnsIfDue(
+                context = context.applicationContext,
+                forceOnSessionClose = forceOnSessionClose,
+                nowMs = nowMs
+            )
+        }.onFailure {
+            // Re-queue into memory buffer if SQLite wasn't ready so evicted turns are never lost
+            if (batch.isNotEmpty()) {
+                synchronized(syncLock) {
+                    batch.asReversed().forEach {
+                        if (evictedPendingBuffer.size < 64) evictedPendingBuffer.addFirst(it)
+                    }
+                }
+            }
         }
     }
 
@@ -460,7 +512,10 @@ object UnifiedConversationMemory {
                 )
             }
         }
-        if (restored.isEmpty()) return getRecentTurns(MAX_TURNS)
+        if (restored.isEmpty()) {
+            flushEvictedTurnsAndRollupIfDue(context)
+            return getRecentTurns(MAX_TURNS)
+        }
 
         synchronized(syncLock) {
             turns.clear()
@@ -471,8 +526,10 @@ object UnifiedConversationMemory {
                 }
             }
             _recentTurnsFlow.value = turns.toList()
-            return turns.toList()
         }
+        // Drain any persisted evicted turns surviving across restart/process kill
+        flushEvictedTurnsAndRollupIfDue(context)
+        return getRecentTurns(MAX_TURNS)
     }
 
     fun clearForTesting(context: Context? = null) {
@@ -480,6 +537,8 @@ object UnifiedConversationMemory {
         synchronized(syncLock) {
             turns.clear()
             seenTurnIds.clear()
+            evictedPendingBuffer.clear()
+            lastEvictedTurn = null
             _recentTurnsFlow.value = emptyList()
         }
         context?.let {

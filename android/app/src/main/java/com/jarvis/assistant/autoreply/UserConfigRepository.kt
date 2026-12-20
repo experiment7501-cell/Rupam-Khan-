@@ -290,6 +290,8 @@ data class UserPersonalizationConfig(
             MonitoredMessagingAppSpec("org.telegram.messenger.web", "Telegram Web"),
             MonitoredMessagingAppSpec("com.google.android.apps.messaging", "Google Messages"),
             MonitoredMessagingAppSpec("com.samsung.android.messaging", "Samsung Messages"),
+            MonitoredMessagingAppSpec("com.android.mms", "Messages"),
+            MonitoredMessagingAppSpec("com.motorola.messaging", "Moto Messages"),
             MonitoredMessagingAppSpec("org.thoughtcrime.securesms", "Signal"),
             MonitoredMessagingAppSpec("com.snapchat.android", "Snapchat"),
             MonitoredMessagingAppSpec("com.linkedin.android", "LinkedIn")

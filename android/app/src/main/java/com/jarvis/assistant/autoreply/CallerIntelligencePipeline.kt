@@ -574,7 +574,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             )
             if (com.jarvis.assistant.data.JarvisSettings.isValidGeminiApiKeyFormat(key)) return true
             val baseUrl = resolveConfiguredServerBaseUrl(context).trim()
-            return baseUrl.startsWith("https://") || baseUrl.startsWith("http://")
+            return baseUrl.startsWith("https://")
         }
 
         @JvmStatic
@@ -589,7 +589,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 val editor = prefs.edit()
                 val cleanUrl = serverBaseUrl?.trim()?.trimEnd('/')
                 if (!cleanUrl.isNullOrEmpty() &&
-                    (cleanUrl.startsWith("https://") || cleanUrl.startsWith("http://")) &&
+                    cleanUrl.startsWith("https://") &&
                     !cleanUrl.contains("127.0.0.1") &&
                     !cleanUrl.contains("localhost")
                 ) {
@@ -619,7 +619,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                     val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                     val customUrl = prefs.getString(KEY_SERVER_BASE_URL, null)?.trim()?.trimEnd('/')
                     if (!customUrl.isNullOrEmpty() &&
-                        (customUrl.startsWith("https://") || customUrl.startsWith("http://")) &&
+                        customUrl.startsWith("https://") &&
                         !customUrl.contains("127.0.0.1") &&
                         !customUrl.contains("localhost")
                     ) {

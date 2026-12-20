@@ -16,6 +16,10 @@
 -keep class com.jarvis.assistant.audio.** { *; }
 -keep class com.jarvis.assistant.context.** { *; }
 -keep class com.jarvis.assistant.macro.** { *; }
+-keep class com.jarvis.assistant.privacy.** { *; }
+-keep class com.google.mlkit.** { *; }
+-dontwarn com.google.mlkit.**
+-dontwarn com.google.android.gms.**
 
 # Preserve @Keep annotated DTOs, JSON payloads, and enum serialization
 -keep @androidx.annotation.Keep class * { *; }

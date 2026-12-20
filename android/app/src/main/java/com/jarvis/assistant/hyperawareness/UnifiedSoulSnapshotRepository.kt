@@ -78,8 +78,8 @@ object UnifiedSoulSnapshotRepository {
         val livePhase = ReactiveTimeMoodEngine.syncBioClockPhase(nowMs)
         val opinionsCount = runCatching { db.getAllCompanionOpinions(limit = 50).size }.getOrDefault(0)
         val evoCount = runCatching { db.getRecentSelfEvolutionMilestones(limit = 50).size }.getOrDefault(0)
-        val parkedCount = runCatching { db.getActiveParkedThreads(nowMs = nowMs, limit = 50).size }.getOrDefault(0)
-        val chaptersCount = runCatching { db.getAllFriendshipChapters(limit = 50).size }.getOrDefault(0)
+        val parkedCount = runCatching { db.getActiveParkedThreadsCount(nowMs = nowMs) }.getOrDefault(0)
+        val chaptersCount = runCatching { db.getFriendshipChaptersCount() }.getOrDefault(0)
         val ringCount = runCatching { ZeroGreetingEngine.getRecentOpenings(appCtx).size }.getOrDefault(0)
 
         val next = UnifiedSoulSnapshot(

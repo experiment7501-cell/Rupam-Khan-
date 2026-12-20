@@ -1263,6 +1263,19 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_OPINIONS_CONVICTION ON $TABLE_COMPANION_OPINIONS_VAULT(conviction_score DESC, last_debated_at_ms ASC)")
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_PARKED_THREADS_ACTIVE ON $TABLE_PARKED_CONVERSATION_THREADS(resumed, expires_at_ms DESC)")
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_FRIENDSHIP_CHAPTERS_TS ON $TABLE_FRIENDSHIP_CHAPTERS(created_at_ms DESC)")
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS $TABLE_DURABLE_EVICTED_TURNS (
+                    turn_id TEXT PRIMARY KEY,
+                    surface TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    text_enc TEXT NOT NULL,
+                    timestamp_ms INTEGER NOT NULL,
+                    rolled_up INTEGER NOT NULL DEFAULT 0
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_evicted_turns_pending ON $TABLE_DURABLE_EVICTED_TURNS(rolled_up, timestamp_ms ASC)")
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_PC_SKILLS_KEY ON $TABLE_PC_LEARNED_SKILLS(normalized_key, last_used_at_ms DESC)")
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_PC_AUDIT_TS ON $TABLE_PC_ACTION_AUDIT_LOG(created_at_ms DESC)")
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_PC_AUDIT_CAP ON $TABLE_PC_ACTION_AUDIT_LOG(capability_id, outcome_status)")
@@ -5226,6 +5239,18 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     }
 
     @Synchronized
+    fun getActiveParkedThreadsCount(nowMs: Long = System.currentTimeMillis()): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        writableDatabase.delete(TABLE_PARKED_CONVERSATION_THREADS, "expires_at_ms <= ?", arrayOf(nowMs.toString()))
+        readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM $TABLE_PARKED_CONVERSATION_THREADS WHERE resumed = 0 AND expires_at_ms > ?",
+            arrayOf(nowMs.toString())
+        ).use { c ->
+            return if (c.moveToFirst()) c.getInt(0) else 0
+        }
+    }
+
+    @Synchronized
     fun markParkedThreadResumed(id: String) {
         ensureSupplementalPhase3SchemaLocked(writableDatabase)
         val cv = ContentValues().apply { put("resumed", 1) }
@@ -5283,12 +5308,20 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     }
 
     @Synchronized
+    fun getFriendshipChaptersCount(): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        readableDatabase.rawQuery("SELECT COUNT(*) FROM $TABLE_FRIENDSHIP_CHAPTERS", null).use { c ->
+            return if (c.moveToFirst()) c.getInt(0) else 0
+        }
+    }
+
+    @Synchronized
     fun getAllFriendshipChapters(limit: Int = 24): List<FriendshipChapterRecord> {
         ensureSupplementalPhase3SchemaLocked(writableDatabase)
         val out = mutableListOf<FriendshipChapterRecord>()
         readableDatabase.rawQuery(
             "SELECT chapter_num, period_label_enc, evolution_summary_enc, created_at_ms FROM $TABLE_FRIENDSHIP_CHAPTERS ORDER BY chapter_num DESC LIMIT ?",
-            arrayOf(limit.coerceIn(1, 60).toString())
+            arrayOf(limit.coerceIn(1, 500).toString())
         ).use { c ->
             while (c.moveToNext()) {
                 out.add(
@@ -5302,6 +5335,80 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             }
         }
         return out
+    }
+
+    // --- 7. durable_evicted_turns_queue (Wave C 1-Year Batched Rollup) ---
+
+    @Synchronized
+    fun enqueueDurableEvictedTurn(turn: UnifiedDialogueTurn) {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val cleanId = turn.turnId.trim()
+        val cleanText = turn.text.trim().take(320)
+        if (cleanId.isEmpty() || cleanText.isEmpty()) return
+        val cv = ContentValues().apply {
+            put("turn_id", cleanId)
+            put("surface", turn.surface.wireValue)
+            put("role", turn.role.wireValue)
+            put("text_enc", encryptField(cleanText))
+            put("timestamp_ms", turn.timestampMs)
+            put("rolled_up", 0)
+        }
+        writableDatabase.insertWithOnConflict(TABLE_DURABLE_EVICTED_TURNS, null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+    }
+
+    @Synchronized
+    fun getPendingEvictedTurns(limit: Int = 30): List<UnifiedDialogueTurn> {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val out = mutableListOf<UnifiedDialogueTurn>()
+        readableDatabase.rawQuery(
+            "SELECT turn_id, surface, role, text_enc, timestamp_ms FROM $TABLE_DURABLE_EVICTED_TURNS WHERE rolled_up = 0 ORDER BY timestamp_ms ASC LIMIT ?",
+            arrayOf(limit.coerceIn(1, 200).toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                val surfaceWire = c.getString(1).orEmpty()
+                val roleWire = c.getString(2).orEmpty()
+                out.add(
+                    UnifiedDialogueTurn(
+                        turnId = c.getString(0).orEmpty(),
+                        surface = UnifiedDialogueSurface.entries.firstOrNull { it.wireValue == surfaceWire }
+                            ?: UnifiedDialogueSurface.TEXT_CHAT,
+                        role = UnifiedDialogueRole.entries.firstOrNull { it.wireValue == roleWire }
+                            ?: UnifiedDialogueRole.USER,
+                        text = decryptField(c.getString(3).orEmpty()),
+                        timestampMs = c.getLong(4)
+                    )
+                )
+            }
+        }
+        return out
+    }
+
+    @Synchronized
+    fun getPendingEvictedTurnsCount(): Int {
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM $TABLE_DURABLE_EVICTED_TURNS WHERE rolled_up = 0",
+            null
+        ).use { c ->
+            return if (c.moveToFirst()) c.getInt(0) else 0
+        }
+    }
+
+    @Synchronized
+    fun markEvictedTurnsRolledUp(turnIds: List<String>) {
+        if (turnIds.isEmpty()) return
+        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val cv = ContentValues().apply { put("rolled_up", 1) }
+            turnIds.forEach { id ->
+                db.update(TABLE_DURABLE_EVICTED_TURNS, cv, "turn_id = ?", arrayOf(id))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     // --- V5 Atomic Delete Cascade across ALL 6 v19 tables ---
@@ -5433,6 +5540,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             total += writableDatabase.delete(TABLE_PARKED_CONVERSATION_THREADS, null, null)
             total += writableDatabase.delete(TABLE_PERSONALITY_CALIBRATION_WEIGHTS, null, null)
             total += writableDatabase.delete(TABLE_FRIENDSHIP_CHAPTERS, null, null)
+            total += writableDatabase.delete(TABLE_DURABLE_EVICTED_TURNS, null, null)
             writableDatabase.setTransactionSuccessful()
         } finally {
             writableDatabase.endTransaction()
@@ -6911,6 +7019,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         const val TABLE_PARKED_CONVERSATION_THREADS = "parked_conversation_threads"
         const val TABLE_PERSONALITY_CALIBRATION_WEIGHTS = "personality_calibration_weights"
         const val TABLE_FRIENDSHIP_CHAPTERS = "friendship_chapters"
+        const val TABLE_DURABLE_EVICTED_TURNS = "durable_evicted_turns_queue"
         const val TABLE_PC_LEARNED_SKILLS = "pc_learned_skills"
         const val TABLE_PC_ACTION_AUDIT_LOG = "pc_action_audit_log"
         const val TABLE_PC_TUNNEL_CREDENTIALS = "pc_tunnel_credentials"

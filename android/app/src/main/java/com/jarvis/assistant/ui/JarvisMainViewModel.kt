@@ -1653,7 +1653,13 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                                     patternOrChapterLine = switchV5Slots.patternOrChapterLine,
                                     loyalPushbackHint = switchV5Slots.loyalPushbackHint,
                                     vocalDeliveryCue = switchVocalCue,
-                                    layer6DirectiveLine = switchV5Slots.layer6DirectiveLine
+                                    layer6DirectiveLine = switchV5Slots.layer6DirectiveLine,
+                                    retrievedChapterLines = com.jarvis.assistant.hyperawareness.FriendshipChaptersEngine.retrieveRelevantChaptersForPrompt(
+                                        context = appContext,
+                                        query = topicHint,
+                                        nowMs = switchNowMs,
+                                        language = newLang
+                                    )
                                 )
                                 val decls = AssistantPersonality.buildFunctionDeclarations(
                                     hardwareToolsEnabled = sSnap.hardwareToolsEnabled,
@@ -2425,7 +2431,16 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     patternOrChapterLine = liveV5Slots.patternOrChapterLine,
                     loyalPushbackHint = liveV5Slots.loyalPushbackHint,
                     vocalDeliveryCue = initialVocalCue,
-                    layer6DirectiveLine = liveV5Slots.layer6DirectiveLine
+                    layer6DirectiveLine = liveV5Slots.layer6DirectiveLine,
+                    retrievedChapterLines = if (!wasIncognito) {
+                        com.jarvis.assistant.hyperawareness.FriendshipChaptersEngine.retrieveRelevantChaptersForPrompt(
+                            context = appContext,
+                            query = topicHint,
+                            language = returnContext.resolvedLanguage
+                        )
+                    } else {
+                        emptyList()
+                    }
                 )
                 // Always declare perform_web_search in Live setup (no mid-call reconnects needed; Kotlin gate enforces toggle)
                 val declarations = AssistantPersonality.buildFunctionDeclarations(
@@ -3448,7 +3463,12 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     patternOrChapterLine = v5PatternLine,
                     loyalPushbackHint = v5Pushback?.promptHint.orEmpty(),
                     vocalDeliveryCue = chatVocalAndWave4Cue,
-                    layer6DirectiveLine = chatWave5Cue
+                    layer6DirectiveLine = chatWave5Cue,
+                    retrievedChapterLines = com.jarvis.assistant.hyperawareness.FriendshipChaptersEngine.retrieveRelevantChaptersForPrompt(
+                        context = appContext,
+                        query = effectivePrompt,
+                        language = v6ActiveRegister
+                    )
                 )
                 val declarations = AssistantPersonality.buildFunctionDeclarations(
                     hardwareToolsEnabled = currentSettings.hardwareToolsEnabled,
@@ -5651,8 +5671,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     manifestVersion = manifest.appVersionName.ifBlank { appVer },
                     evolutionLogCount = autonomousDb.getRecentSelfEvolutionMilestones(limit = 40).size,
                     opinionsCount = autonomousDb.getAllCompanionOpinions(limit = 40).size,
-                    activeParkedThreadsCount = autonomousDb.getActiveParkedThreads(nowMs = now, limit = 10).size,
-                    friendshipChaptersCount = autonomousDb.getAllFriendshipChapters(limit = 24).size,
+                    activeParkedThreadsCount = autonomousDb.getActiveParkedThreadsCount(nowMs = now),
+                    friendshipChaptersCount = autonomousDb.getFriendshipChaptersCount(),
                     recentOpeningsCount = com.jarvis.assistant.hyperawareness.ZeroGreetingEngine.getRecentOpenings(appContext).size,
                     lastVocalExpressionWire = com.jarvis.assistant.hyperawareness.NativeVocalMicroExpressionDirector.lastSelectedExpressionWire,
                     simulatedBioClockPreset = activePreset,

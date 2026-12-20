@@ -433,6 +433,18 @@ object LivingVaultsSoulBridge {
                     )
                 }
             })
+            val chapters = runCatching { db.getAllFriendshipChapters(limit = 4) }.getOrDefault(emptyList())
+            put("chapters", JSONArray().apply {
+                chapters.forEach { ch ->
+                    put(
+                        JSONObject()
+                            .put("chapter_num", ch.chapterNum)
+                            .put("period", ch.periodLabel)
+                            .put("summary", ch.evolutionSummary)
+                            .put("ts", ch.createdAtMillis)
+                    )
+                }
+            })
             put("anti_repetition_openers", JSONArray(AntiRepetitionLedger.snapshot().recentOpeners.takeLast(10)))
             put("curiosity_open_count", CuriosityEngine.openHooksFlow.value.size)
         }

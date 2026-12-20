@@ -6,8 +6,11 @@ confined downloads, and immutable Tier-C block on browser password/cookie dumpin
 
 from __future__ import annotations
 
+import http.client
+import ipaddress
+import socket
+import ssl
 import urllib.parse
-import urllib.request
 from typing import Any, Callable, Dict, List, Tuple
 
 from .base import (
@@ -22,18 +25,261 @@ from .base import (
 )
 
 DOMAIN = "BROWSER_RESEARCH"
+SAFE_WEB_PORTS = frozenset({80, 443, 8080, 8443})
+MAX_REDIRECTS = 5
+MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024  # 2MB streaming cap
+HTTP_TIMEOUT_SEC = 10.0
+USER_AGENT_V75 = "JARVIS-PC-Daemon/7.5"
+_CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
+_LINK_LOCAL_V4 = ipaddress.ip_network("169.254.0.0/16")
+_STREAM_CHUNK_BYTES = 65536
+
+
+def _validate_public_ip(ip_text: str) -> str:
+    """Validates a single resolved IP (strips zone ID, unwraps IPv4-mapped IPv6, requires global)."""
+    cleaned = ip_text.split("%", 1)[0].strip()
+    ip_obj = ipaddress.ip_address(cleaned)
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+        ip_obj = ip_obj.ipv4_mapped
+    if isinstance(ip_obj, ipaddress.IPv4Address):
+        if ip_obj in _CGNAT_NETWORK or ip_obj in _LINK_LOCAL_V4:
+            raise ValueError(f"Blocked non-public IPv4 address: {ip_obj}")
+    if (
+        not ip_obj.is_global
+        or ip_obj.is_private
+        or ip_obj.is_loopback
+        or ip_obj.is_link_local
+        or ip_obj.is_multicast
+        or ip_obj.is_reserved
+        or ip_obj.is_unspecified
+    ):
+        raise ValueError(f"Blocked non-global target IP: {ip_obj}")
+    return str(ip_obj)
+
+
+def _resolve_and_validate_host(hostname: str, port: int) -> str:
+    """
+    Resolves hostname via socket.getaddrinfo and validates EVERY returned IPv4/IPv6
+    address is strictly global (anti-DNS-rebinding & anti-obfuscated-IP guard).
+    Returns the first validated canonical IP string to pin at socket connect time.
+    """
+    if not hostname or not hostname.strip():
+        raise ValueError("URL host cannot be empty")
+    host = hostname.strip().split("%", 1)[0]
+    if host.lower() == "localhost" or host.lower().endswith(".localhost"):
+        raise ValueError(f"Blocked local hostname: {host}")
+    # Catch decimal/hex/octal/shortened IPv4 encodings (e.g. 2130706433, 0x7f000001, 0177.0.0.1, 127.1)
+    if host.isdigit():
+        ip_int = int(host, 10)
+        if 0 <= ip_int <= 0xFFFFFFFF:
+            _validate_public_ip(str(ipaddress.IPv4Address(ip_int)))
+    elif hasattr(socket, "inet_aton"):
+        try:
+            packed = socket.inet_aton(host)
+            _validate_public_ip(socket.inet_ntoa(packed))
+        except OSError:
+            pass
+    infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    if not infos:
+        raise ValueError(f"Host failed DNS resolution: {host}")
+    pinned_ip = ""
+    for info in infos:
+        sockaddr = info[4]
+        if not sockaddr:
+            continue
+        candidate_ip = str(sockaddr[0])
+        canonical = _validate_public_ip(candidate_ip)
+        if not pinned_ip:
+            pinned_ip = canonical
+    if not pinned_ip:
+        raise ValueError(f"No valid public IP resolved for host: {host}")
+    return pinned_ip
+
+
+def _validate_ssrf_url(raw: str, allow_default_scheme: bool = False) -> Tuple[str, urllib.parse.SplitResult, int]:
+    cleaned = str(raw or "").strip()
+    if not cleaned:
+        if allow_default_scheme:
+            cleaned = "https://www.google.com"
+        else:
+            raise ValueError("URL cannot be empty")
+    # Block explicit disallowed schemes (case-insensitive) BEFORE considering default https://
+    if "://" in cleaned:
+        scheme_prefix = cleaned.split("://", 1)[0].strip().lower()
+        if scheme_prefix not in ("http", "https"):
+            raise ValueError(f"Disallowed URL scheme: {scheme_prefix}")
+    elif ":" in cleaned.split("/", 1)[0] and cleaned.split(":", 1)[0].strip().lower() in (
+        "file", "ftp", "gopher", "data", "javascript", "vbscript", "dict", "ldap", "ldaps", "jar", "chrome",
+    ):
+        raise ValueError(f"Disallowed URL scheme: {cleaned.split(':', 1)[0]}")
+    elif allow_default_scheme:
+        cleaned = "https://" + cleaned
+    else:
+        raise ValueError(f"URL must start with http:// or https://: {raw}")
+
+    parsed = urllib.parse.urlsplit(cleaned)
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in ("http", "https"):
+        raise ValueError(f"Disallowed URL scheme: {scheme}")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("Embedded URL credentials are strictly prohibited")
+    if not parsed.hostname:
+        raise ValueError(f"Invalid HTTP(S) URL host: {raw}")
+    host_l = parsed.hostname.strip().split("%", 1)[0].lower()
+    if host_l == "localhost" or host_l.endswith(".localhost"):
+        raise ValueError(f"Blocked local hostname: {host_l}")
+    if host_l.isdigit():
+        ip_int = int(host_l, 10)
+        if 0 <= ip_int <= 0xFFFFFFFF:
+            _validate_public_ip(str(ipaddress.IPv4Address(ip_int)))
+    else:
+        try:
+            _validate_public_ip(host_l)
+        except ValueError as exc:
+            if "Blocked" in str(exc) or "Invalid" in str(exc):
+                if "Blocked" in str(exc):
+                    raise
+        if hasattr(socket, "inet_aton"):
+            try:
+                packed = socket.inet_aton(host_l)
+                _validate_public_ip(socket.inet_ntoa(packed))
+            except OSError:
+                pass
+    port = parsed.port if parsed.port is not None else (443 if scheme == "https" else 80)
+    if port not in SAFE_WEB_PORTS:
+        raise ValueError(f"Blocked non-web target port: {port}")
+    return cleaned, parsed, port
 
 
 def _normalize_http_url(raw: str) -> str:
-    cleaned = raw.strip()
-    if not cleaned:
-        return "https://www.google.com"
-    if not cleaned.startswith(("http://", "https://")):
-        cleaned = "https://" + cleaned
-    parsed = urllib.parse.urlparse(cleaned)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        raise ValueError(f"Invalid HTTP(S) URL: {raw}")
+    cleaned, parsed, port = _validate_ssrf_url(raw, allow_default_scheme=True)
+    # Enforce public/safe host check even for browser_open_url
+    host_l = (parsed.hostname or "").strip().lower()
+    if host_l in ("localhost", "127.0.0.1", "::1") or host_l.endswith(".localhost"):
+        raise ValueError(f"Blocked local host: {host_l}")
+    try:
+        ip_obj = ipaddress.ip_address(host_l.split("%", 1)[0])
+        _validate_public_ip(str(ip_obj))
+    except ValueError as exc:
+        if "Blocked" in str(exc):
+            raise
+    if port not in SAFE_WEB_PORTS:
+        raise ValueError(f"Blocked non-web target port: {port}")
     return cleaned
+
+
+class _PinnedHttpConnection(http.client.HTTPConnection):
+    """HTTP connection pinned to a pre-validated IP while preserving the original Host header."""
+
+    def __init__(self, pinned_ip: str, port: int, timeout: float = HTTP_TIMEOUT_SEC) -> None:
+        super().__init__(host=pinned_ip, port=port, timeout=timeout)
+        self._pinned_ip = pinned_ip
+
+    def connect(self) -> None:
+        self.sock = socket.create_connection((self._pinned_ip, self.port), self.timeout, self.source_address)
+
+
+class _PinnedHttpsConnection(http.client.HTTPSConnection):
+    """
+    HTTPS connection pinned to a pre-validated IP at socket connect time while preserving
+    original TLS SNI (`server_hostname`) and certificate hostname verification (anti-TOCTOU).
+    """
+
+    def __init__(self, pinned_ip: str, original_host: str, port: int, timeout: float = HTTP_TIMEOUT_SEC) -> None:
+        ctx = ssl.create_default_context()
+        super().__init__(host=original_host, port=port, timeout=timeout, context=ctx)
+        self._pinned_ip = pinned_ip
+        self._original_host = original_host
+
+    def connect(self) -> None:
+        raw_sock = socket.create_connection((self._pinned_ip, self.port), self.timeout, self.source_address)
+        try:
+            self.sock = self._context.wrap_socket(raw_sock, server_hostname=self._original_host)
+        except Exception:
+            raw_sock.close()
+            raise
+
+
+def safe_fetch_url_bytes(
+    raw_url: str,
+    max_bytes: int = MAX_DOWNLOAD_BYTES,
+    timeout_sec: float = HTTP_TIMEOUT_SEC,
+    max_redirects: int = MAX_REDIRECTS,
+    headers: Dict[str, str] | None = None,
+    resolver_fn: Callable[[str, int], str] = _resolve_and_validate_host,
+    connection_factory: Callable[[str, str, str, int, float], http.client.HTTPConnection] | None = None,
+) -> bytes:
+    """
+    Performs an anti-TOCTOU SSRF-safe HTTP(S) GET with:
+    - strict scheme/credential/port allowlist,
+    - per-hop DNS validation + socket IP pinning (preserving TLS SNI & Host),
+    - proxy bypass disabled (no env HTTP_PROXY/HTTPS_PROXY used),
+    - bounded manual redirect loop stripping sensitive headers cross-origin,
+    - strict incremental streaming body cap (`<= 2MB`).
+    """
+    eff_timeout = min(HTTP_TIMEOUT_SEC, max(0.5, float(timeout_sec)))
+    eff_max_bytes = min(MAX_DOWNLOAD_BYTES, max(1, int(max_bytes)))
+    cur_url = raw_url
+    req_headers: Dict[str, str] = {"User-Agent": USER_AGENT_V75, "Accept": "*/*"}
+    if headers:
+        req_headers.update(headers)
+    prev_origin: Tuple[str, str, int] | None = None
+
+    for hop in range(max(0, int(max_redirects)) + 1):
+        cur_url, parsed, port = _validate_ssrf_url(cur_url, allow_default_scheme=False)
+        scheme = (parsed.scheme or "").lower()
+        orig_host = parsed.hostname or ""
+        origin = (scheme, orig_host.lower(), port)
+        if prev_origin is not None and origin != prev_origin:
+            for sensitive_hdr in list(req_headers.keys()):
+                if sensitive_hdr.lower() in ("authorization", "cookie", "proxy-authorization"):
+                    req_headers.pop(sensitive_hdr, None)
+        prev_origin = origin
+
+        pinned_ip = resolver_fn(orig_host, port)
+        path_and_query = parsed.path or "/"
+        if parsed.query:
+            path_and_query = f"{path_and_query}?{parsed.query}"
+
+        if connection_factory is not None:
+            conn = connection_factory(scheme, pinned_ip, orig_host, port, eff_timeout)
+        elif scheme == "https":
+            conn = _PinnedHttpsConnection(pinned_ip, orig_host, port, eff_timeout)
+        else:
+            conn = _PinnedHttpConnection(pinned_ip, port, eff_timeout)
+
+        host_header = orig_host if (scheme == "https" and port == 443) or (scheme == "http" and port == 80) else f"{orig_host}:{port}"
+        send_headers = dict(req_headers)
+        send_headers["Host"] = host_header
+        try:
+            conn.request("GET", path_and_query, headers=send_headers)
+            resp = conn.getresponse()
+            status = int(resp.status)
+            if status in (301, 302, 303, 307, 308):
+                loc = resp.getheader("Location")
+                if not loc:
+                    raise ValueError(f"Redirect HTTP {status} missing Location header")
+                if hop >= max_redirects:
+                    raise ValueError(f"Exceeded max redirect hops ({max_redirects})")
+                cur_url = urllib.parse.urljoin(cur_url, loc.strip())
+                continue
+            if status < 200 or status >= 300:
+                raise ValueError(f"HTTP fetch failed with status {status}")
+            buf = bytearray()
+            while True:
+                chunk = resp.read(_STREAM_CHUNK_BYTES)
+                if not chunk:
+                    break
+                buf.extend(chunk)
+                if len(buf) > eff_max_bytes:
+                    raise ValueError(f"Response body exceeded max cap ({eff_max_bytes} bytes)")
+            return bytes(buf)
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+    raise ValueError("Failed to fetch URL within redirect budget")
 
 
 def handle_browser_open_url(ctx: ExecutionContext, args: Dict[str, Any]) -> ExecutionResult:
@@ -105,9 +351,7 @@ def handle_browser_download_file(ctx: ExecutionContext, args: Dict[str, Any]) ->
     if ctx.dry_run_os_effects:
         dst.write_bytes(b"JARVIS_DOWNLOAD_VALIDATED")
         return ExecutionResult(ok=True, message=f"Validated safe download target '{dst.name}'.", data={"path": str(dst), "dryRun": True})
-    req = urllib.request.Request(url, headers={"User-Agent": "JARVIS-PC-Daemon/5.6"})
-    with urllib.request.urlopen(req, timeout=12) as resp:
-        data = resp.read(25 * 1024 * 1024)
+    data = safe_fetch_url_bytes(url, max_bytes=MAX_DOWNLOAD_BYTES, timeout_sec=HTTP_TIMEOUT_SEC)
     dst.write_bytes(data)
     return ExecutionResult(ok=True, message=f"Downloaded {len(data)} bytes to '{dst.name}'.", data={"path": str(dst), "bytes": len(data)})
 

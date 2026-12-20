@@ -143,7 +143,26 @@ def sanitize_live_transcript(raw_text: str) -> Tuple[str, Optional[str], bool, b
     Dual-layer Wave 4.5 sanitizer for PC Live Voice.
     Returns `(clean_text, extracted_emotion, had_ctrl_token, had_foreign_noise)`.
     """
+    return _sanitize_live_transcript_impl(raw_text, preserve_edges=False)
+
+
+def sanitize_streaming_transcript_chunk(raw_text: str) -> Tuple[str, Optional[str], bool, bool]:
+    """
+    Unicode-safe streaming delta sanitizer that preserves real leading/trailing space
+    boundaries so adjacent chunks never glue together (`"Main"` + `" toh"` -> `"Main toh"`).
+    """
+    return _sanitize_live_transcript_impl(raw_text, preserve_edges=True)
+
+
+def _sanitize_live_transcript_impl(
+    raw_text: str,
+    preserve_edges: bool,
+) -> Tuple[str, Optional[str], bool, bool]:
     text = raw_text or ""
+    if not text:
+        return "", None, False, False
+    orig_lead_ws = text[0].isspace()
+    orig_trail_ws = text[-1].isspace()
     had_ctrl = bool(_CTRL_TOKEN_RE.search(text))
     extracted_emotion: Optional[str] = None
     em_match = _EMOTION_STAGE_RE.search(text)
@@ -153,8 +172,38 @@ def sanitize_live_transcript(raw_text: str) -> Tuple[str, Optional[str], bool, b
     cleaned = _CTRL_TOKEN_RE.sub(" ", text)
     cleaned = _EMOTION_STAGE_RE.sub(" ", cleaned)
     cleaned = _FOREIGN_SCRIPT_RE.sub(" ", cleaned)
-    cleaned = re.sub(r"\s+", " ", cleaned).strip()
-    return cleaned, extracted_emotion, had_ctrl, had_foreign
+    cleaned = re.sub(r"[ \t\r\n]+", " ", cleaned)
+    if preserve_edges:
+        stripped_core = cleaned.strip()
+        if not stripped_core:
+            return "", extracted_emotion, had_ctrl, had_foreign
+        prefix = " " if orig_lead_ws or cleaned.startswith(" ") else ""
+        suffix = " " if orig_trail_ws or cleaned.endswith(" ") else ""
+        # Avoid manufacturing extra spaces when only an interior tag was removed on edge-clean text
+        if not orig_lead_ws and had_ctrl and text.lstrip().startswith("<ctrl"):
+            prefix = ""
+        if not orig_trail_ws and had_ctrl and text.rstrip().endswith(">"):
+            suffix = ""
+        return f"{prefix}{stripped_core}{suffix}", extracted_emotion, had_ctrl, had_foreign
+    return cleaned.strip(), extracted_emotion, had_ctrl, had_foreign
+
+
+def merge_streaming_transcript_delta(existing: str, incoming_chunk: str) -> str:
+    """Appends a streaming transcript chunk without gluing adjacent Latin/Indic words or breaking combining marks."""
+    clean_chunk, _, _, _ = sanitize_streaming_transcript_chunk(incoming_chunk)
+    if not clean_chunk:
+        return existing
+    if not existing:
+        return clean_chunk.lstrip()
+    first = clean_chunk[0]
+    import unicodedata
+    # Never insert space before Unicode combining marks (Devanagari/Bengali matras/virama) or closing punctuation
+    if unicodedata.category(first) in ("Mn", "Mc") or first in ".,!?;:।)]}":
+        return existing.rstrip(" ") + clean_chunk.lstrip(" ")
+    if existing[-1].isspace() or clean_chunk[0].isspace():
+        return existing + clean_chunk if not (existing[-1].isspace() and clean_chunk[0].isspace()) else existing + clean_chunk.lstrip(" ")
+    return existing + clean_chunk
+
 
 
 def is_follow_up_dismiss_phrase(text: str) -> bool:
@@ -211,28 +260,25 @@ def build_exact_gemini_live_setup_payload(
 
 
 def build_live_video_frame_payload(jpeg_bytes: bytes, mime_type: str = "image/jpeg") -> Dict[str, Any]:
-    """Canonical Gemini Live `realtimeInput` video frame envelope."""
+    """Canonical Gemini Live `realtimeInput.video` frame envelope matching Android `GeminiLiveClient.kt`."""
     return {
         "realtimeInput": {
-            "mediaChunks": [
-                {
-                    "mimeType": mime_type,
-                    "data": base64.b64encode(jpeg_bytes).decode("ascii"),
-                }
-            ]
+            "video": {
+                "mimeType": mime_type,
+                "data": base64.b64encode(jpeg_bytes).decode("ascii"),
+            }
         }
     }
 
 
 def build_live_audio_chunk_payload(pcm16k_bytes: bytes) -> Dict[str, Any]:
+    """Canonical Gemini Live `realtimeInput.audio` chunk envelope matching Android `GeminiLiveClient.kt`."""
     return {
         "realtimeInput": {
-            "mediaChunks": [
-                {
-                    "mimeType": "audio/pcm;rate=16000",
-                    "data": base64.b64encode(pcm16k_bytes).decode("ascii"),
-                }
-            ]
+            "audio": {
+                "mimeType": "audio/pcm;rate=16000",
+                "data": base64.b64encode(pcm16k_bytes).decode("ascii"),
+            }
         }
     }
 
@@ -381,6 +427,11 @@ class PcLiveVoiceEngine:
         self._last_whisper_signature: str = ""
         self._context_compression_active: bool = True
         self._session_resumption_handle: str = ""
+
+        # Unicode-safe streaming transcript buffers (atomic clear prevents duplicate turn commits)
+        self._user_transcript_buffer: str = ""
+        self._model_transcript_buffer: str = ""
+        self._committed_turn_signatures: Deque[str] = deque(maxlen=24)
 
         # Follow-up 10s state
         self._follow_up_deadline: float = 0.0
@@ -643,6 +694,8 @@ class PcLiveVoiceEngine:
             self._playback_rms_envelope = 0.0
             self._consecutive_barge_frames = 0
             self._turn_epoch_flushes += 1
+            # Clean barge-in boundary: finalize any partial assistant buffer without duplicating user speech
+            self._model_transcript_buffer = ""
         try:
             if hasattr(self.audio_backend, "flush_playback"):
                 self.audio_backend.flush_playback()
@@ -739,6 +792,35 @@ class PcLiveVoiceEngine:
     # Delta-Only Whisper Budget & Wave 4.5 Poisoned-Session Auto-Heal
     # ------------------------------------------------------------------
 
+    def build_active_system_instruction(
+        self,
+        base_instruction: str = "",
+        user_text: str = "",
+        now_ms: Optional[int] = None,
+    ) -> str:
+        """
+        Actively injects the canonical synced Android -> PC One-Soul emotional state
+        (`valence`, `arousal`, `attachment`, `hurtScore`, `mood`, `activeArcs`, `afterglow`,
+        `momentum`, `empathyLock`, `opinions`, `friendly_bets`, `parked_threads`, `chapters`,
+        and non-truncatable Human-Realism cues) into PC Live Voice setup/turn context.
+        """
+        sections: List[str] = []
+        if base_instruction.strip():
+            sections.append(base_instruction.strip())
+        else:
+            sections.append(HUMAN_COMPANION_AND_RESPECT_LOCK)
+        if self.continuity_engine is not None and hasattr(self.continuity_engine, "build_pc_continuity_prompt_context"):
+            soul_block = str(
+                self.continuity_engine.build_pc_continuity_prompt_context(
+                    user_text=user_text,
+                    now_ms=now_ms,
+                )
+                or ""
+            ).strip()
+            if soul_block:
+                sections.append(soul_block)
+        return "\n\n".join(sections)
+
     def maybe_build_delta_whisper(
         self,
         current_mood: str = "",
@@ -746,30 +828,126 @@ class PcLiveVoiceEngine:
         active_language: str = "",
         self_correction: str = "",
     ) -> Optional[str]:
-        sig = f"{current_mood}|{hurt_tier}|{active_language}|{self_correction}"
+        active_arcs: List[str] = []
+        afterglow = ""
+        momentum = ""
+        empathy_lock = False
+        if self.continuity_engine is not None and hasattr(self.continuity_engine, "export_canonical_one_soul_dict"):
+            snap = self.continuity_engine.export_canonical_one_soul_dict()
+            if not current_mood:
+                current_mood = str(snap.get("current_mood") or "")
+            if not hurt_tier:
+                hurt_val = float(snap.get("hurt_score") or 0.0)
+                if hurt_val > 0.0:
+                    hurt_tier = f"{hurt_val:.2f}"
+            if not active_language:
+                active_language = str(snap.get("active_language") or "")
+            raw_arcs = snap.get("active_arcs") or []
+            active_arcs = [str(a.get("label") if isinstance(a, dict) else a) for a in raw_arcs[:3] if a]
+            afterglow = str(snap.get("afterglow") or "")
+            momentum = str(snap.get("momentum") or "")
+            empathy_lock = bool(snap.get("empathy_lock", False))
+        sig = f"{current_mood}|{hurt_tier}|{active_language}|{self_correction}|{','.join(active_arcs)}|{afterglow}|{momentum}|{int(empathy_lock)}"
         with self._lock:
             if sig == self._last_whisper_signature:
                 self._whispers_suppressed_dedup += 1
                 return None
             self._last_whisper_signature = sig
-        parts = [p for p in (f"mood={current_mood}" if current_mood else "", f"hurt={hurt_tier}" if hurt_tier else "", f"lang={active_language}" if active_language else "", self_correction) if p]
+        parts = [
+            p
+            for p in (
+                f"mood={current_mood}" if current_mood else "",
+                f"hurt={hurt_tier}" if hurt_tier else "",
+                f"lang={active_language}" if active_language else "",
+                f"arcs={'|'.join(active_arcs)}" if active_arcs else "",
+                f"afterglow={afterglow}" if afterglow and afterglow != "NONE" else "",
+                f"momentum={momentum}" if momentum and momentum != "STEADY" else "",
+                "empathy_lock=true" if empathy_lock else "",
+                self_correction,
+            )
+            if p
+        ]
         if not parts:
             return None
         return ("[DELTA_CONTEXT] " + ", ".join(parts))[:180]
 
+    def ingest_user_transcript_chunk(self, raw_text: str) -> str:
+        """Unicode-safe user streaming chunk assembler (never glues words across chunk edges)."""
+        with self._lock:
+            self._user_transcript_buffer = merge_streaming_transcript_delta(
+                self._user_transcript_buffer,
+                raw_text,
+            )
+            return self._user_transcript_buffer
+
+    def commit_user_turn_to_continuity(
+        self,
+        role: str = "user",
+        active_topic: str = "",
+        turn_id: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Atomically drains user transcript buffer, deduplicates, and commits into PC->Android outbox."""
+        with self._lock:
+            final_text = self._user_transcript_buffer.strip()
+            self._user_transcript_buffer = ""
+            if not final_text:
+                return None
+            norm = re.sub(r"\s+", " ", final_text).lower()
+            sig = f"{role}:{norm}"
+            if sig in self._committed_turn_signatures:
+                return None
+            self._committed_turn_signatures.append(sig)
+        if self.continuity_engine is not None and hasattr(self.continuity_engine, "record_pc_turn"):
+            return self.continuity_engine.record_pc_turn(
+                role=role,
+                text=final_text,
+                active_topic=active_topic,
+                turn_id=turn_id,
+            )
+        return {"ok": True, "text": final_text}
+
     def handle_model_transcript_chunk(self, raw_text: str) -> Dict[str, Any]:
-        """Sanitizes Live output, strips control tokens/emotions, and triggers bounded auto-heal."""
-        clean, emotion, had_ctrl, had_foreign = sanitize_live_transcript(raw_text)
+        """Sanitizes Live output, preserves streaming spacing, strips control tags, and triggers bounded auto-heal."""
+        clean, emotion, had_ctrl, had_foreign = sanitize_streaming_transcript_chunk(raw_text)
         healed = False
-        if had_ctrl and not clean:
+        if had_ctrl and not clean.strip():
             healed = self._trigger_poison_auto_heal()
+        with self._lock:
+            if clean:
+                self._model_transcript_buffer = merge_streaming_transcript_delta(
+                    self._model_transcript_buffer,
+                    clean,
+                )
+            assembled = self._model_transcript_buffer
         return {
-            "clean_text": clean,
+            "clean_text": clean.strip(),
+            "streaming_chunk": clean,
+            "assembled_text": assembled,
             "emotion": emotion,
             "had_ctrl_token": had_ctrl,
             "had_foreign_noise": had_foreign,
             "auto_heal_triggered": healed,
         }
+
+    def commit_model_turn_to_continuity(
+        self,
+        active_topic: str = "",
+        turn_id: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Atomically commits assembled assistant turn to continuity outbox and clears buffer."""
+        with self._lock:
+            final_text = self._model_transcript_buffer.strip()
+            self._model_transcript_buffer = ""
+            if not final_text:
+                return None
+        if self.continuity_engine is not None and hasattr(self.continuity_engine, "record_pc_turn"):
+            return self.continuity_engine.record_pc_turn(
+                role="assistant",
+                text=final_text,
+                active_topic=active_topic,
+                turn_id=turn_id,
+            )
+        return {"ok": True, "text": final_text}
 
     def _trigger_poison_auto_heal(self) -> bool:
         now = float(self._clock_fn())

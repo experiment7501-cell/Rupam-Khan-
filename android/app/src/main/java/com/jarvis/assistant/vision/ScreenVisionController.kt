@@ -70,6 +70,43 @@ class ScreenVisionController(private val appContext: Context) {
                 if (ScreenVisionGate.isPaused() || packet.generationId != ScreenVisionGate.currentGeneration()) {
                     continue
                 }
+                val fgPkg = runCatching { JarvisAccessibilityService.getInstance()?.foregroundPackageName }.getOrNull()
+                val rawBytes = runCatching {
+                    android.util.Base64.decode(packet.base64Jpeg, android.util.Base64.DEFAULT)
+                }.getOrNull()
+                val decodedBitmap = rawBytes?.let {
+                    runCatching { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull()
+                }
+                val isHighRiskPkg = !fgPkg.isNullOrBlank() &&
+                    com.jarvis.assistant.privacy.PrivacyShieldFirewall.checkPreCaptureAllowed(packageName = fgPkg).action !=
+                    com.jarvis.assistant.privacy.PrivacyShieldAction.ALLOW
+                val inspection = com.jarvis.assistant.privacy.PrivacyShieldFirewall.inspectAndSanitizeFrame(
+                    bitmap = decodedBitmap,
+                    regions = emptyList(),
+                    packageName = fgPkg,
+                    highRiskContextActive = isHighRiskPkg
+                )
+                if (inspection.action == com.jarvis.assistant.privacy.PrivacyShieldAction.HARD_DROP_FRAME ||
+                    inspection.action == com.jarvis.assistant.privacy.PrivacyShieldAction.BLOCK_PRE_CAPTURE ||
+                    inspection.action == com.jarvis.assistant.privacy.PrivacyShieldAction.PAUSED_BY_USER
+                ) {
+                    decodedBitmap?.takeIf { !it.isRecycled }?.recycle()
+                    continue
+                }
+                val payloadB64 = if (inspection.action == com.jarvis.assistant.privacy.PrivacyShieldAction.MASK_OTP_IN_FRAME &&
+                    inspection.redactedBitmap != null
+                ) {
+                    val out = java.io.ByteArrayOutputStream()
+                    inspection.redactedBitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 72, out)
+                    if (inspection.redactedBitmap !== decodedBitmap && !inspection.redactedBitmap.isRecycled) {
+                        inspection.redactedBitmap.recycle()
+                    }
+                    android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
+                } else {
+                    packet.base64Jpeg
+                }
+                decodedBitmap?.takeIf { !it.isRecycled }?.recycle()
+
                 val count = frameCounter.incrementAndGet()
                 _state.update {
                     it.copy(
@@ -81,7 +118,7 @@ class ScreenVisionController(private val appContext: Context) {
                     )
                 }
                 if (!ScreenVisionGate.isPaused() && packet.generationId == ScreenVisionGate.currentGeneration()) {
-                    onFrameCallback?.invoke(packet.base64Jpeg)
+                    onFrameCallback?.invoke(payloadB64)
                 }
             }
         }

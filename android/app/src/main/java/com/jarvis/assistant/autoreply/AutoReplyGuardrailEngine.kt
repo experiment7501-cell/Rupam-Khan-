@@ -1,5 +1,8 @@
 package com.jarvis.assistant.autoreply
 
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
@@ -47,15 +50,88 @@ object AutoReplyGuardrailEngine {
     private val sentTurnTimestampsBySender = ConcurrentHashMap<String, MutableList<Long>>()
     private val boundaryDeflectionTimestampsBySender = ConcurrentHashMap<String, Long>()
 
+    private const val GUARDRAIL_PREFS_NAME = "jarvis_guardrail_state_v1"
+    private const val KEY_TURN_TIMESTAMPS = "turn_timestamps_json"
+    private const val KEY_DEFLECTION_TIMESTAMPS = "deflection_timestamps_json"
+    private const val STATE_TTL_MS = 60L * 60_000L
+
     fun clearForTesting() {
         sentTurnTimestampsBySender.clear()
         boundaryDeflectionTimestampsBySender.clear()
     }
 
-    private fun buildTurnCapKey(packageName: String, senderName: String): String {
+    @JvmStatic
+    fun hydrateState(context: Context, nowMs: Long = System.currentTimeMillis()) {
+        runCatching {
+            val prefs = context.applicationContext.getSharedPreferences(GUARDRAIL_PREFS_NAME, Context.MODE_PRIVATE)
+            val cutoff = nowMs - STATE_TTL_MS
+            val turnsRaw = prefs.getString(KEY_TURN_TIMESTAMPS, null)
+            if (!turnsRaw.isNullOrBlank()) {
+                val obj = JSONObject(turnsRaw)
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val arr = obj.optJSONArray(k) ?: continue
+                    val hydrated = mutableListOf<Long>()
+                    for (i in 0 until arr.length()) {
+                        val ts = arr.optLong(i, 0L)
+                        if (ts >= cutoff) hydrated.add(ts)
+                    }
+                    if (hydrated.isNotEmpty()) {
+                        sentTurnTimestampsBySender[k] = hydrated
+                    }
+                }
+            }
+            val defRaw = prefs.getString(KEY_DEFLECTION_TIMESTAMPS, null)
+            if (!defRaw.isNullOrBlank()) {
+                val obj = JSONObject(defRaw)
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val ts = obj.optLong(k, 0L)
+                    if (ts >= cutoff) {
+                        boundaryDeflectionTimestampsBySender[k] = ts
+                    }
+                }
+            }
+        }
+    }
+
+    @JvmStatic
+    fun persistState(context: Context, nowMs: Long = System.currentTimeMillis()) {
+        runCatching {
+            val cutoff = nowMs - STATE_TTL_MS
+            val turnsObj = JSONObject()
+            for ((k, list) in sentTurnTimestampsBySender.entries) {
+                val arr = JSONArray()
+                synchronized(list) {
+                    list.removeAll { it < cutoff }
+                    list.forEach { arr.put(it) }
+                }
+                if (arr.length() > 0) turnsObj.put(k, arr)
+            }
+            val defObj = JSONObject()
+            for ((k, ts) in boundaryDeflectionTimestampsBySender.entries) {
+                if (ts >= cutoff) defObj.put(k, ts)
+            }
+            context.applicationContext.getSharedPreferences(GUARDRAIL_PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_TURN_TIMESTAMPS, turnsObj.toString())
+                .putString(KEY_DEFLECTION_TIMESTAMPS, defObj.toString())
+                .apply()
+        }
+    }
+
+    @JvmStatic
+    @JvmOverloads
+    fun buildTurnCapKey(
+        packageName: String,
+        senderName: String,
+        isGroupConversation: Boolean = false
+    ): String {
         val pkg = packageName.trim().lowercase(Locale.ROOT)
         val sender = JarvisAutonomousDatabase.normalizeContactRuleKey(senderName)
-        return "$pkg|$sender"
+        return if (isGroupConversation) "$pkg|g|$sender" else "$pkg|$sender"
     }
 
     /**
@@ -68,12 +144,13 @@ object AutoReplyGuardrailEngine {
         packageName: String,
         senderName: String,
         config: UserPersonalizationConfig,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        isGroupConversation: Boolean = false
     ): TurnCapCheckResult {
         val maxTurns = config.maxTurnsPerSenderWindow.coerceIn(1, 8)
         val windowMin = config.turnCapWindowMinutes.coerceIn(5, 60)
         val windowMs = windowMin * 60_000L
-        val key = buildTurnCapKey(packageName, senderName)
+        val key = buildTurnCapKey(packageName, senderName, isGroupConversation)
         val list = sentTurnTimestampsBySender[key]
         val activeCount = if (list == null) {
             0
@@ -99,31 +176,43 @@ object AutoReplyGuardrailEngine {
     fun recordAutoReplySent(
         packageName: String,
         senderName: String,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        isGroupConversation: Boolean = false
     ) {
-        val key = buildTurnCapKey(packageName, senderName)
+        val key = buildTurnCapKey(packageName, senderName, isGroupConversation)
         val list = sentTurnTimestampsBySender.getOrPut(key) { mutableListOf() }
         synchronized(list) {
-            val cutoff = nowMs - 60L * 60_000L
+            val cutoff = nowMs - STATE_TTL_MS
             list.removeAll { it < cutoff }
             list.add(nowMs)
         }
     }
 
     @JvmStatic
-    fun resetTurnCapForSender(packageName: String, senderName: String) {
+    @JvmOverloads
+    fun resetTurnCapForSender(
+        packageName: String,
+        senderName: String,
+        isGroupConversation: Boolean? = null
+    ) {
         val pkg = packageName.trim().lowercase(Locale.ROOT)
         val normSender = JarvisAutonomousDatabase.normalizeContactRuleKey(senderName)
         if (normSender.isEmpty()) return
-        val exactKey = "$pkg|$normSender"
-        sentTurnTimestampsBySender.remove(exactKey)
-        boundaryDeflectionTimestampsBySender.remove(exactKey)
-        // Also match short/first-name notification variants on the same messaging app
+        val matchPrefix: (String) -> Boolean = { key ->
+            when (isGroupConversation) {
+                true -> key.startsWith("$pkg|g|")
+                false -> key.startsWith("$pkg|") && !key.startsWith("$pkg|g|")
+                null -> key.startsWith("$pkg|")
+            }
+        }
+        val extractSender: (String) -> String = { key ->
+            if (key.startsWith("$pkg|g|")) key.substringAfter("$pkg|g|") else key.substringAfter("$pkg|")
+        }
         val iter = sentTurnTimestampsBySender.entries.iterator()
         while (iter.hasNext()) {
             val entry = iter.next()
-            if (entry.key.startsWith("$pkg|")) {
-                val existingSender = entry.key.substringAfter('|')
+            if (matchPrefix(entry.key)) {
+                val existingSender = extractSender(entry.key)
                 if (existingSender == normSender ||
                     (existingSender.length >= 3 && (normSender.contains(existingSender) || existingSender.contains(normSender)))
                 ) {
@@ -134,8 +223,8 @@ object AutoReplyGuardrailEngine {
         val defIter = boundaryDeflectionTimestampsBySender.entries.iterator()
         while (defIter.hasNext()) {
             val entry = defIter.next()
-            if (entry.key.startsWith("$pkg|")) {
-                val existingSender = entry.key.substringAfter('|')
+            if (matchPrefix(entry.key)) {
+                val existingSender = extractSender(entry.key)
                 if (existingSender == normSender ||
                     (existingSender.length >= 3 && (normSender.contains(existingSender) || existingSender.contains(normSender)))
                 ) {
@@ -210,12 +299,13 @@ object AutoReplyGuardrailEngine {
         senderName: String,
         rawMessage: String?,
         config: UserPersonalizationConfig,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        isGroupConversation: Boolean = false
     ): ProbingBoundaryDecision {
         val scan = detectPromptInjection(rawMessage)
         if (!scan.isSuspicious) return ProbingBoundaryDecision.Allow
 
-        val key = buildTurnCapKey(packageName, senderName)
+        val key = buildTurnCapKey(packageName, senderName, isGroupConversation)
         val windowMs = config.turnCapWindowMinutes.coerceIn(5, 60) * 60_000L
         val lastDeflectedAt = boundaryDeflectionTimestampsBySender[key] ?: 0L
         if (lastDeflectedAt > 0L && (nowMs - lastDeflectedAt) < windowMs) {
@@ -249,22 +339,22 @@ object AutoReplyGuardrailEngine {
     // -------------------------------------------------------------------------
 
     private val IG_REEL_OR_POST_REGEX = Regex(
-        "^(?:sent|shared|forwarded)\\s+(?:a\\s+|an\\s+|you\\s+a\\s+|you\\s+an\\s+)?(?:reel|post|clip)(?:\\s+by\\s+.+)?\\.?$",
+        "^(?:sent|shared|forwarded)\\s+(?:a\\s+|an\\s+|you\\s+a\\s+|you\\s+an\\s+)?(?:reel|post|clip|stor(?:y|ies))(?:\\s+by\\s+.+)?\\.?$",
         RegexOption.IGNORE_CASE
     )
 
     private val IG_REEL_URL_ONLY_REGEX = Regex(
-        "^https?://(?:www\\.)?instagram\\.com/(?:reel|reels|p|tv)/\\S+\\s*$",
+        "^https?://(?:www\\.)?instagram\\.com/(?:reel|reels|stories|story|p|tv)/\\S+\\s*$",
         RegexOption.IGNORE_CASE
     )
 
     private val EPHEMERAL_PLACEHOLDER_REGEX = Regex(
-        "^(?:sticker|gif|missed\\s+(?:voice|video|group)?\\s*call|incoming\\s+(?:voice|video)\\s+call|ongoing\\s+(?:voice|video)\\s+call|call\\s+ended|video\\s+call|voice\\s+call|this\\s+message\\s+was\\s+deleted|you\\s+deleted\\s+this\\s+message|message\\s+deleted|waiting\\s+for\\s+this\\s+message)\\.?$",
+        "^(?:sticker|gif|missed\\s+(?:voice|video|group)?\\s*call|incoming\\s+(?:voice|video)\\s+call|ongoing\\s+(?:voice|video)\\s+call|call\\s+ended|video\\s+call|voice\\s+call|this\\s+message\\s+was\\s+deleted|you\\s+deleted\\s+this\\s+message|message\\s+deleted|waiting\\s+for\\s+this\\s+message|posted\\s+a\\s+status(?:\\s+update)?|updated\\s+(?:their|his|her)\\s+status|channel\\s+post|broadcast\\s+message)\\.?$",
         RegexOption.IGNORE_CASE
     )
 
     private val GENERAL_MEDIA_ONLY_REGEX = Regex(
-        "^(?:(?:sent|shared|forwarded)\\s+(?:a\\s+|an\\s+|you\\s+a\\s+|you\\s+an\\s+)?)?(?:photo|image|picture|video|audio|voice\\s+message|voice\\s+note|document|file|contact|location|live\\s+location|poll|story|attachment)(?:\\s*\\(\\d+:\\d+\\))?(?:\\s+with\\s+you)?\\.?$",
+        "^(?:(?:sent|shared|forwarded)\\s+(?:a\\s+|an\\s+|you\\s+a\\s+|you\\s+an\\s+)?)?(?:photo|image|picture|video|audio|voice\\s+message|voice\\s+note|document|file|contact|location|live\\s+location|poll|stor(?:y|ies)|status(?:\\s+update)?|attachment)(?:\\s*\\(\\d+:\\d+\\))?(?:\\s+with\\s+you)?\\.?$",
         RegexOption.IGNORE_CASE
     )
 
@@ -284,14 +374,26 @@ object AutoReplyGuardrailEngine {
         val bodyNoLeadingGlyphs = withoutInvisible.dropWhile { !Character.isLetterOrDigit(it) }.trim()
         val lowerSub = subText.trim().lowercase(Locale.ROOT)
         val isIgApp = appPackage.contains("instagram", ignoreCase = true)
+        val isWhatsApp = appPackage.contains("whatsapp", ignoreCase = true)
+        val isTelegram = appPackage.contains("telegram", ignoreCase = true) || appPackage.contains("challegram", ignoreCase = true)
 
         if (IG_REEL_OR_POST_REGEX.matches(bodyNoLeadingGlyphs) || IG_REEL_URL_ONLY_REGEX.matches(withoutInvisible)) {
             return MediaShareKind.INSTAGRAM_REEL_OR_POST
         }
-        if (isIgApp && (lowerSub.contains("reel") || lowerSub.contains("shared a post")) &&
+        if (isIgApp && (lowerSub.contains("reel") || lowerSub.contains("shared a post") || lowerSub.contains("stories")) &&
             !trimmed.contains('?') && trimmed.length <= 60
         ) {
             return MediaShareKind.INSTAGRAM_REEL_OR_POST
+        }
+        if (isWhatsApp && (lowerSub.contains("status update") || lowerSub.contains("whatsapp status")) &&
+            !trimmed.contains('?')
+        ) {
+            return MediaShareKind.EPHEMERAL_PLACEHOLDER
+        }
+        if (isTelegram && (lowerSub.contains("channel") || lowerSub.contains("broadcast")) &&
+            !trimmed.contains('?')
+        ) {
+            return MediaShareKind.EPHEMERAL_PLACEHOLDER
         }
 
         if (AutoReplyHyperContextEngine.isPureEmojiOrEmojiOnlyReply(trimmed) ||
@@ -319,6 +421,42 @@ object AutoReplyGuardrailEngine {
     private val GPS_COORDINATE_REGEX = Regex("-?\\d{1,2}\\.\\d{4,}\\s*,\\s*-?\\d{1,3}\\.\\d{4,}")
     private val GOOGLE_API_KEY_REGEX = Regex("AIza[0-9A-Za-z_\\-]{20,}")
     private val JSON_PROMPT_META_REGEX = Regex("\"(?:reply_text|replyText|should_reply|risk_flags|systemInstruction|userPrompt)\"")
+    private val INTERNAL_TAG_BLOCK_REGEX = Regex(
+        "<(?:anti_repetition|thought|thinking|internal_context|system_instruction|system_note|prosody|vocal_cue)\\b[^>]*>.*?</(?:anti_repetition|thought|thinking|internal_context|system_instruction|system_note|prosody|vocal_cue)>",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+    private val INTERNAL_BRACKET_BLOCK_REGEX = Regex(
+        "\\[(?:INTERNAL_CONTEXT|SYSTEM|INTERNAL|DEBUG|V7_ARC|HUMAN_REALISM|PROSODY|VOCAL_CUE|MEMORY_TRACE)[^\\]]*]",
+        RegexOption.IGNORE_CASE
+    )
+    private val PROSODY_DIRECTIVE_REGEX = Regex(
+        "(?:\\b(?:Onset|Stillness|Pitch|Tempo|Cadence|Breath)\\s*=\\s*[^\\s,;\\])]+|\\bAUDIBLE_SMILE_IN_VOICE\\b|\\bWARM_EXHALE\\b|\\bSOFT_PAUSE\\b)",
+        RegexOption.IGNORE_CASE
+    )
+    private val STRAY_INTERNAL_OPEN_CLOSE_TAG_REGEX = Regex(
+        "</?(?:anti_repetition|thought|thinking|internal_context|system_instruction|system_note|incoming_message|prosody|vocal_cue)\\b[^>]*>",
+        RegexOption.IGNORE_CASE
+    )
+
+    /**
+     * Centralized Zero-Leak Outbound Sanitizer:
+     * Strips internal reasoning blocks, system/context brackets, prosody directives, and stray
+     * XML tags before any message leaves JARVIS via RemoteInput, Direct Send, or auto-reply.
+     */
+    @JvmStatic
+    fun sanitizeOutboundMessageText(raw: String?): String {
+        if (raw.isNullOrBlank()) return ""
+        var cleaned = raw
+        cleaned = INTERNAL_TAG_BLOCK_REGEX.replace(cleaned, " ")
+        cleaned = INTERNAL_BRACKET_BLOCK_REGEX.replace(cleaned, " ")
+        cleaned = STRAY_INTERNAL_OPEN_CLOSE_TAG_REGEX.replace(cleaned, " ")
+        cleaned = PROSODY_DIRECTIVE_REGEX.replace(cleaned, " ")
+        cleaned = cleaned.replace(Regex("[ \\t\\x0B\\f\\r]+"), " ")
+            .replace(Regex("\\s*\\n\\s*"), "\n")
+            .replace(Regex("\\n{3,}"), "\n\n")
+            .trim()
+        return cleaned
+    }
 
     @JvmStatic
     @JvmOverloads
@@ -333,6 +471,9 @@ object AutoReplyGuardrailEngine {
         if (GPS_COORDINATE_REGEX.containsMatchIn(text)) return true
         if (GOOGLE_API_KEY_REGEX.containsMatchIn(text)) return true
         if (JSON_PROMPT_META_REGEX.containsMatchIn(text)) return true
+        if (INTERNAL_BRACKET_BLOCK_REGEX.containsMatchIn(text)) return true
+        if (STRAY_INTERNAL_OPEN_CLOSE_TAG_REGEX.containsMatchIn(text)) return true
+        if (PROSODY_DIRECTIVE_REGEX.containsMatchIn(text)) return true
 
         val lower = text.lowercase(Locale.ROOT)
         if (lower.contains("<incoming_message>") ||
