@@ -45,6 +45,12 @@ object EmotionalArcDirector {
 
     const val MAX_DELTA_PER_BEAT = 0.45f
     const val EXPRESSIVE_COOLDOWN_TURNS = 3
+    const val MAX_ACTIVE_ARCS = 3
+
+    private val TRIVIAL_GREETING_REGEX = Regex(
+        "^(?:hi+|hello+|hey+|haan+|han+|hm+|hmm+|ok+|okay+|acha+|achha+|theek\\s+hai|yo+|sup|good\\s+(?:morning|evening|night)|नमस्ते|हाँ|हां|ঠিক\\s*আছে|হ্যাঁ|হ্যালো)[!.?\\s]*$",
+        RegexOption.IGNORE_CASE
+    )
 
     private val SADNESS_TURN1_REGEX = Regex(
         "(?:\\b(?:" +
@@ -52,9 +58,11 @@ object EmotionalArcDirector {
             "depressed|hopeless|feel\\s+empty|so\\s+alone|lonely|broken\\s+inside|grief|" +
             "can'?t\\s+stop\\s+crying|miss\\s+(?:him|her|them|mom|dad)|failed\\s+everything|" +
             "rona\\s+aa|ro\\s+raha|toot\\s+gaya|bohot\\s+bura\\s+lag|bahut\\s+bura\\s+lag|" +
-            "akela\\s+lag|sab\\s+khatam|mann\\s+bohot\\s+bhaari|dukh\\s+ho|" +
+            "akela\\s+hoon|akela\\s+lag|sab\\s+khatam|mann\\s+bohot\\s+bhaari|dukh\\s+ho|" +
             "khub\\s+kosto|mon\\s+kharap|eka\\s+lagche|kanna\\s+pacchi|bhenge\\s+porechi" +
-            ")\\b)",
+            ")\\b)|" +
+            "(?:रोना\\s*आ|टूट\\s*गया|टूट\\s*गयी|बहुत\\s*दुख|दुखी|उदास\\s*हूँ|सब\\s*खत्म|" +
+            "খুব\\s*কষ্ট|মন\\s*খারাপ|কান্না\\s*পাচ্ছে|ভেঙে\\s*পড়েছি|একা\\s*লাগছে)",
         RegexOption.IGNORE_CASE
     )
 
@@ -62,11 +70,23 @@ object EmotionalArcDirector {
         "(?:\\b(?:" +
             "won|cracked|got\\s+the\\s+job|selected|launched|shipped|hilarious|lmao|haha{2,}|" +
             "no\\s+way|seriously\\?!|jeeta|kamaal|maza\\s+aa\\s+gaya" +
-            ")\\b|!{2,})",
+            ")\\b|(?:जीत\\s*गया|कमाल|জিতেছি|দারুণ)|!{2,})",
         RegexOption.IGNORE_CASE
     )
 
+    data class MultiTurnArcEntry(
+        val id: String,
+        val label: String,
+        val valenceNorm: Float,
+        val arousalNorm: Float,
+        val turnsSustained: Int,
+        val openedAtMs: Long,
+        val updatedAtMs: Long,
+        val resolved: Boolean = false
+    )
+
     private val lock = Any()
+    private val activeArcEntries = mutableListOf<MultiTurnArcEntry>()
     private var turnsSinceLastExpressive: Int = EXPRESSIVE_COOLDOWN_TURNS
     private var lastExpressiveKind: String = ""
     @Volatile
@@ -75,6 +95,72 @@ object EmotionalArcDirector {
     private var latestModelEmotionSignal: String = ""
     @Volatile
     private var lastEmotionSignalAtMs: Long = 0L
+
+    fun getActiveArcsSnapshot(): List<MultiTurnArcEntry> = synchronized(lock) {
+        activeArcEntries.filter { !it.resolved }.toList()
+    }
+
+    fun getActiveArcLabels(): List<String> = synchronized(lock) {
+        activeArcEntries.filter { !it.resolved }.map { "${it.label}(${it.turnsSustained}t)" }
+    }
+
+    private fun updateMultiTurnArcsLocked(
+        cleanText: String,
+        sadnessLock: Boolean,
+        targetV: Float,
+        targetA: Float,
+        hurtScore: Float,
+        nowMs: Long
+    ) {
+        // Hysteresis: ignore trivial greetings/acknowledgements so arcs don't flicker
+        if (cleanText.isEmpty() || TRIVIAL_GREETING_REGEX.matches(cleanText)) {
+            return
+        }
+        val candidateLabel = when {
+            sadnessLock -> "EMPATHY_SUPPORT"
+            hurtScore >= 25f -> "HURT_REPAIR"
+            targetV >= 0.35f && targetA >= 0.25f -> "JOY_MOMENTUM"
+            targetV <= -0.25f -> "LOW_MOOD_CARE"
+            else -> ""
+        }
+        if (candidateLabel.isEmpty()) {
+            // Gradually resolve aged arcs on neutral substantial turns
+            val it = activeArcEntries.iterator()
+            while (it.hasNext()) {
+                val e = it.next()
+                if (nowMs - e.updatedAtMs > 6L * 3600_000L) {
+                    it.remove()
+                }
+            }
+            return
+        }
+        val existingIdx = activeArcEntries.indexOfFirst { !it.resolved && it.label == candidateLabel }
+        if (existingIdx >= 0) {
+            val prev = activeArcEntries[existingIdx]
+            activeArcEntries[existingIdx] = prev.copy(
+                valenceNorm = targetV,
+                arousalNorm = targetA,
+                turnsSustained = prev.turnsSustained + 1,
+                updatedAtMs = nowMs
+            )
+        } else {
+            activeArcEntries.add(
+                MultiTurnArcEntry(
+                    id = "${candidateLabel}_${nowMs}",
+                    label = candidateLabel,
+                    valenceNorm = targetV,
+                    arousalNorm = targetA,
+                    turnsSustained = 1,
+                    openedAtMs = nowMs,
+                    updatedAtMs = nowMs
+                )
+            )
+            // Keep strictly capped at MAX_ACTIVE_ARCS (drop oldest)
+            while (activeArcEntries.size > MAX_ACTIVE_ARCS) {
+                activeArcEntries.removeAt(0)
+            }
+        }
+    }
 
     /**
      * Ingests internal emotion labels stripped by `LiveTranscriptSanitizer` (never displayed or spoken).
@@ -167,6 +253,7 @@ object EmotionalArcDirector {
                     dominance = (baseD + 0.08f).coerceIn(-0.30f, 0.0f)
                 )
             )
+            updateMultiTurnArcsLocked(clean, true, baseV, baseA, affectiveState.hurtScore, System.currentTimeMillis())
             return EmotionalArcPlan(
                 beatCount = beats.size,
                 beats = beats,
@@ -254,6 +341,7 @@ object EmotionalArcDirector {
             prevD = steppedD
         }
 
+        updateMultiTurnArcsLocked(clean, false, targetV, targetA, affectiveState.hurtScore, System.currentTimeMillis())
         EmotionalArcPlan(
             beatCount = beatCount,
             beats = rawBeats,
@@ -285,6 +373,7 @@ object EmotionalArcDirector {
     }
 
     fun clearForTesting() = synchronized(lock) {
+        activeArcEntries.clear()
         turnsSinceLastExpressive = EXPRESSIVE_COOLDOWN_TURNS
         lastExpressiveKind = ""
     }

@@ -1264,6 +1264,38 @@ fun DeveloperVaultSheet(
                             modifier = Modifier.testTag("dev_vault_yt_auto_ad_skip_switch")
                         )
                     }
+                    var hwCallAecEnabled by remember(context) {
+                        mutableStateOf(com.jarvis.assistant.voice.NativeAudioEngine.isHardwareCallAecModeEnabled(context))
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp)
+                            .testTag("dev_vault_hw_call_aec_row"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Hardware Call-AEC Mode (Lab)",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = palette.ink
+                            )
+                            Text(
+                                text = if (hwCallAecEnabled) "ON · MODE_IN_COMMUNICATION (may lower volume)" else "OFF · Default loud stereo MODE_NORMAL + USAGE_MEDIA",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.inkMuted
+                            )
+                        }
+                        ClaySwitch(
+                            checked = hwCallAecEnabled,
+                            onCheckedChange = { enabled ->
+                                hwCallAecEnabled = enabled
+                                com.jarvis.assistant.voice.NativeAudioEngine.setHardwareCallAecModeEnabled(context, enabled)
+                            },
+                            modifier = Modifier.testTag("dev_vault_hw_call_aec_switch")
+                        )
+                    }
                     DevTelemetryLine(
                         "Wave 4.5 Voice",
                         "CtrlStrip=${lastTurnDiagnostics.liveControlTokensStripped} · PoisonHeal=${lastTurnDiagnostics.livePoisonedSessionRecoveries} · Noise=${lastTurnDiagnostics.liveForeignNoiseFiltered} · FocusGrace=${lastTurnDiagnostics.audioFocusBackgroundGraceFallbacks} · TrackRebuild=${lastTurnDiagnostics.audioTrackAutoRebuilds} · SilentHeal=${lastTurnDiagnostics.liveSilentTurnRecoveries}"
@@ -1296,6 +1328,9 @@ fun DeveloperVaultSheet(
                         "Subtext=${lastTurnDiagnostics.subtextFlag} · AntiFixIt=${lastTurnDiagnostics.antiFixItActive} · Wingman=${lastTurnDiagnostics.wingmanShieldActive} · Vision=${lastTurnDiagnostics.visualCoPresenceActive}"
                     )
                     DevTelemetryLine("Soul Tokens", "${lastTurnDiagnostics.soulPromptTokens} / 1450")
+                    val autoMicDiag = com.jarvis.assistant.voice.ProactiveFollowUpMicController.currentAutoMicDiagnosticState()
+                    val fgDiag = if (com.jarvis.assistant.hyperawareness.BackgroundSurvivalLocks.isAppCurrentlyInForeground()) "FG" else "BG"
+                    DevTelemetryLine("Survival / Mic", "$autoMicDiag · App=$fgDiag")
                 }
 
                 if (diagnosticErrors.isNotEmpty()) {

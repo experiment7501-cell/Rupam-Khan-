@@ -52,7 +52,19 @@ class JarvisWatchdogReceiver : BroadcastReceiver() {
         }
 
         val isBootOrReplace = action == Intent.ACTION_BOOT_COMPLETED ||
-            action == Intent.ACTION_MY_PACKAGE_REPLACED
+            action == Intent.ACTION_MY_PACKAGE_REPLACED ||
+            action == android.app.AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED
+        val userUnlocked = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
+            runCatching {
+                val um = appCtx.getSystemService(Context.USER_SERVICE) as? android.os.UserManager
+                um?.isUserUnlocked != false
+            }.getOrDefault(true)
+        } else {
+            true
+        }
+        if (!userUnlocked) {
+            return
+        }
         ServiceHealthMonitor.schedulePeriodicWatchdog(
             context = appCtx,
             allowImmediateFgsStart = !isBootOrReplace

@@ -45,18 +45,27 @@ object BondEscalationEngine {
 
     private fun nowMs(): Long = clockOverrideForTesting?.millis() ?: System.currentTimeMillis()
 
-    private val stateLock = Any()
+    private val stateLock get() = AffectiveNeuroEngine.sharedWriteLock
+
+    @Volatile
+    private var sessionEscalationGainAccumulated: Int = 0
+    @Volatile
+    private var sessionEscalationWindowStartMs: Long = 0L
 
     private val _bondState = MutableStateFlow(CompanionBondStateRecord())
     val bondState: StateFlow<CompanionBondStateRecord> = _bondState.asStateFlow()
 
     private val STRESS_OR_DISTRESS_REGEX = Regex(
-        "\\b(stressed|stress|depressed|anxious|anxiety|panic|exhausted|burnt\\s*out|burnout|overwhelmed|crying|heartbroken|gussa|angry|furious|pissed|dukhi|pareshan|bahut\\s+thak|thak\\s+gaya|thak\\s+gayi|bura\\s+lag|mann\\s+nahi|mood\\s+off|headache|migraine|sick|fever|hospital|emergency|mon\\s+kharap|khub\\s+klanto|not\\s+in\\s+the\\s+mood|leave\\s+me\\s+alone|i\\s+am\\s+sad|feeling\\s+low)\\b",
+        "\\b(stressed|stress|depressed|anxious|anxiety|panic|exhausted|burnt\\s*out|burnout|overwhelmed|crying|heartbroken|gussa|angry|furious|pissed|dukhi|pareshan|bahut\\s+thak|thak\\s+gaya|thak\\s+gayi|bura\\s+lag|mann\\s+nahi|mood\\s+off|headache|migraine|sick|fever|hospital|emergency|mon\\s+kharap|khub\\s+klanto|not\\s+in\\s+the\\s+mood|leave\\s+me\\s+alone|i\\s+am\\s+sad|feeling\\s+low)\\b|" +
+            "(?:परेशान|तनाव|थक\\s*गया|थक\\s*गयी|गुस्सा|दुखी|उदास|बुखार|सिरदर्द|अस्पताल|मन\\s*नहीं|बुरा\\s*लग|" +
+            "চিন্তিত|ক্লান্ত|রাগ|মন\\s*খারাপ|জ্বর|মাথাব্যথা|খুব\\s*কষ্ট)",
         RegexOption.IGNORE_CASE
     )
 
     private val LAUGH_OR_TEASE_BACK_REGEX = Regex(
-        "\\b(haha+|hehe+|lol+|lmao|rofl|pagal|paagal|bakwas|bakwaas|zyada\\s+mat\\s+bol|jyada\\s+mat\\s+bol|tu\\s+bada|tu\\s+bahut|chal\\s+be|abe|abey|hatt|nautanki|drama\\s+queen|overacting|roast|hasaa\\s+diya|funny|mast\\s+tha|sahi\\s+bola)\\b",
+        "\\b(haha+|hehe+|lol+|lmao|rofl|pagal|paagal|bakwas|bakwaas|zyada\\s+mat\\s+bol|jyada\\s+mat\\s+bol|tu\\s+bada|tu\\s+bahut|chal\\s+be|abe|abey|hatt|nautanki|drama\\s+queen|overacting|roast|hasaa\\s+diya|funny|mast\\s+tha|sahi\\s+bola)\\b|" +
+            "(?:हँसा\\s*दिया|हंसा\\s*दिया|पागल|नौटंकी|मस्त\\s*था|सही\\s*बोला|" +
+            "হাসালি|পাগল|মজা\\s*লাগল|দারুণ\\s*ছিল)",
         RegexOption.IGNORE_CASE
     )
 
@@ -143,11 +152,49 @@ object BondEscalationEngine {
         // 3. Safeguard #2: Lightweight Promise & Running Gag auto-extraction into encrypted SQLite v16
         extractAndPersistPromiseOrGagIfDetected(context, clean, nowMs)
 
-        // 4. Positive banter evolution
-        return if (detectLaughOrTeaseBack(clean)) {
-            recordLaughOrTeaseBack(context, nowMs)
+        // 4. Positive banter evolution with session/time pacing on fresh installs (preserves earned user floors)
+        val rawGain = if (detectLaughOrTeaseBack(clean)) 4 else 2
+        val current = getCurrentState(context)
+        val pacedGain = synchronized(stateLock) {
+            if (sessionEscalationWindowStartMs == 0L || nowMs - sessionEscalationWindowStartMs >= SESSION_ESCALATION_WINDOW_MS) {
+                sessionEscalationWindowStartMs = nowMs
+                sessionEscalationGainAccumulated = 0
+            }
+            val windowCap = if (current.highestUnlockedStage <= 2) FRESH_INSTALL_SESSION_GAIN_CAP else ESTABLISHED_SESSION_GAIN_CAP
+            val remaining = (windowCap - sessionEscalationGainAccumulated).coerceAtLeast(0)
+            val allowed = minOf(rawGain, remaining)
+            sessionEscalationGainAccumulated += allowed
+            allowed
+        }
+        return if (pacedGain <= 0) {
+            // Still refresh mood dynamically from affective core even when bond gain is paced
+            mutateState(context, nowMs) { cur ->
+                cur.copy(
+                    currentJarvisMood = inferMoodForStageAndStreak(
+                        BondStage.fromScore(cur.bondScore),
+                        cur.banterStreak,
+                        cur.isStressOverrideActiveAt(nowMs),
+                        nowMs
+                    )
+                )
+            }
         } else {
-            recordPlayfulReply(context, nowMs)
+            mutateState(context, nowMs) { cur ->
+                val nextBond = (cur.bondScore + pacedGain).coerceIn(0, 100)
+                val nextRoast = (cur.roastTolerance + (if (detectLaughOrTeaseBack(clean)) 2 else 1)).coerceIn(0, 100)
+                val nextStreak = cur.banterStreak + 1
+                val nextStage = BondStage.fromScore(nextBond)
+                val escalated = nextStage.stageNumber > cur.rawStage.stageNumber
+                cur.copy(
+                    bondScore = nextBond,
+                    roastTolerance = nextRoast,
+                    currentJarvisMood = inferMoodForStageAndStreak(nextStage, nextStreak, cur.isStressOverrideActiveAt(nowMs), nowMs),
+                    banterStreak = nextStreak,
+                    lastEscalationAtMs = if (escalated) nowMs else cur.lastEscalationAtMs,
+                    highestUnlockedStage = maxOf(cur.highestUnlockedStage, nextStage.stageNumber),
+                    updatedAtMs = nowMs
+                )
+            }
         }
     }
 
@@ -164,7 +211,7 @@ object BondEscalationEngine {
             cur.copy(
                 bondScore = nextBond,
                 roastTolerance = nextRoast,
-                currentJarvisMood = inferMoodForStageAndStreak(nextStage, nextStreak, cur.isStressOverrideActiveAt(nowMs)),
+                currentJarvisMood = inferMoodForStageAndStreak(nextStage, nextStreak, cur.isStressOverrideActiveAt(nowMs), nowMs),
                 banterStreak = nextStreak,
                 lastEscalationAtMs = if (escalated) nowMs else cur.lastEscalationAtMs,
                 highestUnlockedStage = maxOf(cur.highestUnlockedStage, nextStage.stageNumber),
@@ -186,7 +233,7 @@ object BondEscalationEngine {
             cur.copy(
                 bondScore = nextBond,
                 roastTolerance = nextRoast,
-                currentJarvisMood = inferMoodForStageAndStreak(nextStage, nextStreak + 1, cur.isStressOverrideActiveAt(nowMs)),
+                currentJarvisMood = inferMoodForStageAndStreak(nextStage, nextStreak + 1, cur.isStressOverrideActiveAt(nowMs), nowMs),
                 banterStreak = nextStreak,
                 lastEscalationAtMs = if (escalated) nowMs else cur.lastEscalationAtMs,
                 highestUnlockedStage = maxOf(cur.highestUnlockedStage, nextStage.stageNumber),
@@ -264,12 +311,14 @@ object BondEscalationEngine {
         context: Context,
         nowMs: Long = this.nowMs()
     ): CompanionBondStateRecord {
-        val reset = JarvisAutonomousDatabase.getInstance(context.applicationContext)
-            .resetCompanionBondState(nowMs)
-        synchronized(stateLock) {
+        return synchronized(stateLock) {
+            val reset = JarvisAutonomousDatabase.getInstance(context.applicationContext)
+                .resetCompanionBondState(nowMs)
+            sessionEscalationGainAccumulated = 0
+            sessionEscalationWindowStartMs = nowMs
             _bondState.value = reset
+            reset
         }
-        return reset
     }
 
     /**
@@ -315,15 +364,26 @@ object BondEscalationEngine {
     private fun inferMoodForStageAndStreak(
         stage: BondStage,
         streak: Int,
-        stressOverrideActive: Boolean
+        stressOverrideActive: Boolean,
+        nowMillis: Long = this.nowMs()
     ): JarvisCompanionMood {
         if (stressOverrideActive) return JarvisCompanionMood.CHILL
+        val aff = AffectiveNeuroEngine.currentState
+        val derivedLiveMood = AffectiveNeuroEngine.deriveCurrentMood(
+            affective = aff,
+            stressOverrideActive = false,
+            nowMillis = nowMillis
+        )
+        // Never pin Stage 5 turns to static LOUD; follow live emotional core when hurt/calm/sad/afterglow
+        if (aff.hurtScore >= 20f || aff.valence <= 48f || aff.activeAfterglowAt(nowMillis) == AfterglowTag.QUIET_CARE) {
+            return derivedLiveMood
+        }
         return when (stage) {
-            BondStage.STAGE_1_CHILL_DOST -> JarvisCompanionMood.CHILL
-            BondStage.STAGE_2_PLAYFUL_BUDDY -> if (streak >= 2) JarvisCompanionMood.SASSY else JarvisCompanionMood.CHILL
-            BondStage.STAGE_3_SASSY_BESTIE -> if (streak >= 3) JarvisCompanionMood.DRAMATIC else JarvisCompanionMood.SASSY
-            BondStage.STAGE_4_LOUD_ROASTER -> if (streak >= 2) JarvisCompanionMood.LOUD else JarvisCompanionMood.DRAMATIC
-            BondStage.STAGE_5_UNFILTERED_CHAOS -> if (streak % 2 == 0) JarvisCompanionMood.LOUD else JarvisCompanionMood.DRAMATIC
+            BondStage.STAGE_1_CHILL_DOST -> derivedLiveMood
+            BondStage.STAGE_2_PLAYFUL_BUDDY -> if (streak >= 2 && aff.valence >= 62f) JarvisCompanionMood.SASSY else derivedLiveMood
+            BondStage.STAGE_3_SASSY_BESTIE -> if (streak >= 3 && aff.arousal >= 62f) JarvisCompanionMood.DRAMATIC else derivedLiveMood
+            BondStage.STAGE_4_LOUD_ROASTER -> if (streak >= 2 && aff.arousal >= 70f && aff.valence >= 65f) JarvisCompanionMood.LOUD else derivedLiveMood
+            BondStage.STAGE_5_UNFILTERED_CHAOS -> derivedLiveMood
         }
     }
 
@@ -386,7 +446,13 @@ object BondEscalationEngine {
     fun clearForTesting() {
         clockOverrideForTesting = null
         synchronized(stateLock) {
+            sessionEscalationGainAccumulated = 0
+            sessionEscalationWindowStartMs = 0L
             _bondState.value = CompanionBondStateRecord()
         }
     }
+
+    private const val SESSION_ESCALATION_WINDOW_MS = 30L * 60_000L
+    private const val FRESH_INSTALL_SESSION_GAIN_CAP = 12
+    private const val ESTABLISHED_SESSION_GAIN_CAP = 20
 }

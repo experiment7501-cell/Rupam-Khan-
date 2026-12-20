@@ -73,6 +73,9 @@ data class SensorContextSnapshot(
     val motionState: SensorMotionState = SensorMotionState.STATIONARY_FLAT_ON_DESK,
     val deviceAudioState: SensorDeviceAudioState = SensorDeviceAudioState.ACTIVE_INTERACTIVE,
     val proximityNear: Boolean = false,
+    val proximityState: ProximityReadState = ProximityReadState.UNKNOWN,
+    val proximityValue: Float = -1f,
+    val proximityMaxRange: Float = -1f,
     val ambientLux: Float = -1f,
     val accelVariance: Float = 0f,
     val zAxisGravityFraction: Float = 0f,
@@ -84,6 +87,12 @@ data class SensorContextSnapshot(
     val situationalTag: String = "",
     val sampledAtMs: Long = 0L
 ) {
+    fun formatProximityDiagnostic(): String {
+        val raw = if (proximityValue >= 0f && proximityMaxRange > 0f) {
+            " (${String.format(java.util.Locale.US, "%.1f/%.1f", proximityValue, proximityMaxRange)})"
+        } else ""
+        return "Prox=${proximityState.name}$raw"
+    }
     fun toSoftPromptHint(): String {
         if (!enabled) return ""
         val hints = mutableListOf<String>()
@@ -130,9 +139,15 @@ data class SensorContextSnapshot(
  * ONLY for ~300–400ms on incoming notification bursts when enabled, and immediately unregisters
  * them in `finally`.
  */
+enum class ProximityReadState {
+    NEAR,
+    FAR,
+    UNKNOWN
+}
+
 object DeviceSensorContextSampler {
 
-    internal const val SAMPLE_BURST_TIMEOUT_MS = 360L
+    internal const val SAMPLE_BURST_TIMEOUT_MS = 650L
     private const val MIN_ACCEL_SAMPLES_BEFORE_EARLY_FINISH = 5
 
     @Volatile
@@ -194,6 +209,9 @@ object DeviceSensorContextSampler {
         return classifySnapshot(
             enabled = true,
             proximityNear = hardwareReadings.proximityNear,
+            proximityState = hardwareReadings.proximityState,
+            proximityValue = hardwareReadings.proximityValue,
+            proximityMaxRange = hardwareReadings.proximityMaxRange,
             ambientLux = hardwareReadings.ambientLux,
             accelVariance = hardwareReadings.accelVariance,
             linearVariance = hardwareReadings.linearVariance,
@@ -226,7 +244,10 @@ object DeviceSensorContextSampler {
         activeAppCategory: String,
         batteryPercent: Int = -1,
         isCharging: Boolean = false,
-        sampledAtMs: Long = System.currentTimeMillis()
+        sampledAtMs: Long = System.currentTimeMillis(),
+        proximityState: ProximityReadState = if (proximityNear) ProximityReadState.NEAR else ProximityReadState.UNKNOWN,
+        proximityValue: Float = -1f,
+        proximityMaxRange: Float = -1f
     ): SensorContextSnapshot {
         if (!enabled) {
             return SensorContextSnapshot(
@@ -244,9 +265,11 @@ object DeviceSensorContextSampler {
         val combinedMotionVariance = maxOf(accelVariance, linearVariance)
         val isFlatOnDesk = abs(zAxisGravityFraction) >= 0.85f && combinedMotionVariance < 0.08f
         val isFaceDown = proximityNear && zAxisGravityFraction <= -0.78f && combinedMotionVariance < 0.12f
+        val multiSensorPocket = (proximityNear && (ambientLux < 0f || ambientLux <= 15f)) ||
+            (ambientLux in 0f..3.0f && (!isScreenOn || isLocked) && combinedMotionVariance >= 0.15f)
 
         val environmentState = when {
-            proximityNear || isFaceDown -> SensorEnvironmentState.IN_POCKET_OR_FACEDOWN
+            multiSensorPocket || isFaceDown -> SensorEnvironmentState.IN_POCKET_OR_FACEDOWN
             ambientLux in 0f..5.0f && combinedMotionVariance < 0.10f && (!isScreenOn || isLocked) ->
                 SensorEnvironmentState.DARK_RESTING_ENVIRONMENT
             else -> SensorEnvironmentState.VISIBLE_OPEN_ENVIRONMENT
@@ -281,6 +304,9 @@ object DeviceSensorContextSampler {
             motionState = motionState,
             deviceAudioState = deviceAudioState,
             proximityNear = proximityNear,
+            proximityState = proximityState,
+            proximityValue = proximityValue,
+            proximityMaxRange = proximityMaxRange,
             ambientLux = ambientLux,
             accelVariance = combinedMotionVariance,
             zAxisGravityFraction = zAxisGravityFraction,
@@ -330,6 +356,9 @@ object DeviceSensorContextSampler {
 
     private data class HardwareSensorReadings(
         val proximityNear: Boolean = false,
+        val proximityState: ProximityReadState = ProximityReadState.UNKNOWN,
+        val proximityValue: Float = -1f,
+        val proximityMaxRange: Float = -1f,
         val ambientLux: Float = -1f,
         val accelVariance: Float = 0f,
         val linearVariance: Float = 0f,
@@ -441,6 +470,9 @@ object DeviceSensorContextSampler {
 
         val lock = Any()
         var proximityNear = false
+        var proximityState = ProximityReadState.UNKNOWN
+        var proximityValue = -1f
+        var proximityMaxRange = proximitySensor?.maximumRange ?: -1f
         var proximityRead = proximitySensor == null
         var ambientLux = -1f
         var lightRead = lightSensor == null
@@ -474,10 +506,15 @@ object DeviceSensorContextSampler {
                             synchronized(lock) {
                                 when (event.sensor.type) {
                                     Sensor.TYPE_PROXIMITY -> {
-                                        val dist = event.values.firstOrNull() ?: Float.MAX_VALUE
+                                        val dist = event.values.firstOrNull() ?: Float.NaN
                                         val maxRange = event.sensor.maximumRange.coerceAtLeast(0.5f)
-                                        proximityNear = dist < minOf(5.0f, maxRange)
-                                        proximityRead = true
+                                        proximityMaxRange = maxRange
+                                        if (!dist.isNaN() && dist >= 0f) {
+                                            proximityValue = dist
+                                            proximityNear = dist < minOf(5.0f, maxRange)
+                                            proximityState = if (proximityNear) ProximityReadState.NEAR else ProximityReadState.FAR
+                                            proximityRead = true
+                                        }
                                     }
                                     Sensor.TYPE_LIGHT -> {
                                         ambientLux = event.values.firstOrNull() ?: -1f
@@ -541,6 +578,9 @@ object DeviceSensorContextSampler {
         return synchronized(lock) {
             HardwareSensorReadings(
                 proximityNear = proximityNear,
+                proximityState = proximityState,
+                proximityValue = proximityValue,
+                proximityMaxRange = proximityMaxRange,
                 ambientLux = ambientLux,
                 accelVariance = computeVariance(accelMagnitudes),
                 linearVariance = computeVariance(linearMagnitudes),

@@ -148,6 +148,12 @@ KNOWN_WIRE_KEYS = frozenset(
         "empathyLock",
         "stress_override",
         "stressOverride",
+        "active_arcs",
+        "activeArcs",
+        "afterglow",
+        "afterglow_tag",
+        "momentum",
+        "momentum_state",
         "opinions",
         "evo_deltas",
         "evoDeltas",
@@ -274,6 +280,9 @@ def _canonical_hash(obj: Dict[str, Any]) -> str:
         "quiet_mode": bool(obj.get("quiet_mode", False)),
         "empathy_lock": bool(obj.get("empathy_lock", False)),
         "stress_override": bool(obj.get("stress_override", False)),
+        "active_arcs": obj.get("active_arcs", []),
+        "afterglow": obj.get("afterglow", "NONE"),
+        "momentum": obj.get("momentum", "STEADY"),
         "user_name": obj.get("user_name", ""),
         "user_honorific": obj.get("user_honorific", ""),
         "opinions": obj.get("opinions", []),
@@ -367,6 +376,9 @@ class PcContinuityEngine:
             "quiet_mode": False,
             "empathy_lock": False,
             "stress_override": False,
+            "active_arcs": [],
+            "afterglow": "NONE",
+            "momentum": "STEADY",
             "user_name": "",
             "user_honorific": "",
             "opinions": [],
@@ -669,6 +681,23 @@ class PcContinuityEngine:
             ):
                 if bool_snake in payload or bool_camel in payload:
                     s[bool_snake] = bool(payload.get(bool_snake, payload.get(bool_camel, False)))
+
+            if "active_arcs" in payload or "activeArcs" in payload:
+                raw_arcs = payload.get("active_arcs", payload.get("activeArcs", []))
+                if isinstance(raw_arcs, list):
+                    s["active_arcs"] = [
+                        self.firewall.scrub_text(str(item)).sanitized_text
+                        for item in raw_arcs[:3]
+                        if str(item).strip()
+                    ]
+
+            if "afterglow" in payload or "afterglow_tag" in payload:
+                raw_ag = payload.get("afterglow", payload.get("afterglow_tag", "NONE"))
+                s["afterglow"] = self.firewall.scrub_text(str(raw_ag or "NONE")).sanitized_text
+
+            if "momentum" in payload or "momentum_state" in payload:
+                raw_mom = payload.get("momentum", payload.get("momentum_state", "STEADY"))
+                s["momentum"] = self.firewall.scrub_text(str(raw_mom or "STEADY")).sanitized_text
 
             if "curiosity_open_count" in payload or "curiosityOpenCount" in payload:
                 try:
@@ -1108,9 +1137,12 @@ class PcContinuityEngine:
                 PC_CLOSE_FRIEND_RESPECT_PROMPT.strip(),
                 f"Active Companion Addressing: {user_label} (use 'Aap/Aapka/Aapko' in Hindi/Hinglish and 'Apni/Apnar' in Bengali/Banglish).",
                 f"Bond Stage: {s.get('bond_stage')} | Bond Score: {s.get('bond_score')} | Roast Tolerance: {s.get('roast_tolerance')}",
-                f"Mood & Neuro-State: mood={s.get('current_mood')} | valence={eff_neuro['valence']:.2f} | arousal={eff_neuro['arousal']:.2f} | attachment={eff_neuro['attachment']:.2f} | hurt={eff_neuro['hurt']:.3f}",
+                f"Mood & Neuro-State: mood={s.get('current_mood')} | valence={eff_neuro['valence']:.2f} | arousal={eff_neuro['arousal']:.2f} | attachment={eff_neuro['attachment']:.2f} | hurt={eff_neuro['hurt']:.3f} | afterglow={s.get('afterglow', 'NONE')} | momentum={s.get('momentum', 'STEADY')}",
                 f"Language & Flags: active_language={s.get('active_language')} | active_register={s.get('active_register')} | quiet_mode={bool(s.get('quiet_mode'))} | empathy_lock={bool(s.get('empathy_lock'))} | stress_override={bool(s.get('stress_override'))}",
             ]
+            active_arcs = list(s.get("active_arcs") or [])[:3]
+            if active_arcs:
+                lines.append("Active Emotional Arcs: " + ", ".join(str(a) for a in active_arcs))
             if s.get("last_vocal_cue"):
                 lines.append(f"Last Vocal Cue: {s['last_vocal_cue']}")
             if corrections:

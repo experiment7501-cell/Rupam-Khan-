@@ -266,7 +266,7 @@ class JarvisV7AuditBatches1To5RegressionTest {
             isHeadsetConnected = false,
             hardwareAecAttached = true
         )
-        assertEquals(AudioAttributes.USAGE_ASSISTANT, speakerRoute.playbackUsage)
+        assertEquals(AudioAttributes.USAGE_MEDIA, speakerRoute.playbackUsage)
         assertEquals(AudioAttributes.CONTENT_TYPE_SPEECH, speakerRoute.playbackContentType)
         assertEquals(AudioManager.MODE_NORMAL, speakerRoute.desiredAudioMode)
         assertEquals(MediaRecorder.AudioSource.VOICE_RECOGNITION, speakerRoute.preferredCaptureSource)

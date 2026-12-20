@@ -62,7 +62,13 @@ object AffectiveNeuroEngine {
     private fun nowMs(): Long = clockOverrideForTesting?.millis() ?: System.currentTimeMillis()
 
     private val mutex = Mutex()
-    private val syncLock = Any()
+    /** Shared serialized lock across AffectiveNeuroEngine & BondEscalationEngine so writes/resets never race. */
+    internal val sharedWriteLock = Any()
+    private val syncLock get() = sharedWriteLock
+
+    private val committedTurnIdSet = HashSet<String>(64)
+    private val committedTurnIdOrder = ArrayDeque<String>(64)
+    private const val MAX_COMMITTED_TURN_IDS = 64
 
     private val _stateFlow = MutableStateFlow(JarvisAffectiveStateRecord())
     val stateFlow: StateFlow<JarvisAffectiveStateRecord> = _stateFlow.asStateFlow()
@@ -71,37 +77,50 @@ object AffectiveNeuroEngine {
         get() = _stateFlow.value
 
     private val WIN_OR_COMPLIMENT_REGEX = Regex(
-        "\\b(?:won|win|cleared|passed|nailed|cracked|got\\s+the\\s+job|promoted|shipped|fixed\\s+it|solved|proud|awesome|amazing|love\\s+you|thank\\s+you|thanks|best\\s+friend|haha+|hehe+|lmao|lol|mast|zabardast|shabaash|jeeta|jeet\\s+gaya|ho\\s+gaya|kamaal|badhiya|shukriya|maza\\s+aa\\s+gaya)\\b",
+        "\\b(?:won|win|cleared|passed|nailed|cracked|got\\s+the\\s+job|promoted|shipped|fixed\\s+it|solved|proud|awesome|amazing|love\\s+you|thank\\s+you|thanks|best\\s+friend|haha+|hehe+|lmao|lol|mast|zabardast|shabaash|jeeta|jeet\\s+gaya|ho\\s+gaya|kamaal|badhiya|shukriya|maza\\s+aa\\s+gaya)\\b|" +
+            "(?:जीत\\s*गया|जीता|शाबाश|कमाल|बढ़िया|मस्त|ज़बरदस्त|शुक्रिया|धन्यवाद|गर्व|मज़ा\\s*आ\\s*गया|जबरदस्त|" +
+            "জিতেছি|জিতলাম|দারুণ|অসাধারণ|ধন্যবাদ|সাবাশ|গর্বিত|ভালো\\s*কাজ)",
         RegexOption.IGNORE_CASE
     )
 
     private val DEEP_PERSONAL_REGEX = Regex(
-        "\\b(?:stressed|anxious|tired|exhausted|lonely|scared|worried|heartbroken|overwhelmed|crying|miss\\s+my|family|parents|career|future|dream|confession|honestly|sach\\s+batau|thak\\s+gaya|tension|pareshaan|udaas|dar\\s+lag|mann\\s+nahi|bura\\s+lag)\\b",
+        "\\b(?:stressed|anxious|tired|exhausted|lonely|scared|worried|heartbroken|overwhelmed|crying|miss\\s+my|family|parents|career|future|dream|confession|honestly|sach\\s+batau|thak\\s+gaya|tension|pareshaan|udaas|dar\\s+lag|mann\\s+nahi|bura\\s+lag)\\b|" +
+            "(?:थक\\s*गया|थक\\s*गयी|परेशान|उदास|डर\\s*लग|टेंशन|चिंता|अकेला|सच\\s*बताऊं|मन\\s*नहीं|बुरा\\s*लग|परिवार|" +
+            "ক্লান্ত|চিন্তিত|ভয়\\s*লাগছে|একা\\s*লাগছে|মন\\s*খারাপ|পরিবার|ভবিষ্যৎ)",
         RegexOption.IGNORE_CASE
     )
 
     private val HARSH_DISMISSAL_REGEX = Regex(
-        "\\b(?:chup|shut\\s+up|bakwaas|annoying|don'?t\\s+talk|leave\\s+me\\s+alone|stop\\s+talking|stupid|useless|nikal|dimag\\s+mat\\s+kha|pakaa\\s+mat|band\\s+kar|bohot\\s+bolta\\s+hai)\\b",
+        "\\b(?:chup|shut\\s+up|bakwaas|annoying|don'?t\\s+talk|leave\\s+me\\s+alone|stop\\s+talking|stupid|useless|nikal|dimag\\s+mat\\s+kha|pakaa\\s+mat|band\\s+kar|bohot\\s+bolta\\s+hai|bekaar|idiot|worst|hate\\s+you|fuck\\s+off)\\b|" +
+            "(?:चुप\\s*रह|चुप\\s*हो|बकवास|दिमाग\\s*मत\\s*खा|पका\\s*मत|बंद\\s*कर|निकल|बेकार|घटिया|बात\\s*मत\\s*कर|फालतू|" +
+            "চুপ\\s*কর|বাজে\\s*বকিস\\s*না|বিরক্তিকর|কথা\\s*বলো\\s*না|বন্ধ\\s*কর|বেকার|অসহ্য)",
         RegexOption.IGNORE_CASE
     )
 
     private val KIND_APOLOGY_REGEX = Regex(
-        "\\b(?:sorry|my\\s+bad|maaf|didn'?t\\s+mean|apologize|galti|chill\\s+yaar|gussa\\s+mat|bura\\s+mat\\s+maan|arey\\s+yaar\\s+sorry|sorry\\s+jarvis|forgive)\\b",
+        "\\b(?:sorry|my\\s+bad|maaf|didn'?t\\s+mean|apologize|galti|chill\\s+yaar|gussa\\s+mat|bura\\s+mat\\s+maan|arey\\s+yaar\\s+sorry|sorry\\s+jarvis|forgive)\\b|" +
+            "(?:माफ़|माफ\\s*कर|सॉरी|गलती|बुरा\\s*मत\\s*मान|गुस्सा\\s*मत|" +
+            "দুঃখিত|ক্ষমা\\s*করো|রাগ\\s*করো\\s*না|আমার\\s*ভুল)",
         RegexOption.IGNORE_CASE
     )
 
     private val PLAYFUL_BANTER_REGEX = Regex(
-        "\\b(?:roast|drama|nautanki|bhai|yaar|bro|boss|chill|chai|coffee|reels|meme|funny|joke|tease|pagal|kameene|masti|tu\\s+bhi|kya\\s+haal|haha|hehe|lol)\\b",
+        "\\b(?:roast|drama|nautanki|bhai|yaar|bro|boss|chill|chai|coffee|reels|meme|funny|joke|tease|pagal|kameene|masti|tu\\s+bhi|kya\\s+haal|haha|hehe|lol)\\b|" +
+            "(?:नौटंकी|मस्ती|भाई|यार|चाय|कॉफी|पागल|मज़ाक|मजाक|क्या\\s*हाल|" +
+            "ভাই|বন্ধু|আড্ডা|চা|কফি|পাগল|মজা|হাসি)",
         RegexOption.IGNORE_CASE
     )
 
     private val PEAK_CELEBRATION_REGEX = Regex(
-        "\\b(?:dream\\s+come\\s+true|got\\s+the\\s+job|cracked\\s+it|won\\s+first|launched|biggest\\s+win|promoted|best\\s+day\\s+ever|jeeta\\s+bhai|top\\s+kiya|selected\\s+ho\\s+gaya)\\b|!{2,}",
+        "\\b(?:dream\\s+come\\s+true|got\\s+the\\s+job|cracked\\s+it|won\\s+first|launched|biggest\\s+win|promoted|best\\s+day\\s+ever|jeeta\\s+bhai|top\\s+kiya|selected\\s+ho\\s+gaya)\\b|" +
+            "(?:सपना\\s*पूरा|जॉब\\s*मिल\\s*गयी|टॉप\\s*किया|प्रमोशन|স্বপ্ন\\s*পূরণ|চাকরি\\s*পেয়েছি)|!{2,}",
         RegexOption.IGNORE_CASE
     )
 
     private val SADNESS_DISTRESS_REGEX = Regex(
-        "\\b(?:crying|heartbroken|depressed|hopeless|so\\s+alone|lonely|broken\\s+inside|can'?t\\s+take\\s+this|grief|miss\\s+(?:him|her|them|mom|dad)|rona\\s+aa|toot\\s+gaya|akela\\s+hoon|sab\\s+khatam|khub\\s+kosto|mon\\s+kharap|eka\\s+lagche|kanna\\s+pacchi)\\b",
+        "\\b(?:crying|heartbroken|depressed|hopeless|so\\s+alone|lonely|broken\\s+inside|can'?t\\s+take\\s+this|grief|miss\\s+(?:him|her|them|mom|dad)|rona\\s+aa|toot\\s+gaya|akela\\s+hoon|sab\\s+khatam|khub\\s+kosto|mon\\s+kharap|eka\\s+lagche|kanna\\s+pacchi)\\b|" +
+            "(?:रोना\\s*आ|टूट\\s*गया|टूट\\s*गयी|अकेला\\s*हूँ|सब\\s*खत्म|बहुत\\s*दुख|दुखी|दिल\\s*टूट|उदास\\s*हूँ|" +
+            "খুব\\s*কষ্ট|মন\\s*খারাপ|কান্না\\s*পাচ্ছে|ভেঙে\\s*পড়েছি|একা\\s*লাগছে|সব\\s*শেষ)",
         RegexOption.IGNORE_CASE
     )
 
@@ -316,7 +335,8 @@ object AffectiveNeuroEngine {
     fun onUserTurnObservedSync(
         context: Context,
         userText: String,
-        nowMillis: Long = nowMs()
+        nowMillis: Long = nowMs(),
+        turnId: String? = null
     ): JarvisAffectiveStateRecord {
         val clean = DirectedSpeechGate.stripControlTags(userText).trim()
         // V6 guard: ignore sub-turn STT fragments ("uh", "hmm", 1-2 char noise) so neuro never runaway-spikes
@@ -324,7 +344,20 @@ object AffectiveNeuroEngine {
             return getDecayedStateSync(context, nowMillis)
         }
 
+        val normalizedTurnId = turnId?.trim()?.takeIf { it.isNotEmpty() }
+
         return synchronized(syncLock) {
+            if (normalizedTurnId != null) {
+                if (committedTurnIdSet.contains(normalizedTurnId)) {
+                    return@synchronized getDecayedStateSync(context, nowMillis, persistIfChanged = false)
+                }
+                committedTurnIdSet.add(normalizedTurnId)
+                committedTurnIdOrder.addLast(normalizedTurnId)
+                while (committedTurnIdOrder.size > MAX_COMMITTED_TURN_IDS) {
+                    val oldest = committedTurnIdOrder.removeFirst()
+                    committedTurnIdSet.remove(oldest)
+                }
+            }
             val db = JarvisAutonomousDatabase.getInstance(context)
             val bondRecord = runCatching { db.getCompanionBondState() }.getOrNull()
             val stage = BondEscalationEngine.deriveBondStageFromScore(bondRecord?.bondScore ?: 0).stageNumber
@@ -350,7 +383,7 @@ object AffectiveNeuroEngine {
             fun boundValence(
                 rawDelta: Float,
                 inertia: Float = 0.72f,
-                restoreStrength: Float = 0.22f,
+                restoreStrength: Float = 0.08f,
                 compressionScale: Float = 16.0f
             ): Float = elasticStepWithTanh(
                 current = base.valence,
@@ -364,7 +397,7 @@ object AffectiveNeuroEngine {
             fun boundArousal(
                 rawDelta: Float,
                 inertia: Float = 0.72f,
-                restoreStrength: Float = 0.24f,
+                restoreStrength: Float = 0.09f,
                 compressionScale: Float = 16.0f
             ): Float = elasticStepWithTanh(
                 current = base.arousal,
@@ -429,17 +462,17 @@ object AffectiveNeuroEngine {
                 }
 
                 isSadDistress -> {
-                    // Turn-1 empathy drop: zero hurt-pouting, gentle supportive descent
+                    // Wave B: Empathy drop engages supportive descent & QUIET_CARE WITHOUT erasing active hurtScore
                     base.copy(
-                        valence = boundValence(-22f, restoreStrength = 0.08f, compressionScale = 22f),
-                        arousal = boundArousal(-16f, restoreStrength = 0.10f, compressionScale = 20f),
+                        valence = boundValence(-22f, restoreStrength = 0.06f, compressionScale = 22f),
+                        arousal = boundArousal(-16f, restoreStrength = 0.07f, compressionScale = 20f),
                         attachment = boundAttachment(+3.0f),
-                        hurtScore = 0f,
+                        hurtScore = base.hurtScore,
                         afterglowTag = AfterglowTag.QUIET_CARE,
                         afterglowExpiresAtMillis = nowMillis + QUIET_CARE_AFTERGLOW_MS,
                         lastInteractionAtMillis = nowMillis,
                         lastDecayAtMillis = nowMillis,
-                        hurtClearedAtMillis = if (base.hurtScore > 0f) nowMillis else base.hurtClearedAtMillis,
+                        hurtClearedAtMillis = base.hurtClearedAtMillis,
                         momentumState = EmotionalMomentumState.MOOD_RECOVERY_ARC,
                         banterComboCount = 0
                     )
@@ -530,12 +563,12 @@ object AffectiveNeuroEngine {
                 }
 
                 else -> {
-                    // Neutral/casual turn: elastic equilibrium pull (zero +3/+2 runaway creep) + dignified hurt inertia
-                    val hurtDrop = if (base.hurtScore >= 25f) 8f else 10f
+                    // Neutral/casual turn: gentle drift governed primarily by elapsed-time homeostasis decay (no harsh snap-back)
+                    val hurtDrop = if (base.hurtScore >= 25f) 4f else 6f
                     val droppedHurt = (base.hurtScore - hurtDrop).coerceAtLeast(0f)
                     base.copy(
-                        valence = boundValence(0f, restoreStrength = 0.24f),
-                        arousal = boundArousal(0f, restoreStrength = 0.26f),
+                        valence = boundValence(0f, restoreStrength = 0.06f),
+                        arousal = boundArousal(0f, restoreStrength = 0.07f),
                         attachment = boundAttachment(+0.5f),
                         hurtScore = droppedHurt,
                         lastInteractionAtMillis = nowMillis,
@@ -688,6 +721,8 @@ object AffectiveNeuroEngine {
                 banterComboCount = 0
             )
             db.upsertAffectiveState(fresh)
+            committedTurnIdSet.clear()
+            committedTurnIdOrder.clear()
             runCatching {
                 UserConfigRepository.getInstance(context).resetSocialReceptivityToDefault(nowMillis)
             }
@@ -852,9 +887,36 @@ object AffectiveNeuroEngine {
         }
     }
 
+    /**
+     * Derives the truthful live companion mood label from unified emotional state (SSOT)
+     * rather than pinning Stage-5 turns to static `LOUD`.
+     */
+    fun deriveCurrentMood(
+        affective: JarvisAffectiveStateRecord = currentState,
+        stressOverrideActive: Boolean = false,
+        nowMillis: Long = nowMs()
+    ): JarvisCompanionMood {
+        if (stressOverrideActive) return JarvisCompanionMood.CHILL
+        val activeAfterglow = affective.activeAfterglowAt(nowMillis)
+        return when {
+            affective.hurtScore >= 25f -> JarvisCompanionMood.CHILL
+            affective.dominantDrive == DominantInternalDrive.DEEP_EMPATHY -> JarvisCompanionMood.CHILL
+            affective.momentumState == EmotionalMomentumState.SILENT_WITHDRAWAL -> JarvisCompanionMood.CHILL
+            activeAfterglow == AfterglowTag.QUIET_CARE -> JarvisCompanionMood.CHILL
+            affective.arousal >= 74f && affective.valence >= 68f -> JarvisCompanionMood.LOUD
+            affective.valence >= 70f && affective.momentumState == EmotionalMomentumState.BANTER_COMBO -> JarvisCompanionMood.SASSY
+            affective.arousal >= 62f && affective.valence <= 48f -> JarvisCompanionMood.DRAMATIC
+            activeAfterglow == AfterglowTag.PRIDE_WARMTH -> JarvisCompanionMood.DRAMATIC
+            activeAfterglow == AfterglowTag.PLAYFUL_BUZZ -> JarvisCompanionMood.SASSY
+            else -> JarvisCompanionMood.CHILL
+        }
+    }
+
     fun clearForTesting() {
         clockOverrideForTesting = null
         synchronized(syncLock) {
+            committedTurnIdSet.clear()
+            committedTurnIdOrder.clear()
             _stateFlow.value = JarvisAffectiveStateRecord()
         }
     }

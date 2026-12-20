@@ -201,6 +201,7 @@ class MainActivity : FragmentActivity() {
     override fun onStart() {
         super.onStart()
         BootIntroSessionGuard.onActivityStarted()
+        com.jarvis.assistant.hyperawareness.BackgroundSurvivalLocks.onActivityStarted()
     }
 
     override fun onResume() {
@@ -212,6 +213,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onStop() {
         viewModel.flushPendingDeleteImmediately()
+        com.jarvis.assistant.hyperawareness.BackgroundSurvivalLocks.onActivityStopped(isChangingConfigurations)
         BootIntroSessionGuard.onActivityStopped(isConfigurationChange = isChangingConfigurations)
         super.onStop()
     }

@@ -129,7 +129,11 @@ class JarvisLiveForegroundService : Service() {
             ) {
                 typeMask = typeMask or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
             }
-            if (!playbackOnly && withScreenProjection) {
+            if (!playbackOnly &&
+                withScreenProjection &&
+                (com.jarvis.assistant.JarvisScreenShareService.isRunning() ||
+                    com.jarvis.assistant.vision.ScreenVisionGate.isScreenVisionStreamActive())
+            ) {
                 typeMask = typeMask or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
             }
             try {

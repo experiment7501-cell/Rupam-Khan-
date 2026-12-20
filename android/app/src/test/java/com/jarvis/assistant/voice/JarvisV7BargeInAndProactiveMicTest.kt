@@ -129,11 +129,19 @@ class JarvisV7BargeInAndProactiveMicTest {
         assertEquals(0L, earbuds.postSpeechEchoLockoutMs)
 
         val speakerHw = NativeAudioEngine.resolvePlaybackRouteProfile(isHeadsetConnected = false, hardwareAecAttached = true)
-        assertEquals(AudioAttributes.USAGE_ASSISTANT, speakerHw.playbackUsage)
+        assertEquals(AudioAttributes.USAGE_MEDIA, speakerHw.playbackUsage)
         assertEquals(AudioAttributes.CONTENT_TYPE_SPEECH, speakerHw.playbackContentType)
         assertEquals(AudioManager.MODE_NORMAL, speakerHw.desiredAudioMode)
         assertEquals(MediaRecorder.AudioSource.VOICE_RECOGNITION, speakerHw.preferredCaptureSource)
         assertEquals(120L, speakerHw.postSpeechEchoLockoutMs)
+
+        val speakerCallAec = NativeAudioEngine.resolvePlaybackRouteProfile(
+            isHeadsetConnected = false,
+            hardwareAecAttached = true,
+            hardwareCallAecMode = true
+        )
+        assertEquals(AudioAttributes.USAGE_VOICE_COMMUNICATION, speakerCallAec.playbackUsage)
+        assertEquals(AudioManager.MODE_IN_COMMUNICATION, speakerCallAec.desiredAudioMode)
 
         val speakerSw = NativeAudioEngine.resolvePlaybackRouteProfile(isHeadsetConnected = false, hardwareAecAttached = false)
         assertEquals(180L, speakerSw.postSpeechEchoLockoutMs)
@@ -161,7 +169,7 @@ class JarvisV7BargeInAndProactiveMicTest {
             assertFalse(eval.action == AdaptiveBargeInAction.TRIGGER_BARGE_IN)
         }
 
-        // 2. Quiet soft tonal speech rising cleanly above adaptive floor + echo residual sustains >= 130ms -> TRIGGER_BARGE_IN
+        // 2. Quiet soft tonal speech rising cleanly above adaptive floor + echo residual sustains >= 20ms -> TRIGGER_BARGE_IN
         var triggered = false
         for (idx in 0 until 8) {
             val eval = detector.onCaptureFrame(
@@ -175,7 +183,7 @@ class JarvisV7BargeInAndProactiveMicTest {
             )
             if (eval.action == AdaptiveBargeInAction.TRIGGER_BARGE_IN) {
                 triggered = true
-                assertTrue(eval.latencySinceOnsetMs >= 130L)
+                assertTrue(eval.latencySinceOnsetMs >= 20L)
             }
         }
         assertTrue(triggered)

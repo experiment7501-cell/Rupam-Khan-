@@ -537,6 +537,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     private val assistantTurnBuffer = StringBuilder()
     @Volatile
     private var lastHoldBackoffRecordedAtMs: Long = 0L
+    private val liveTurnRequestedAtNs = java.util.concurrent.atomic.AtomicLong(0L)
+    private val liveTurnTtftRecorded = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private fun hardStopAllAudioAndJobs() {
         audioEngine.interruptPlayback()
@@ -792,6 +794,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
             override fun onNewAssistantTurnStarted(turnEpoch: Long) {
                 userTurnAwaitingFreshUtterance.set(true)
+                liveTurnTtftRecorded.set(false)
                 flushPendingLiveTurnPipelineIfQueued()
                 audioEngine.onNewAssistantTurnStarted(turnEpoch)
             }
@@ -800,12 +803,22 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 if (ConversationalHyperAwarenessEngine.shouldSuppressAssistantAudioOutput()) {
                     return
                 }
+                val startNs = liveTurnRequestedAtNs.get()
+                if (startNs > 0L && liveTurnTtftRecorded.compareAndSet(false, true)) {
+                    val ttftMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+                    com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordTurnTtftMs(ttftMs)
+                }
                 audioEngine.enqueuePlaybackPcm(pcm24kBytes)
             }
 
             override fun onAudioOutputWithEpoch(pcm24kBytes: ByteArray, turnEpoch: Long) {
                 if (ConversationalHyperAwarenessEngine.shouldSuppressAssistantAudioOutput()) {
                     return
+                }
+                val startNs = liveTurnRequestedAtNs.get()
+                if (startNs > 0L && liveTurnTtftRecorded.compareAndSet(false, true)) {
+                    val ttftMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+                    com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordTurnTtftMs(ttftMs)
                 }
                 audioEngine.enqueuePlaybackPcm(pcm24kBytes, turnEpoch)
             }
@@ -830,7 +843,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                         sanitizedIn.extractedModelEmotion
                     )
                 }
-                val cleanIncoming = com.jarvis.assistant.voice.LiveCaptionSanitizer.sanitizeCaptionChunk(sanitizedIn.cleanText)
+                val edgePreservedIncoming = com.jarvis.assistant.voice.LiveCaptionSanitizer.sanitizeStreamingChunkPreservingEdges(sanitizedIn.cleanText)
+                val cleanIncoming = edgePreservedIncoming.trim()
                 if (cleanIncoming.isEmpty()) {
                     return
                 }
@@ -1476,6 +1490,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             )
         }
         audioEngine.onAudioStreamEndNeededCallback = { _ ->
+            liveTurnRequestedAtNs.set(System.nanoTime())
+            liveTurnTtftRecorded.set(false)
             liveClient.sendAudioStreamEnd()
         }
         audioEngine.currentPartialUserTranscriptProvider = {
@@ -3184,7 +3200,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     com.jarvis.assistant.hyperawareness.AffectiveNeuroEngine.onUserTurnObservedSync(
                         context = appContext,
                         userText = effectivePrompt,
-                        nowMillis = v5NowMs
+                        nowMillis = v5NowMs,
+                        turnId = "chat_${v5NowMs}_${effectivePrompt.hashCode()}"
                     )
                 }
                 val chatUpdatedAff = com.jarvis.assistant.hyperawareness.AffectiveNeuroEngine.updateDominantDrive(
@@ -5999,7 +6016,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             com.jarvis.assistant.hyperawareness.AffectiveNeuroEngine.onUserTurnObservedSync(
                 context = appContext,
                 userText = cleanText,
-                nowMillis = liveNowMs
+                nowMillis = liveNowMs,
+                turnId = "live_${liveNowMs}_${cleanText.hashCode()}"
             )
             val liveUpdatedAff = com.jarvis.assistant.hyperawareness.AffectiveNeuroEngine.updateDominantDrive(
                 context = appContext,

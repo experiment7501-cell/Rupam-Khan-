@@ -14,8 +14,13 @@ import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.LoudnessEnhancer
 import android.media.audiofx.NoiseSuppressor
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
 import android.os.Process
+import androidx.core.content.ContextCompat
 import com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -36,7 +41,7 @@ import kotlin.math.sqrt
  * Dual-path playback & capture route profile resolved by [NativeAudioEngine]:
  * - Earbuds/headsets: Wideband `USAGE_MEDIA` (`CONTENT_TYPE_SPEECH`), `AudioManager.MODE_NORMAL`,
  *   non-SCO `AudioSource.VOICE_RECOGNITION` (fallback `MIC`), `0ms` echo lockout — never drops into muffled mono HFP/SCO.
- * - Phone speaker: Wideband `USAGE_ASSISTANT` (`CONTENT_TYPE_SPEECH`), `AudioManager.MODE_NORMAL`
+ * - Phone speaker: Wideband `USAGE_MEDIA` (`CONTENT_TYPE_SPEECH`), `AudioManager.MODE_NORMAL`
  *   (with capped `LoudnessEnhancer` +750mB), `AudioSource.VOICE_RECOGNITION` (fallback `MIC`),
  *   optional HW `AcousticEchoCanceler` + speaker-envelope echo guard (`120ms` HW / `<= 180ms` SW cap).
  */
@@ -127,7 +132,29 @@ class NativeAudioEngine(private val appContext: Context) {
     private var captureThread: Thread? = null
     private var playbackThread: Thread? = null
     private var audioDeviceCallback: AudioDeviceCallback? = null
+    private var deviceCallbackThread: HandlerThread? = null
+    private var deviceCallbackHandler: Handler? = null
+    private val pendingRouteRefreshRunnable = Runnable { refreshHotSwapRoute() }
     private val focusController by lazy { AssistantAudioFocusController.getInstance(appContext) }
+
+    // Wave B: delay-compensated 200ms sliding peak-hold playback reference envelope (10 x 20ms buckets)
+    private val playbackRefRing = FloatArray(10)
+    private var playbackRefWriteIdx = 0
+    private val playbackRefLock = Any()
+
+    // Wave B: monotonic frame-seq pre-roll tracking (prevents duplicate "kya-kya" or echo flush)
+    private val captureFrameSeq = AtomicLong(0L)
+    private val lastSentFrameSeq = AtomicLong(-1L)
+    private var gateWasClosed = true
+    private var speechHangoverRemainingMs = 0L
+
+    private data class TaggedPreRollFrame(
+        val pcm16k: ByteArray,
+        val frameSeq: Long,
+        val duringSpeakerPlayback: Boolean
+    )
+
+    private val taggedPreRollDeque = ArrayDeque<TaggedPreRollFrame>(12)
 
     @Volatile
     private var pcmCaptureCallback: ((ByteArray) -> Unit)? = null
@@ -197,9 +224,14 @@ class NativeAudioEngine(private val appContext: Context) {
         cancelPendingSpeakingFocusRelease()
 
         val initialHeadset = isExternalHeadsetOrEarbudsConnected(appContext)
-        applyAudioManagerMode(AudioManager.MODE_NORMAL)
+        val devCallAecMode = isHardwareCallAecModeEnabled(appContext)
+        if (devCallAecMode) {
+            enterHardwareCallAecMode(initialHeadset)
+        } else {
+            applyAudioManagerMode(AudioManager.MODE_NORMAL)
+        }
 
-        val record = createConfiguredAudioRecord(isHeadset = initialHeadset)
+        val record = createConfiguredAudioRecord(isHeadset = initialHeadset, useHardwareCallAec = devCallAecMode)
         if (record == null || record.state != AudioRecord.STATE_INITIALIZED) {
             record?.release()
             running.set(false)
@@ -211,14 +243,15 @@ class NativeAudioEngine(private val appContext: Context) {
 
         synchronized(audioSwapLock) {
             audioRecord = record
-            if (!initialHeadset) {
+            if (!initialHeadset || devCallAecMode) {
                 attachHardwareEffects(record.audioSessionId)
             } else {
                 releaseHardwareEffects()
             }
             val routeProfile = resolvePlaybackRouteProfile(
                 isHeadsetConnected = initialHeadset,
-                hardwareAecAttached = hardwareAecAttached.get()
+                hardwareAecAttached = hardwareAecAttached.get(),
+                hardwareCallAecMode = devCallAecMode
             )
             activeRouteProfile = routeProfile
 
@@ -400,9 +433,9 @@ class NativeAudioEngine(private val appContext: Context) {
         return playedFraction
     }
 
-    // Stage 6A: Bounded 300ms (9,600 bytes @ 16kHz mono PCM16) barge-in pre-roll ring
+    // Wave B: Bounded 200ms (10 x 20ms frames = 6,400 bytes @ 16kHz mono PCM16) tagged pre-roll ring
     private val preRollLock = Any()
-    private val preRollBuffer = ByteArray(PREROLL_16K_300MS_BYTES)
+    private val preRollBuffer = ByteArray(PREROLL_16K_200MS_BYTES)
     private var preRollWritePos = 0
     private var preRollFilled = 0
 
@@ -430,6 +463,49 @@ class NativeAudioEngine(private val appContext: Context) {
             preRollFilled = 0
             preRollWritePos = 0
             return out
+        }
+    }
+
+    private fun pushTaggedPreRollFrame(pcm16k: ByteArray, frameSeq: Long, duringSpeakerPlayback: Boolean) {
+        synchronized(preRollLock) {
+            taggedPreRollDeque.addLast(TaggedPreRollFrame(pcm16k, frameSeq, duringSpeakerPlayback))
+            while (taggedPreRollDeque.size > PREROLL_200MS_MAX_FRAMES) {
+                taggedPreRollDeque.removeFirst()
+            }
+        }
+    }
+
+    private fun drainEligibleTaggedPreRollFrames(lastSentSeq: Long): List<TaggedPreRollFrame> {
+        synchronized(preRollLock) {
+            if (taggedPreRollDeque.isEmpty()) return emptyList()
+            val eligible = taggedPreRollDeque.filter { !it.duringSpeakerPlayback && it.frameSeq > lastSentSeq }
+            taggedPreRollDeque.clear()
+            return eligible
+        }
+    }
+
+    private fun clearTaggedPreRoll() {
+        synchronized(preRollLock) {
+            taggedPreRollDeque.clear()
+            preRollFilled = 0
+            preRollWritePos = 0
+        }
+    }
+
+    private fun recordPlaybackReferenceRms(rms: Float) {
+        synchronized(playbackRefLock) {
+            playbackRefRing[playbackRefWriteIdx] = rms.coerceIn(0f, 1f)
+            playbackRefWriteIdx = (playbackRefWriteIdx + 1) % playbackRefRing.size
+        }
+    }
+
+    private fun getDelayCompensatedPlaybackPeakRms(): Float {
+        synchronized(playbackRefLock) {
+            var peak = playbackRmsEnvelope
+            for (v in playbackRefRing) {
+                if (v > peak) peak = v
+            }
+            return peak
         }
     }
 
@@ -487,6 +563,11 @@ class NativeAudioEngine(private val appContext: Context) {
         }
 
         lastPlaybackTailSample = 0
+        clearTaggedPreRoll()
+        synchronized(playbackRefLock) {
+            playbackRefRing.fill(0f)
+            playbackRefWriteIdx = 0
+        }
         restoreAudioManagerMode()
         abandonAudioFocus()
         JarvisPipelineDiagnostics.recordAudioRouteStatus(
@@ -566,13 +647,15 @@ class NativeAudioEngine(private val appContext: Context) {
                             nowMs = now
                         )
 
+                        val delayedPlaybackPeakRms = getDelayCompensatedPlaybackPeakRms()
                         val blockedSpeakerEcho = shouldBlockSpeakerEcho(
                             rms = rms,
                             spectralFlatness = spectralFlatness,
-                            playbackEnvelopeRms = playbackRmsEnvelope,
+                            playbackEnvelopeRms = delayedPlaybackPeakRms,
                             aiSpeaking = speakingNow,
                             inPostSpeechEchoLockout = inPostSpeechEchoLockout,
-                            isHeadsetConnected = isHeadset
+                            isHeadsetConnected = isHeadset,
+                            adaptiveNoiseFloorRms = bargeInDetector.currentNoiseFloorRms()
                         )
 
                         if (eval.action == AdaptiveBargeInAction.TRIGGER_BARGE_IN) {
@@ -637,11 +720,38 @@ class NativeAudioEngine(private val appContext: Context) {
                             vapSilenceDurationMs = 0L
                         }
 
-                        // Suppress loudspeaker acoustic bleed during playback or tail lockout
-                        if (blockedSpeakerEcho || (inPostSpeechEchoLockout && rms < SPEAKER_ECHO_TAIL_BARGE_THRESHOLD)) {
+                        val frameSeq = captureFrameSeq.incrementAndGet()
+                        val gateBlockedNow = blockedSpeakerEcho ||
+                            (inPostSpeechEchoLockout && rms < max(bargeInDetector.currentNoiseFloorRms() * 1.8f, 0.08f))
+                        if (gateBlockedNow) {
+                            if (speechHangoverRemainingMs > 0L && !blockedSpeakerEcho) {
+                                speechHangoverRemainingMs = (speechHangoverRemainingMs - CAPTURE_FRAME_MS).coerceAtLeast(0L)
+                                lastSentFrameSeq.set(frameSeq)
+                                pcmCaptureCallback?.invoke(slice)
+                            } else {
+                                gateWasClosed = true
+                                pushTaggedPreRollFrame(slice, frameSeq, speakingNow || inPostSpeechEchoLockout)
+                            }
                             continue
                         }
-                        pcmCaptureCallback?.invoke(slice)
+
+                        // Gated -> Open transition: flush eligible non-echo pre-roll frames strictly > lastSentFrameSeq
+                        if (gateWasClosed) {
+                            gateWasClosed = false
+                            val prevSent = lastSentFrameSeq.get()
+                            val preRollFrames = drainEligibleTaggedPreRollFrames(prevSent)
+                            for (pf in preRollFrames) {
+                                if (pf.frameSeq < frameSeq && pf.frameSeq > lastSentFrameSeq.get()) {
+                                    lastSentFrameSeq.set(pf.frameSeq)
+                                    pcmCaptureCallback?.invoke(pf.pcm16k)
+                                }
+                            }
+                        }
+                        speechHangoverRemainingMs = SPEECH_HANGOVER_MS
+                        if (frameSeq > lastSentFrameSeq.get()) {
+                            lastSentFrameSeq.set(frameSeq)
+                            pcmCaptureCallback?.invoke(slice)
+                        }
                     }
                 }
             } catch (e: Exception) {
@@ -717,6 +827,7 @@ class NativeAudioEngine(private val appContext: Context) {
 
                         val rms = computeNormalizedRms(processedPcm)
                         playbackRmsEnvelope = (playbackRmsEnvelope * 0.72f + rms * 0.28f).coerceIn(0f, 1f)
+                        recordPlaybackReferenceRms(rms)
                         _audioLevelFlow.value = (_audioLevelFlow.value * 0.45f + rms * 0.55f).coerceIn(0f, 1f)
 
                         var offset = 0
@@ -902,18 +1013,30 @@ class NativeAudioEngine(private val appContext: Context) {
     }
 
     @SuppressLint("MissingPermission")
-    private fun createConfiguredAudioRecord(isHeadset: Boolean): AudioRecord? {
+    private fun createConfiguredAudioRecord(
+        isHeadset: Boolean,
+        useHardwareCallAec: Boolean = isHardwareCallAecModeEnabled(appContext)
+    ): AudioRecord? {
         val minRecBuf = AudioRecord.getMinBufferSize(
             CAPTURE_SAMPLE_RATE,
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT
         ).coerceAtLeast(CAPTURE_CHUNK_BYTES * 4)
         val bufferSizeBytes = max(minRecBuf * 2, CAPTURE_CHUNK_BYTES * 6)
-        // Prefer wideband VOICE_RECOGNITION (fallback MIC) on both earbuds & speaker (`MODE_NORMAL`)
-        val sources = intArrayOf(
-            MediaRecorder.AudioSource.VOICE_RECOGNITION,
-            MediaRecorder.AudioSource.MIC
-        )
+        // Default: wideband VOICE_RECOGNITION (fallback MIC) on MODE_NORMAL.
+        // Optional Dev Vault Hardware Call-AEC Mode: VOICE_COMMUNICATION first.
+        val sources = if (useHardwareCallAec && !isHeadset) {
+            intArrayOf(
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.MIC
+            )
+        } else {
+            intArrayOf(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.MIC
+            )
+        }
         for (source in sources) {
             val candidate = try {
                 AudioRecord(
@@ -975,6 +1098,38 @@ class NativeAudioEngine(private val appContext: Context) {
         }
     }
 
+    private fun enterHardwareCallAecMode(isHeadset: Boolean) {
+        val refs = commModeRefCount.incrementAndGet()
+        if (refs >= 1) {
+            applyAudioManagerMode(AudioManager.MODE_IN_COMMUNICATION)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                runCatching {
+                    val am = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return@runCatching
+                    val hasBtConnect = ContextCompat.checkSelfPermission(
+                        appContext,
+                        Manifest.permission.BLUETOOTH_CONNECT
+                    ) == PackageManager.PERMISSION_GRANTED
+                    val available = am.availableCommunicationDevices
+                    val target = if (isHeadset && hasBtConnect) {
+                        available.firstOrNull {
+                            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                                it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                                it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                                it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+                        }
+                    } else if (!isHeadset) {
+                        available.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                    } else {
+                        null
+                    }
+                    if (target != null) {
+                        am.setCommunicationDevice(target)
+                    }
+                }
+            }
+        }
+    }
+
     private fun applyAudioManagerMode(mode: Int) {
         runCatching {
             val am = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
@@ -986,8 +1141,14 @@ class NativeAudioEngine(private val appContext: Context) {
 
     private fun restoreAudioManagerMode() {
         runCatching {
+            if (commModeRefCount.get() > 0) {
+                commModeRefCount.decrementAndGet().coerceAtLeast(0)
+            }
             val am = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-            if (am.mode != AudioManager.MODE_NORMAL) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && commModeRefCount.get() <= 0) {
+                runCatching { am.clearCommunicationDevice() }
+            }
+            if (am.mode != AudioManager.MODE_NORMAL && commModeRefCount.get() <= 0) {
                 am.mode = AudioManager.MODE_NORMAL
             }
         }
@@ -1051,38 +1212,60 @@ class NativeAudioEngine(private val appContext: Context) {
         runCatching {
             val am = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
             if (audioDeviceCallback != null) return
+            val ht = HandlerThread("JarvisAudioRouteCb").apply {
+                isDaemon = true
+                start()
+            }
+            val handler = Handler(ht.looper)
+            deviceCallbackThread = ht
+            deviceCallbackHandler = handler
             val cb = object : AudioDeviceCallback() {
                 override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
-                    refreshHotSwapRoute()
+                    handler.removeCallbacks(pendingRouteRefreshRunnable)
+                    handler.postDelayed(pendingRouteRefreshRunnable, 150L)
                 }
                 override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
-                    refreshHotSwapRoute()
+                    handler.removeCallbacks(pendingRouteRefreshRunnable)
+                    handler.postDelayed(pendingRouteRefreshRunnable, 150L)
                 }
             }
-            am.registerAudioDeviceCallback(cb, null)
+            am.registerAudioDeviceCallback(cb, handler)
             audioDeviceCallback = cb
         }
     }
 
     private fun unregisterBluetoothHotSwapCallback() {
-        val cb = audioDeviceCallback ?: return
+        val cb = audioDeviceCallback
         audioDeviceCallback = null
-        runCatching {
-            val am = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-            am?.unregisterAudioDeviceCallback(cb)
+        val handler = deviceCallbackHandler
+        deviceCallbackHandler = null
+        val ht = deviceCallbackThread
+        deviceCallbackThread = null
+        handler?.removeCallbacks(pendingRouteRefreshRunnable)
+        if (cb != null) {
+            runCatching {
+                val am = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                am?.unregisterAudioDeviceCallback(cb)
+            }
         }
+        runCatching { ht?.quitSafely() }
     }
 
     /**
      * Dynamically hot-swaps playback & capture profiles on headset connect/disconnect:
      * - Earbuds connected -> `MODE_NORMAL` + `VOICE_RECOGNITION` + `USAGE_MEDIA` (`0ms` lockout)
-     * - Speakerphone -> `MODE_NORMAL` + `VOICE_RECOGNITION` + `USAGE_ASSISTANT` + capped `LoudnessEnhancer`
+     * - Speakerphone -> `MODE_NORMAL` + `VOICE_RECOGNITION` + `USAGE_MEDIA` + capped `LoudnessEnhancer`
      */
     @SuppressLint("MissingPermission")
     internal fun refreshHotSwapRoute() {
         val isHeadset = isExternalHeadsetOrEarbudsConnected(appContext)
+        val devCallAecMode = isHardwareCallAecModeEnabled(appContext)
         val prevIsHeadset = activeRouteProfile.isHeadsetOrEarbudsConnected
-        applyAudioManagerMode(AudioManager.MODE_NORMAL)
+        if (devCallAecMode && !isHeadset) {
+            applyAudioManagerMode(AudioManager.MODE_IN_COMMUNICATION)
+        } else {
+            applyAudioManagerMode(AudioManager.MODE_NORMAL)
+        }
 
         if (running.get() && isHeadset != prevIsHeadset) {
             releaseSpeakingFocusImmediately()
@@ -1092,9 +1275,9 @@ class NativeAudioEngine(private val appContext: Context) {
                     releaseHardwareEffects()
                     runCatching { oldRec?.stop() }
                     runCatching { oldRec?.release() }
-                    val newRec = createConfiguredAudioRecord(isHeadset = isHeadset)
+                    val newRec = createConfiguredAudioRecord(isHeadset = isHeadset, useHardwareCallAec = devCallAecMode)
                     audioRecord = newRec
-                    if (newRec != null && !isHeadset) {
+                    if (newRec != null && (!isHeadset || devCallAecMode)) {
                         attachHardwareEffects(newRec.audioSessionId)
                     }
                     runCatching { newRec?.startRecording() }
@@ -1102,7 +1285,8 @@ class NativeAudioEngine(private val appContext: Context) {
 
                 val nextProfile = resolvePlaybackRouteProfile(
                     isHeadsetConnected = isHeadset,
-                    hardwareAecAttached = hardwareAecAttached.get()
+                    hardwareAecAttached = hardwareAecAttached.get(),
+                    hardwareCallAecMode = devCallAecMode
                 )
                 activeRouteProfile = nextProfile
 
@@ -1128,7 +1312,8 @@ class NativeAudioEngine(private val appContext: Context) {
         } else {
             activeRouteProfile = resolvePlaybackRouteProfile(
                 isHeadsetConnected = isHeadset,
-                hardwareAecAttached = hardwareAecAttached.get()
+                hardwareAecAttached = hardwareAecAttached.get(),
+                hardwareCallAecMode = devCallAecMode
             )
         }
 
@@ -1159,7 +1344,10 @@ class NativeAudioEngine(private val appContext: Context) {
         const val HARDWARE_BUFFER_MIN_BYTES = 24_000 * 2 * 180 / 1000
         private const val PLAYBACK_WRITE_CHUNK_BYTES = 1_920 // 40ms @ 24kHz mono
         private const val PLAYBACK_LOCK_SLICE_BYTES = 960 // 20ms @ 24kHz mono
-        const val PREROLL_16K_300MS_BYTES = 9_600 // 300ms @ 16kHz mono PCM16
+        const val PREROLL_16K_200MS_BYTES = 6_400 // 200ms @ 16kHz mono PCM16
+        const val PREROLL_16K_300MS_BYTES = 9_600 // retained alias for binary compatibility
+        const val PREROLL_200MS_MAX_FRAMES = 10 // 10 x 20ms frames
+        const val SPEECH_HANGOVER_MS = 360L // 300-450ms post-speech hangover before re-closing gate
         const val DRAIN_CEILING_MARGIN_MS = MonotonicFrameDrainTracker.DEFAULT_DRAIN_CEILING_MARGIN_MS
 
         /** Hardware AEC echo tail lockout (`120ms`, within 110–150ms range). */
@@ -1175,6 +1363,25 @@ class NativeAudioEngine(private val appContext: Context) {
         const val FADE_RAMP_MS = FADE_OUT_MS
 
         private const val FOCUS_TAG_LIVE_SPEAKING = "live_speaking"
+        private const val DEV_AUDIO_PREFS = "jarvis_dev_audio_prefs"
+        private const val KEY_HARDWARE_CALL_AEC_MODE = "hardware_call_aec_mode"
+        private val commModeRefCount = AtomicInteger(0)
+
+        fun isHardwareCallAecModeEnabled(context: Context): Boolean = runCatching {
+            context.applicationContext
+                .getSharedPreferences(DEV_AUDIO_PREFS, Context.MODE_PRIVATE)
+                .getBoolean(KEY_HARDWARE_CALL_AEC_MODE, false)
+        }.getOrDefault(false)
+
+        fun setHardwareCallAecModeEnabled(context: Context, enabled: Boolean) {
+            runCatching {
+                context.applicationContext
+                    .getSharedPreferences(DEV_AUDIO_PREFS, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(KEY_HARDWARE_CALL_AEC_MODE, enabled)
+                    .apply()
+            }
+        }
 
         fun isExternalHeadsetOrEarbudsConnected(context: Context): Boolean {
             return runCatching {
@@ -1196,7 +1403,8 @@ class NativeAudioEngine(private val appContext: Context) {
 
         fun resolvePlaybackRouteProfile(
             isHeadsetConnected: Boolean,
-            hardwareAecAttached: Boolean = true
+            hardwareAecAttached: Boolean = true,
+            hardwareCallAecMode: Boolean = false
         ): NativeAudioRouteProfile {
             return if (isHeadsetConnected) {
                 NativeAudioRouteProfile(
@@ -1208,12 +1416,23 @@ class NativeAudioEngine(private val appContext: Context) {
                     desiredAudioMode = AudioManager.MODE_NORMAL,
                     preferredCaptureSource = MediaRecorder.AudioSource.VOICE_RECOGNITION
                 )
-            } else {
+            } else if (hardwareCallAecMode) {
                 NativeAudioRouteProfile(
                     isHeadsetOrEarbudsConnected = false,
-                    playbackUsage = AudioAttributes.USAGE_ASSISTANT,
+                    playbackUsage = AudioAttributes.USAGE_VOICE_COMMUNICATION,
                     playbackContentType = AudioAttributes.CONTENT_TYPE_SPEECH,
-                    routeLabel = if (hardwareAecAttached) "SPEAKER_AEC_HW_24K" else "SPEAKER_AEC_SW_24K",
+                    routeLabel = if (hardwareAecAttached) "SPEAKER_CALL_AEC_HW_24K" else "SPEAKER_CALL_AEC_SW_24K",
+                    postSpeechEchoLockoutMs = if (hardwareAecAttached) HARDWARE_AEC_ECHO_LOCKOUT_MS else POST_SPEECH_ECHO_LOCKOUT_MS,
+                    desiredAudioMode = AudioManager.MODE_IN_COMMUNICATION,
+                    preferredCaptureSource = MediaRecorder.AudioSource.VOICE_COMMUNICATION
+                )
+            } else {
+                // Default Wave B Volume Lock: full loud stereo MODE_NORMAL + USAGE_MEDIA (CONTENT_TYPE_SPEECH)
+                NativeAudioRouteProfile(
+                    isHeadsetOrEarbudsConnected = false,
+                    playbackUsage = AudioAttributes.USAGE_MEDIA,
+                    playbackContentType = AudioAttributes.CONTENT_TYPE_SPEECH,
+                    routeLabel = if (hardwareAecAttached) "SPEAKER_MEDIA_AEC_HW_24K" else "SPEAKER_MEDIA_AEC_SW_24K",
                     postSpeechEchoLockoutMs = if (hardwareAecAttached) HARDWARE_AEC_ECHO_LOCKOUT_MS else POST_SPEECH_ECHO_LOCKOUT_MS,
                     desiredAudioMode = AudioManager.MODE_NORMAL,
                     preferredCaptureSource = MediaRecorder.AudioSource.VOICE_RECOGNITION
@@ -1222,11 +1441,10 @@ class NativeAudioEngine(private val appContext: Context) {
         }
 
         /**
-         * Speaker-envelope-aware echo guard:
-         * On headset/earbuds, always returns `false` so instant `0ms` barge-in works unhindered.
-         * On phone loudspeaker during active playback or post-speech echo tail, blocks self-echo
-         * bleed & false self-barge-in unless uplink speech clears `max(playbackEnvelopeRms * 1.45f, 0.22f)`
-         * with tonal speech structure.
+         * Dynamic adaptive delay-compensated echo shield:
+         * - Headset/earbuds: always returns `false` so instant barge-in works unhindered.
+         * - Phone loudspeaker during playback or echo tail: blocks self-echo unless uplink speech
+         *   clears `max(playbackEnvelopeRms * 1.45f, adaptiveNoiseFloorRms * 2.2f, 0.09f)` with tonal structure.
          */
         fun shouldBlockSpeakerEcho(
             rms: Float,
@@ -1234,11 +1452,13 @@ class NativeAudioEngine(private val appContext: Context) {
             playbackEnvelopeRms: Float,
             aiSpeaking: Boolean,
             inPostSpeechEchoLockout: Boolean,
-            isHeadsetConnected: Boolean
+            isHeadsetConnected: Boolean,
+            adaptiveNoiseFloorRms: Float = 0.04f
         ): Boolean {
             if (isHeadsetConnected) return false
             if (!aiSpeaking && !inPostSpeechEchoLockout) return false
-            val requiredEnvelope = max(playbackEnvelopeRms * 1.45f, SPEAKER_ECHO_TAIL_BARGE_THRESHOLD)
+            val floorGuard = max(adaptiveNoiseFloorRms.coerceIn(0.015f, 0.35f) * 2.2f, 0.09f)
+            val requiredEnvelope = max(playbackEnvelopeRms * 1.45f, floorGuard)
             val isTonalSpeech = (1f - spectralFlatness.coerceIn(0f, 1f)) >= AdaptiveBargeInDetector.MIN_TONAL_SPEECH_CONFIDENCE
             return !(rms >= requiredEnvelope && isTonalSpeech)
         }

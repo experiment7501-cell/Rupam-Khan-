@@ -329,7 +329,7 @@ class JarvisFullAppForensicAuditTest {
 
     @Test
     fun audit06_liveVoiceAudioAecAndEndpointFallbackContract_verified() {
-        // Earbuds -> 24kHz USAGE_MEDIA wideband warmth; Speakerphone -> USAGE_ASSISTANT + MODE_NORMAL + VOICE_RECOGNITION hardware AEC
+        // Earbuds -> 24kHz USAGE_MEDIA wideband warmth; Speakerphone -> USAGE_MEDIA + MODE_NORMAL + VOICE_RECOGNITION hardware AEC
         val earbudsProfile = NativeAudioEngine.resolvePlaybackRouteProfile(isHeadsetConnected = true)
         assertEquals(AudioAttributes.USAGE_MEDIA, earbudsProfile.playbackUsage)
         assertEquals(AudioAttributes.CONTENT_TYPE_SPEECH, earbudsProfile.playbackContentType)
@@ -337,9 +337,9 @@ class JarvisFullAppForensicAuditTest {
         assertEquals(AudioManager.MODE_NORMAL, earbudsProfile.desiredAudioMode)
 
         val speakerProfile = NativeAudioEngine.resolvePlaybackRouteProfile(isHeadsetConnected = false)
-        assertEquals(AudioAttributes.USAGE_ASSISTANT, speakerProfile.playbackUsage)
+        assertEquals(AudioAttributes.USAGE_MEDIA, speakerProfile.playbackUsage)
         assertEquals(AudioAttributes.CONTENT_TYPE_SPEECH, speakerProfile.playbackContentType)
-        assertEquals("SPEAKER_AEC_HW_24K", speakerProfile.routeLabel)
+        assertEquals("SPEAKER_MEDIA_AEC_HW_24K", speakerProfile.routeLabel)
         assertEquals(AudioManager.MODE_NORMAL, speakerProfile.desiredAudioMode)
         assertEquals(MediaRecorder.AudioSource.VOICE_RECOGNITION, speakerProfile.preferredCaptureSource)
         assertEquals(NativeAudioEngine.HARDWARE_AEC_ECHO_LOCKOUT_MS, speakerProfile.postSpeechEchoLockoutMs)

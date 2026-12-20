@@ -195,7 +195,18 @@ object LiveCaptionSanitizer {
         }
         val prevChar = buffer[buffer.length - 1]
         val nextChar = cleanChunk[0]
-        val needsSpace = !prevChar.isWhitespace() &&
+        val nextType = Character.getType(nextChar)
+        val isCombiningOrMatra = nextType == Character.NON_SPACING_MARK.toInt() ||
+            nextType == Character.COMBINING_SPACING_MARK.toInt() ||
+            nextType == Character.ENCLOSING_MARK.toInt() ||
+            nextChar == '\u094D' || // Devanagari virama
+            nextChar == '\u09CD' || // Bengali virama
+            nextChar == '\u200C' || // ZWNJ
+            nextChar == '\u200D'    // ZWJ
+        val prevIsVirama = prevChar == '\u094D' || prevChar == '\u09CD'
+        val needsSpace = !isCombiningOrMatra &&
+            !prevIsVirama &&
+            !prevChar.isWhitespace() &&
             !nextChar.isWhitespace() &&
             prevChar != '[' &&
             prevChar != '(' &&
@@ -228,7 +239,7 @@ object LiveCaptionSanitizer {
      * Streaming delta cleaner for Gemini Live `outputTranscription` & text chunks:
      * - Drops pure acoustic/stage artifacts (`[noise]`, `<inaudible>`, `[whisper]`, etc.).
      * - Preserves raw leading/trailing token boundary whitespace instead of trimming and guessing
-     *   inter-token spaces, so subword splits join seamlessly without spurious mid-word spaces.
+     *   inter-token spaces, so subword splits and Indic combining marks join seamlessly.
      */
     fun appendCleanStreamDelta(buffer: StringBuilder, incomingRaw: String): Boolean {
         if (incomingRaw.isEmpty()) return false
@@ -250,7 +261,19 @@ object LiveCaptionSanitizer {
         }
 
         val trimmedLead = normalized.trimStart()
-        if (trimmedLead.isNotEmpty() && trimmedLead[0] in listOf(',', '.', '!', '?', ';', ':', '।')) {
+        val firstLead = trimmedLead.firstOrNull()
+        val firstLeadType = if (firstLead != null) Character.getType(firstLead) else -1
+        val startsWithCombining = firstLead != null && (
+            firstLeadType == Character.NON_SPACING_MARK.toInt() ||
+                firstLeadType == Character.COMBINING_SPACING_MARK.toInt() ||
+                firstLead == '\u094D' || firstLead == '\u09CD'
+            )
+        if (startsWithCombining) {
+            while (buffer.isNotEmpty() && buffer[buffer.length - 1].isWhitespace()) {
+                buffer.deleteCharAt(buffer.length - 1)
+            }
+            normalized = trimmedLead
+        } else if (firstLead != null && firstLead in listOf(',', '.', '!', '?', ';', ':', '।')) {
             while (buffer.isNotEmpty() && buffer[buffer.length - 1].isWhitespace()) {
                 buffer.deleteCharAt(buffer.length - 1)
             }

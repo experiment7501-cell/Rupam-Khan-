@@ -237,7 +237,7 @@ object ProactiveFollowUpMicController {
                         activePath = ProactiveMicLaunchPath.PATH_C_NOTIFICATION_TAP,
                         remainingSeconds = 0,
                         windowEndsAtMs = 0L,
-                        lastStopReason = "path_c_notification_posted",
+                        lastStopReason = "DEFERRED_OS_BG_LIMIT",
                         overlayShown = false,
                         notificationPosted = posted
                     )
@@ -245,6 +245,15 @@ object ProactiveFollowUpMicController {
                     next
                 }
             }
+        }
+    }
+
+    fun currentAutoMicDiagnosticState(): String {
+        val snap = _snapshot.value
+        return when {
+            snap.state == ProactiveFollowUpState.PROACTIVE_FOLLOWUP_LISTENING -> "AutoMic=LISTENING (${snap.remainingSeconds}s)"
+            snap.lastStopReason == "DEFERRED_OS_BG_LIMIT" -> "AutoMic=DEFERRED_OS_BG_LIMIT"
+            else -> "AutoMic=IDLE"
         }
     }
 

@@ -351,6 +351,21 @@ object LivingVaultsSoulBridge {
             put("arousal", affective.arousal.toDouble())
             put("attachment", affective.attachment.toDouble())
             put("hurt_score", affective.hurtScore.toDouble())
+            val nowMs = System.currentTimeMillis()
+            val liveMood = AffectiveNeuroEngine.deriveCurrentMood(
+                affective = affective,
+                stressOverrideActive = bond.isActualStressOverrideActiveAt(nowMs),
+                nowMillis = nowMs
+            ).displayLabel
+            put("current_mood", liveMood)
+            put("active_arcs", JSONArray(EmotionalArcDirector.getActiveArcLabels()))
+            put("afterglow", affective.activeAfterglowAt(nowMs).wireValue)
+            put("momentum", affective.momentumState.wireValue)
+            put(
+                "empathy_lock",
+                affective.dominantDrive == DominantInternalDrive.DEEP_EMPATHY ||
+                    affective.activeAfterglowAt(nowMs) == AfterglowTag.QUIET_CARE
+            )
             put("opinions", JSONArray().apply {
                 opinions.forEach { op ->
                     put(

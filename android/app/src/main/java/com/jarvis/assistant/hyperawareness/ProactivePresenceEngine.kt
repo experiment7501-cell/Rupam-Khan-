@@ -465,9 +465,20 @@ object ProactivePresenceEngine {
         patternOrChapterLine: String = "",
         vocalDeliveryCue: String = ""
     ): String {
-        val humanPhrase = humanContextPhraseOverride.trim()
+        val baseHumanPhrase = humanContextPhraseOverride.trim()
             .ifEmpty { evalCtx.humanContextPhraseOverride.trim() }
             .ifEmpty { RealLifeHabitObserver.translateContextTriggerToHumanPhrase(evalCtx.contextTrigger) }
+        val liveVisionActive = com.jarvis.assistant.vision.ScreenVisionGate.isScreenVisionStreamActive()
+        val hasVerifiedActivity = baseHumanPhrase.isNotBlank() &&
+            !baseHumanPhrase.contains("unknown", ignoreCase = true) &&
+            evalCtx.contextTrigger != CompanionContextTrigger.EXTENDED_SILENCE &&
+            evalCtx.contextTrigger != CompanionContextTrigger.SCREEN_UNLOCK_IDLE
+        val verifiedActivityTag = if (hasVerifiedActivity) "VERIFIED_SIGNAL" else "UNKNOWN"
+        val antiHallucinationGuard =
+            " [TRUTH_GROUNDING: VERIFIED_CURRENT_ACTIVITY=$verifiedActivityTag, LIVE_VISION_ACTIVE=$liveVisionActive. " +
+                "NEVER claim the user is gaming, watching, coding, or in a specific app unless explicitly verified above; " +
+                "NEVER mix saved static Lore/Interests into present-tense activity claims.]"
+        val humanPhrase = baseHumanPhrase + antiHallucinationGuard
         val resolvedCuriosityHint = curiosityAngleHint.trim()
             .ifEmpty { curiosityQueueItems.firstOrNull()?.realLifePromptAngle.orEmpty() }
         val groundedLines = candidateMemories

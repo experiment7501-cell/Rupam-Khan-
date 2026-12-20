@@ -67,8 +67,22 @@ object BackgroundSurvivalLocks {
     @Volatile
     var lastUserPresentUnlockAtMs: Long = 0L
 
+    private val startedActivityCount = java.util.concurrent.atomic.AtomicInteger(0)
+
     @Volatile
-    var isAppInForegroundProvider: () -> Boolean = { true }
+    var isAppInForegroundProvider: () -> Boolean = { startedActivityCount.get() > 0 }
+
+    fun onActivityStarted() {
+        startedActivityCount.incrementAndGet()
+    }
+
+    fun onActivityStopped(isConfigurationChange: Boolean) {
+        if (isConfigurationChange) return
+        val next = startedActivityCount.decrementAndGet()
+        if (next < 0) startedActivityCount.set(0)
+    }
+
+    fun isAppCurrentlyInForeground(): Boolean = isAppInForegroundProvider()
 
     @Volatile
     var audioFocusObserverForTesting: ((event: String) -> Unit)? = null
@@ -361,7 +375,8 @@ object BackgroundSurvivalLocks {
     fun clearForTesting(context: Context? = null) {
         clockOverrideForTesting = null
         lastUserPresentUnlockAtMs = 0L
-        isAppInForegroundProvider = { true }
+        startedActivityCount.set(0)
+        isAppInForegroundProvider = { startedActivityCount.get() > 0 }
         audioFocusObserverForTesting = null
         context?.let {
             runCatching {

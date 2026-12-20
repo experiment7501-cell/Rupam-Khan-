@@ -472,9 +472,9 @@ class JarvisEndToEndSoulAuditTest {
         assertEquals(AudioManager.MODE_NORMAL, earbuds.desiredAudioMode)
 
         val speaker = NativeAudioEngine.resolvePlaybackRouteProfile(isHeadsetConnected = false)
-        assertEquals(AudioAttributes.USAGE_ASSISTANT, speaker.playbackUsage)
+        assertEquals(AudioAttributes.USAGE_MEDIA, speaker.playbackUsage)
         assertEquals(AudioAttributes.CONTENT_TYPE_SPEECH, speaker.playbackContentType)
-        assertEquals("SPEAKER_AEC_HW_24K", speaker.routeLabel)
+        assertEquals("SPEAKER_MEDIA_AEC_HW_24K", speaker.routeLabel)
         assertEquals(AudioManager.MODE_NORMAL, speaker.desiredAudioMode)
         assertEquals(NativeAudioEngine.HARDWARE_AEC_ECHO_LOCKOUT_MS, speaker.postSpeechEchoLockoutMs)
         assertTrue(speaker.postSpeechEchoLockoutMs <= 180L)
@@ -483,7 +483,7 @@ class JarvisEndToEndSoulAuditTest {
             isHeadsetConnected = false,
             hardwareAecAttached = false
         )
-        assertEquals("SPEAKER_AEC_SW_24K", speakerSw.routeLabel)
+        assertEquals("SPEAKER_MEDIA_AEC_SW_24K", speakerSw.routeLabel)
         assertEquals(180L, speakerSw.postSpeechEchoLockoutMs)
 
         assertTrue(NativeAudioEngine.isPostSpeechEchoLockoutActive(nowMs = 1_080L, lastPlaybackEndedMs = 1_000L, isHeadsetConnected = false, lockoutMs = speaker.postSpeechEchoLockoutMs))

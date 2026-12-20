@@ -46,6 +46,15 @@ class CallAndFocusPreemptionMonitor(private val appContext: Context) {
     private var telephonyCallback: Any? = null
 
     @Volatile
+    private var onTransientLostCallback: ((reason: String) -> Unit)? = null
+
+    @Volatile
+    private var onFocusRegainedCallback: (() -> Unit)? = null
+
+    @Volatile
+    private var onDuckChangedCallback: ((ducked: Boolean) -> Unit)? = null
+
+    @Volatile
     private var focusPreemptedFlag = false
 
     fun isPreemptedNow(): Boolean {
@@ -58,8 +67,16 @@ class CallAndFocusPreemptionMonitor(private val appContext: Context) {
         return false
     }
 
-    fun start(onPreempted: (reason: String) -> Unit) {
+    fun start(
+        onPreempted: (reason: String) -> Unit,
+        onTransientFocusLost: ((reason: String) -> Unit)? = null,
+        onFocusRegained: (() -> Unit)? = null,
+        onDuckChanged: ((ducked: Boolean) -> Unit)? = null
+    ) {
         onPreemptedCallback = onPreempted
+        onTransientLostCallback = onTransientFocusLost
+        onFocusRegainedCallback = onFocusRegained
+        onDuckChangedCallback = onDuckChanged
         focusPreemptedFlag = false
         if (!monitoring.compareAndSet(false, true)) return
 
@@ -73,9 +90,15 @@ class CallAndFocusPreemptionMonitor(private val appContext: Context) {
     fun stop() {
         if (!monitoring.compareAndSet(true, false)) {
             onPreemptedCallback = null
+            onTransientLostCallback = null
+            onFocusRegainedCallback = null
+            onDuckChangedCallback = null
             return
         }
         onPreemptedCallback = null
+        onTransientLostCallback = null
+        onFocusRegainedCallback = null
+        onDuckChangedCallback = null
         focusPreemptedFlag = false
         unregisterAudioFocusWatcher()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -100,18 +123,43 @@ class CallAndFocusPreemptionMonitor(private val appContext: Context) {
         val am = audioManager ?: return
         val listener = AudioManager.OnAudioFocusChangeListener { focusChange ->
             when (focusChange) {
-                AudioManager.AUDIOFOCUS_LOSS,
-                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> handlePreemption("audio_focus_lost_$focusChange")
-                AudioManager.AUDIOFOCUS_GAIN -> focusPreemptedFlag = false
+                AudioManager.AUDIOFOCUS_LOSS -> {
+                    onDuckChangedCallback?.invoke(false)
+                    handlePreemption("audio_focus_permanent_loss")
+                }
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                    focusPreemptedFlag = true
+                    onDuckChangedCallback?.invoke(false)
+                    val cb = onTransientLostCallback
+                    if (cb != null) {
+                        JarvisPipelineDiagnostics.recordError("CallAndFocusPreemption", "Transient focus loss (paused)")
+                        cb.invoke("audio_focus_transient_loss")
+                    } else {
+                        handlePreemption("audio_focus_lost_$focusChange")
+                    }
+                }
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                    onDuckChangedCallback?.invoke(true)
+                }
+                AudioManager.AUDIOFOCUS_GAIN -> {
+                    val wasPreempted = focusPreemptedFlag
+                    focusPreemptedFlag = false
+                    onDuckChangedCallback?.invoke(false)
+                    if (wasPreempted) {
+                        onFocusRegainedCallback?.invoke()
+                    }
+                }
             }
         }
         legacyFocusListener = listener
         runCatching {
+            val useCallUsage = NativeAudioEngine.isHardwareCallAecModeEnabled(appContext)
+            val usage = if (useCallUsage) AudioAttributes.USAGE_VOICE_COMMUNICATION else AudioAttributes.USAGE_MEDIA
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
                     .setAudioAttributes(
                         AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                            .setUsage(usage)
                             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                             .build()
                     )
@@ -124,9 +172,11 @@ class CallAndFocusPreemptionMonitor(private val appContext: Context) {
                 }
             } else {
                 @Suppress("DEPRECATION")
+                val stream = if (useCallUsage) AudioManager.STREAM_VOICE_CALL else AudioManager.STREAM_MUSIC
+                @Suppress("DEPRECATION")
                 val grant = am.requestAudioFocus(
                     listener,
-                    AudioManager.STREAM_VOICE_CALL,
+                    stream,
                     AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
                 )
                 if (grant == AudioManager.AUDIOFOCUS_REQUEST_FAILED) {

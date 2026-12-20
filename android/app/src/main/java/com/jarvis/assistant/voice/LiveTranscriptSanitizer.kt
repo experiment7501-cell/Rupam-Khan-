@@ -97,9 +97,19 @@ object LiveTranscriptSanitizer {
             }
         }
         if (letterCount == 0) return false
-        return disallowedLetterCount == letterCount ||
+        if (disallowedLetterCount == letterCount ||
             (disallowedLetterCount.toFloat() / letterCount.toFloat()) >= 0.75f
+        ) {
+            return true
+        }
+        // Catch tiny ASR echo hallucinations containing Turkish/non-Indic diacritics (e.g., "sektörü ya")
+        if (trimmed.length <= 24 && FOREIGN_ECHO_GIBBERISH_REGEX.containsMatchIn(trimmed)) {
+            return true
+        }
+        return false
     }
+
+    private val FOREIGN_ECHO_GIBBERISH_REGEX = Regex("[ğşıİöüçĞŞİÖÜÇ]|\\bsektör\\w*\\b", RegexOption.IGNORE_CASE)
 
     fun sanitize(raw: String, isUserInput: Boolean = false): SanitizedTranscriptResult {
         return sanitizeInternal(raw = raw, isUserInput = isUserInput, preserveChunkEdges = false)

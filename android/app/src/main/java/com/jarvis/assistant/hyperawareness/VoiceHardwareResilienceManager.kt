@@ -25,6 +25,7 @@ import kotlin.math.min
 
 data class AcousticHardwareStatus(
     val aecAvailable: Boolean = false,
+    val hardwareAecAttached: Boolean = false,
     val nsAvailable: Boolean = false,
     val agcAvailable: Boolean = false,
     val isHeadsetOrBluetoothRouted: Boolean = false,
@@ -169,9 +170,13 @@ object VoiceHardwareResilienceManager {
             }
         }.getOrDefault(false)
 
+        val liveAecAttached = runCatching {
+            JarvisPipelineDiagnostics.lastTurnSnapshot.value.hardwareAecAttached
+        }.getOrDefault(false)
         val status = synchronized(lock) {
             _hardwareStatus.value.copy(
                 aecAvailable = runCatching { AcousticEchoCanceler.isAvailable() }.getOrDefault(false),
+                hardwareAecAttached = liveAecAttached,
                 nsAvailable = runCatching { NoiseSuppressor.isAvailable() }.getOrDefault(false),
                 agcAvailable = runCatching { AutomaticGainControl.isAvailable() }.getOrDefault(false),
                 isHeadsetOrBluetoothRouted = headset,

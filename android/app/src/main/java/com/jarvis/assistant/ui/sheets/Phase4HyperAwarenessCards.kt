@@ -867,7 +867,10 @@ fun Phase4DeviceArbitratorTelemetryCard(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            TelemetryStatusChip("AEC", hardwareStatus.aecAvailable)
+            TelemetryStatusChip(
+                label = if (hardwareStatus.hardwareAecAttached) "AEC=HW" else "AEC=SW",
+                active = hardwareStatus.hardwareAecAttached
+            )
             TelemetryStatusChip("NS", hardwareStatus.nsAvailable)
             TelemetryStatusChip("AGC", hardwareStatus.agcAvailable)
             TelemetryStatusChip(
