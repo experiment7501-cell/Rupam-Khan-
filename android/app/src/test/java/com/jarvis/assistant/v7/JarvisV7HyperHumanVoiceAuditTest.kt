@@ -90,6 +90,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.random.Random
 
 /**
@@ -336,14 +337,13 @@ class JarvisV7HyperHumanVoiceAuditTest {
         val whisperReceivedLatch = CountDownLatch(1)
         val serverClosedLatch = CountDownLatch(1)
         val serverSockets = CopyOnWriteArrayList<WebSocket>()
-        @Volatile
-        var serverSocket: WebSocket? = null
+        val serverSocketRef = AtomicReference<WebSocket?>(null)
 
         server.enqueue(
             MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     serverSockets.add(webSocket)
-                    serverSocket = webSocket
+                    serverSocketRef.set(webSocket)
                 }
 
                 override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -400,7 +400,7 @@ class JarvisV7HyperHumanVoiceAuditTest {
 
             // Simulate Gemini speaking via audio inlineData frame -> isModelSpeaking == true
             val b64Audio = Base64.encodeToString(ByteArray(320) { 0x11 }, Base64.NO_WRAP)
-            serverSocket!!.send(
+            serverSocketRef.get()!!.send(
                 """{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"$b64Audio"}}]}}}"""
             )
             val waitSpeak = System.currentTimeMillis() + 3_000L
@@ -420,7 +420,7 @@ class JarvisV7HyperHumanVoiceAuditTest {
             assertEquals(0, clientPayloads.size)
 
             // Once turnComplete arrives, isModelSpeaking becomes false and boundary whisper dispatches cleanly
-            serverSocket!!.send("""{"serverContent":{"turnComplete":true,"outputTranscription":{"text":"Haan bolo."}}}""")
+            serverSocketRef.get()!!.send("""{"serverContent":{"turnComplete":true,"outputTranscription":{"text":"Haan bolo."}}}""")
             assertTrue(turnCompleteLatch.await(5, TimeUnit.SECONDS))
             val waitSilent = System.currentTimeMillis() + 2_000L
             while (client.isModelSpeaking && System.currentTimeMillis() < waitSilent) {
