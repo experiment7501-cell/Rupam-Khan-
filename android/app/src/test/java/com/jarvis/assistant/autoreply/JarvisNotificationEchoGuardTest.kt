@@ -462,7 +462,10 @@ class JarvisNotificationEchoGuardTest {
     fun monitoredMessagingApps_defaultToOptInEmptySetAndQuietHoursWrap() {
         val cfg = UserPersonalizationConfig()
         assertTrue(cfg.whitelistedPackages.isEmpty())
-        assertEquals(17, UserPersonalizationConfig.MONITORED_MESSAGING_APP_CATALOG.size)
+        assertEquals(19, UserPersonalizationConfig.MONITORED_MESSAGING_APP_CATALOG.size)
+        val catalogPackages = UserPersonalizationConfig.MONITORED_MESSAGING_APP_CATALOG.map { it.packageName }.toSet()
+        assertTrue(catalogPackages.contains("com.android.mms"))
+        assertTrue(catalogPackages.contains("com.motorola.messaging"))
 
         val quietCfg = cfg.copy(quietHoursEnabled = true, quietHoursStartHour = 23, quietHoursEndHour = 7)
         assertTrue(quietCfg.isWithinQuietHours(23))
