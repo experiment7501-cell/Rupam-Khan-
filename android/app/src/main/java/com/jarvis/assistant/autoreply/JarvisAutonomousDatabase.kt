@@ -344,6 +344,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         configureConnectionPragmas(db, allowTransactionForPrimary = true)
         if (!db.isReadOnly) {
             ensureSupplementalPhase3SchemaLocked(db)
+            ensureDurableEvictedTurnsTableLocked(db)
         }
     }
 
@@ -354,6 +355,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         ensureSharedSlangSchemaColumns(db)
         ensureFriendlyBetsV22SchemaColumns(db)
         ensureLayer7V23SchemaColumns(db)
+        ensureDurableEvictedTurnsTableLocked(db)
         ensureAllIndexes(db)
         supplementalSchemaEnsured = true
     }
@@ -381,6 +383,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         ensureSharedSlangSchemaColumns(db)
         ensureFriendlyBetsV22SchemaColumns(db)
         ensureLayer7V23SchemaColumns(db)
+        ensureDurableEvictedTurnsTableLocked(db)
         backfillLegacyHistoryColumns(db)
         backfillLegacyFollowUpColumns(db)
         ensureAllIndexes(db)
@@ -781,6 +784,19 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
                 period_label_enc TEXT NOT NULL,
                 evolution_summary_enc TEXT NOT NULL,
                 created_at_ms INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_DURABLE_EVICTED_TURNS (
+                turn_id TEXT PRIMARY KEY,
+                surface TEXT NOT NULL,
+                role TEXT NOT NULL,
+                text_enc TEXT NOT NULL,
+                timestamp_ms INTEGER NOT NULL,
+                rolled_up INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent()
         )
@@ -1233,6 +1249,23 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     @Volatile
     private var supplementalSchemaEnsured = false
 
+    internal fun ensureDurableEvictedTurnsTableLocked(db: SQLiteDatabase) {
+        if (db.isReadOnly) return
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_DURABLE_EVICTED_TURNS (
+                turn_id TEXT PRIMARY KEY,
+                surface TEXT NOT NULL,
+                role TEXT NOT NULL,
+                text_enc TEXT NOT NULL,
+                timestamp_ms INTEGER NOT NULL,
+                rolled_up INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_evicted_turns_pending ON $TABLE_DURABLE_EVICTED_TURNS(rolled_up, timestamp_ms ASC)")
+    }
+
     internal fun ensureSupplementalPhase3SchemaLocked(db: SQLiteDatabase) {
         if (supplementalSchemaEnsured || db.isReadOnly) return
         createCoreTablesIfMissing(db)
@@ -1241,6 +1274,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         ensureSharedSlangSchemaColumns(db)
         ensureFriendlyBetsV22SchemaColumns(db)
         ensureLayer7V23SchemaColumns(db)
+        ensureDurableEvictedTurnsTableLocked(db)
         backfillLegacyFollowUpColumns(db)
         runCatching {
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_follow_ups_open_ts ON $TABLE_PENDING_FOLLOW_UPS(resolved, created_at_ms DESC)")
@@ -1266,18 +1300,6 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_OPINIONS_CONVICTION ON $TABLE_COMPANION_OPINIONS_VAULT(conviction_score DESC, last_debated_at_ms ASC)")
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_PARKED_THREADS_ACTIVE ON $TABLE_PARKED_CONVERSATION_THREADS(resumed, expires_at_ms DESC)")
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_FRIENDSHIP_CHAPTERS_TS ON $TABLE_FRIENDSHIP_CHAPTERS(created_at_ms DESC)")
-            db.execSQL(
-                """
-                CREATE TABLE IF NOT EXISTS $TABLE_DURABLE_EVICTED_TURNS (
-                    turn_id TEXT PRIMARY KEY,
-                    surface TEXT NOT NULL,
-                    role TEXT NOT NULL,
-                    text_enc TEXT NOT NULL,
-                    timestamp_ms INTEGER NOT NULL,
-                    rolled_up INTEGER NOT NULL DEFAULT 0
-                )
-                """.trimIndent()
-            )
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_evicted_turns_pending ON $TABLE_DURABLE_EVICTED_TURNS(rolled_up, timestamp_ms ASC)")
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_PC_SKILLS_KEY ON $TABLE_PC_LEARNED_SKILLS(normalized_key, last_used_at_ms DESC)")
             db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_PC_AUDIT_TS ON $TABLE_PC_ACTION_AUDIT_LOG(created_at_ms DESC)")
@@ -1392,6 +1414,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_OPINIONS_CONVICTION ON $TABLE_COMPANION_OPINIONS_VAULT(conviction_score DESC, last_debated_at_ms ASC)")
         db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_PARKED_THREADS_ACTIVE ON $TABLE_PARKED_CONVERSATION_THREADS(resumed, expires_at_ms DESC)")
         db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_FRIENDSHIP_CHAPTERS_TS ON $TABLE_FRIENDSHIP_CHAPTERS(created_at_ms DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_evicted_turns_pending ON $TABLE_DURABLE_EVICTED_TURNS(rolled_up, timestamp_ms ASC)")
         db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_PC_SKILLS_KEY ON $TABLE_PC_LEARNED_SKILLS(normalized_key, last_used_at_ms DESC)")
         db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_PC_AUDIT_TS ON $TABLE_PC_ACTION_AUDIT_LOG(created_at_ms DESC)")
         db.execSQL("CREATE INDEX IF NOT EXISTS $IDX_PC_AUDIT_CAP ON $TABLE_PC_ACTION_AUDIT_LOG(capability_id, outcome_status)")
@@ -1532,6 +1555,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             Log.e(TAG, "Table-level recovery failed; recreating isolated auto-reply DB file only", tableErr)
             return try {
                 runCatching { close() }
+                supplementalSchemaEnsured = false
                 val dbFile = appContext.getDatabasePath(DB_NAME)
                 val deleted = appContext.deleteDatabase(DB_NAME)
                 if (!deleted && dbFile.exists()) {
@@ -1544,6 +1568,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
                 val freshDb = writableDatabase
                 createCoreTablesIfMissing(freshDb)
                 ensureHistorySchemaColumns(freshDb)
+                ensureDurableEvictedTurnsTableLocked(freshDb)
                 ensureAllIndexes(freshDb)
                 if (!keepSimulatedFailureAfterRepair) {
                     simulatedHistoryReadFailure = null
@@ -1572,6 +1597,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     @Synchronized
     fun clearAllData() {
         ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        ensureDurableEvictedTurnsTableLocked(writableDatabase)
         writableDatabase.beginTransaction()
         try {
             writableDatabase.delete(TABLE_AUTO_REPLY_HISTORY, null, null)
@@ -1600,6 +1626,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             writableDatabase.delete(TABLE_PARKED_CONVERSATION_THREADS, null, null)
             writableDatabase.delete(TABLE_PERSONALITY_CALIBRATION_WEIGHTS, null, null)
             writableDatabase.delete(TABLE_FRIENDSHIP_CHAPTERS, null, null)
+            writableDatabase.delete(TABLE_DURABLE_EVICTED_TURNS, null, null)
             writableDatabase.delete(TABLE_PC_LEARNED_SKILLS, null, null)
             writableDatabase.delete(TABLE_PC_ACTION_AUDIT_LOG, null, null)
             writableDatabase.delete(TABLE_PC_TUNNEL_CREDENTIALS, null, null)
@@ -5345,6 +5372,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     @Synchronized
     fun enqueueDurableEvictedTurn(turn: UnifiedDialogueTurn) {
         ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        ensureDurableEvictedTurnsTableLocked(writableDatabase)
         val cleanId = turn.turnId.trim()
         val cleanText = turn.text.trim().take(320)
         if (cleanId.isEmpty() || cleanText.isEmpty()) return
@@ -5362,6 +5390,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     @Synchronized
     fun getPendingEvictedTurns(limit: Int = 30): List<UnifiedDialogueTurn> {
         ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        ensureDurableEvictedTurnsTableLocked(writableDatabase)
         val out = mutableListOf<UnifiedDialogueTurn>()
         readableDatabase.rawQuery(
             "SELECT turn_id, surface, role, text_enc, timestamp_ms FROM $TABLE_DURABLE_EVICTED_TURNS WHERE rolled_up = 0 ORDER BY timestamp_ms ASC LIMIT ?",
@@ -5391,6 +5420,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     @Synchronized
     fun getPendingEvictedTurnsCount(): Int {
         ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        ensureDurableEvictedTurnsTableLocked(writableDatabase)
         readableDatabase.rawQuery(
             "SELECT COUNT(*) FROM $TABLE_DURABLE_EVICTED_TURNS WHERE rolled_up = 0",
             null
@@ -5403,6 +5433,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     fun markEvictedTurnsRolledUp(turnIds: List<String>) {
         if (turnIds.isEmpty()) return
         ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        ensureDurableEvictedTurnsTableLocked(writableDatabase)
         val db = writableDatabase
         db.beginTransaction()
         try {
@@ -5533,6 +5564,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     @Synchronized
     fun clearAllV5Tables(preserveIdentityManifest: Boolean = true): Int {
         ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        ensureDurableEvictedTurnsTableLocked(writableDatabase)
         var total = 0
         writableDatabase.beginTransaction()
         try {
