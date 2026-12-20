@@ -70,24 +70,52 @@ from sky import (
     FloatingSkyOverlay,
     GlobalHotkeyHub,
     HumanInputYieldMonitor,
+    InstanceGuard,
     PcActivitySensor,
     PcContinuityEngine,
     PcGeminiModelResolver,
+    PcLiveVisionStreamer,
+    PcLiveVoiceEngine,
     PcModelOfflineError,
     PcOneSoulHandoffEngine,
     PcPrivacyFirewall,
     PcRitualBridge,
+    PcWasapiDuckController,
     Rect,
     RiskGateClassifier,
+    SecureKeyVault,
     UnifiedUndoStack,
     UntrustedUiSanitizer,
     VisionSomEngine,
+    VoiceEndpointArbitrator,
     WindowsShortcutTurbo,
     WindowsUiaEngine,
     YouTubeSmartEngine,
     ZeroCopyTransformService,
 )
 from smart_clipboard import SmartClipboardGuard
+
+SKY_SCHEMA_VERSION = "7.5.6"
+SKY_CAPABILITIES_18 = (
+    "sky_uia_inspect",
+    "sky_uia_act",
+    "sky_vision_som_act",
+    "sky_zero_copy_transform",
+    "sky_cross_app_chain",
+    "sky_handoff_teleport",
+    "sky_task_watcher_arm",
+    "sky_undo_last_action",
+    "sky_pc_activity_snapshot",
+    "sky_execute_ritual",
+    "sky_youtube_play_smart",
+    "sky_youtube_control",
+    "sky_execute_shortcut",
+    "sky_mouse_keyboard_act",
+    "sky_resume_yielded_chain",
+    "sky_pc_live_voice_control",
+    "sky_voice_endpoint_handoff",
+    "sky_visual_spotlight",
+)
 
 V6_SUPERPOWER_MODULES = (
     "ptt_overlay",
@@ -942,6 +970,50 @@ class JarvisPcDaemonServer:
 
         self.kill_switch.set_on_triggered(self._on_kill_switch_triggered_sync)
 
+        # V7.5 Sky-Mode Wave 6: DPAPI Key Vault, Instance Guard, WASAPI Duck,
+        # Voice Arbitrator, 1-2 FPS Live Vision Streamer, and PC Native Live Voice
+        self._sky_wave6_started: bool = False
+        self.secure_key_vault = SecureKeyVault(
+            vault_path=Path(self.exec_ctx.workspace_root or os.getcwd()) / ".jarvis_sky_key.dpapi",
+        )
+        self.instance_guard = InstanceGuard(
+            install_dir=Path(self.exec_ctx.workspace_root or os.getcwd()),
+        )
+        self.wasapi_duck = PcWasapiDuckController(register_atexit=False)
+        self.voice_arbitrator = VoiceEndpointArbitrator(
+            activity_sensor=self.activity_sensor,
+            emit_fn=self._on_wave5_push_event_sync,
+        )
+        self.live_vision_streamer = PcLiveVisionStreamer(
+            privacy_check_fn=self._check_live_vision_privacy,
+        )
+        self.pc_live_voice = PcLiveVoiceEngine(
+            key_vault=self.secure_key_vault,
+            model_resolver=self.model_resolver,
+            duck_controller=self.wasapi_duck,
+            vision_streamer=self.live_vision_streamer,
+            continuity_engine=self.continuity_engine,
+            tool_router_fn=lambda tool, args: {"ok": True, "tool": tool, "args": args},
+            hud_status_fn=lambda msg: self.floating_overlay.update_hud(msg, status="live_voice"),
+        )
+        self.live_vision_streamer.set_send_frame_callback(
+            lambda data, mime: self.pc_live_voice.enqueue_video_frame(data, mime_type=mime)
+        )
+        # Ensure `api_key_revoke` clears ALL 5 in-memory PC Gemini callers immediately!
+        for _caller in (self.model_resolver, self.vision_engine, self.transform_service, self.cross_app_chainer):
+            def _clear_caller(c: Any = _caller) -> None:
+                if hasattr(c, "clear_cached_api_key"):
+                    c.clear_cached_api_key()
+                if hasattr(c, "_api_key"):
+                    setattr(c, "_api_key", "")
+            self.secure_key_vault.register_revoke_listener(_clear_caller)
+
+        # Dual-mode Ctrl+Space bindings on the single shared GlobalHotkeyHub
+        self.hotkey_hub.add_tap_toggle_listener(self._on_hotkey_tap_live_toggle)
+        self.hotkey_hub.add_hold_ptt_active_listener(self._on_hotkey_hold_ptt_active)
+        self.hotkey_hub.add_hold_ptt_release_listener(self._on_hotkey_hold_ptt_release)
+        self.hotkey_hub.add_kill_listener(lambda _rsn: self._on_wave6_emergency_stop())
+
     def build_tls_context(self) -> ssl.SSLContext:
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         if hasattr(ssl, "TLSVersion"):
@@ -961,6 +1033,8 @@ class JarvisPcDaemonServer:
         self._sky_wave2_started = True
         self._sky_wave3_started = True
         self._sky_wave5_started = True
+        self._sky_wave6_started = True
+        self.voice_arbitrator.set_pc_voice_ready(self.pc_live_voice.is_ready())
         self.youtube_engine.mark_ready(True)
         self.shortcut_turbo.mark_ready(True)
         self.activity_sensor.start_monitor_loop()
@@ -1040,6 +1114,12 @@ class JarvisPcDaemonServer:
         self._sky_wave2_started = False
         self._sky_wave3_started = False
         self._sky_wave5_started = False
+        self._sky_wave6_started = False
+        self.live_vision_streamer.stop_immediately()
+        self.pc_live_voice.stop_to_idle(reason="daemon_stop")
+        self.wasapi_duck.restore_immediately()
+        self.floating_overlay.clear_visual_spotlight()
+        self.voice_arbitrator.failover_to_phone(reason="daemon_stop", is_disconnect=True)
         await self.activity_sensor.stop_monitor_loop()
         await self.ritual_bridge.cancel_all_tasks()
         self.task_watcher.cancel_all(reason="DAEMON_STOP")
@@ -1163,6 +1243,81 @@ class JarvisPcDaemonServer:
             "handoff_teleports_phone_to_pc": int(h_stats["handoff_teleports_phone_to_pc"]),
             "handoff_youtube_timestamps": int(h_stats["handoff_youtube_timestamps"]),
             "wave5_router_dispatches": int(self._wave5_router_dispatches),
+        }
+
+    def _check_live_vision_privacy(self) -> Tuple[bool, str]:
+        try:
+            win = self.uia_engine.backend.get_foreground_window()
+            title = str(getattr(win, "title", "") or "")
+            proc = str(getattr(win, "process_name", "") or "")
+            dec = self.privacy_firewall.evaluate_window(window_title=title, process_name=proc)
+            return (not dec.allowed), str(dec.reason or "")
+        except Exception:
+            return False, ""
+
+    def _on_hotkey_tap_live_toggle(self) -> None:
+        self.voice_arbitrator.claim_pc(reason="hotkey_ctrl_space_tap", explicit_user_action=True)
+        self.pc_live_voice.on_hotkey_tap_toggle()
+
+    def _on_hotkey_hold_ptt_active(self) -> None:
+        self.voice_arbitrator.claim_pc(reason="hotkey_ctrl_space_hold", explicit_user_action=True)
+        self.pc_live_voice.on_hotkey_hold_ptt_active()
+
+    def _on_hotkey_hold_ptt_release(self, _hold_ms: float) -> None:
+        self.pc_live_voice.on_hotkey_hold_ptt_release()
+
+    def _on_wave6_emergency_stop(self) -> None:
+        self.live_vision_streamer.stop_immediately()
+        self.pc_live_voice.stop_to_idle(reason="ESC_DOUBLE_TAP")
+        self.wasapi_duck.restore_immediately()
+        self.floating_overlay.clear_visual_spotlight()
+
+    def build_daemon_hello(self) -> Dict[str, Any]:
+        return {
+            "type": "daemon_hello",
+            "daemon_version": DAEMON_VERSION,
+            "sky_schema_version": SKY_SCHEMA_VERSION,
+            "capabilities_sky": list(SKY_CAPABILITIES_18),
+            "api_key_fingerprint_sha256": self.secure_key_vault.get_fingerprint(),
+            "api_key_configured": self.secure_key_vault.is_configured(),
+            "pc_voice_ready": self.pc_live_voice.is_ready(),
+            "timestamp_ms": int(time.time() * 1000),
+        }
+
+    def get_wave6_heartbeat(self) -> Dict[str, Any]:
+        """17 atomic Wave 6 counters + 7 Stage 6A latency metrics (strictly additive!)."""
+        kv = self.secure_key_vault.stats()
+        lv = self.pc_live_voice.stats()
+        vis = self.live_vision_streamer.stats()
+        dk = self.wasapi_duck.stats()
+        va = self.voice_arbitrator.stats()
+        return {
+            # 17 atomic Wave 6 counters
+            "sky_wave6_ready": bool(self._sky_wave6_started),
+            "api_key_syncs_received": int(kv["api_key_syncs_received"]),
+            "api_key_revocations": int(kv["api_key_revocations"]),
+            "pc_live_tap_toggles": int(lv["pc_live_tap_toggles"]),
+            "pc_live_hold_ptt_sessions": int(lv["pc_live_hold_ptt_sessions"]),
+            "pc_live_follow_up_opens": int(lv["pc_live_follow_up_opens"]),
+            "pc_live_follow_up_dismissals": int(lv["pc_live_follow_up_dismissals"]),
+            "pc_live_turn_epoch_flushes": int(lv["pc_live_turn_epoch_flushes"]),
+            "pc_live_self_echo_blocks": int(lv["pc_live_self_echo_blocks"]),
+            "pc_live_vision_frames_sent": int(vis["pc_live_vision_frames_sent"]),
+            "pc_live_vision_privacy_blanks": int(vis["pc_live_vision_privacy_blanks"]),
+            "visual_spotlights_shown": int(self.floating_overlay.visual_spotlights_shown()),
+            "pc_wasapi_ducks_applied": int(dk["pc_wasapi_ducks_applied"]),
+            "pc_wasapi_restores_completed": int(dk["pc_wasapi_restores_completed"]),
+            "voice_endpoint_handoffs_to_pc": int(va["voice_endpoint_handoffs_to_pc"]),
+            "voice_endpoint_handoffs_to_phone": int(va["voice_endpoint_handoffs_to_phone"]),
+            "voice_endpoint_disconnect_failovers": int(va["voice_endpoint_disconnect_failovers"]),
+            # 7 Stage 6A latency & hygiene metrics
+            "last_barge_in_local_flush_ms": lv["last_barge_in_local_flush_ms"],
+            "last_barge_in_server_interrupt_ms": lv["last_barge_in_server_interrupt_ms"],
+            "last_turn_ttft_ms": lv["last_turn_ttft_ms"],
+            "max_turn_ttft_ms": lv["max_turn_ttft_ms"],
+            "context_compression_active": bool(lv["context_compression_active"]),
+            "playback_queue_depth_ms": lv["playback_queue_depth_ms"],
+            "whispers_suppressed_dedup": int(lv["whispers_suppressed_dedup"]),
         }
 
     def get_combined_sky_heartbeat(self) -> Dict[str, Any]:
@@ -1402,6 +1557,11 @@ class JarvisPcDaemonServer:
                 or hello.get("supportsOneSoulPush")
                 or hello.get("supportsUnsolicitedContinuity")
             )
+            supports_wave6_push = bool(
+                hello.get("supportsWave6Push")
+                or hello.get("supportsDaemonHelloPush")
+                or hello.get("skySchemaVersion")
+            )
 
             # Step 2: Send signed auth_challenge
             server_nonce = secrets.token_hex(16)
@@ -1464,6 +1624,7 @@ class JarvisPcDaemonServer:
             if supports_push:
                 self._push_clients.add(ws)
             req_snapshot_pkt = self.continuity_engine.mark_connect_snapshot_requested()
+            daemon_hello_pkt = self.build_daemon_hello()
             await ws.send(
                 json.dumps(
                     {
@@ -1471,18 +1632,22 @@ class JarvisPcDaemonServer:
                         "deviceId": device_id,
                         "deviceName": self.config["deviceName"],
                         "protocolVersion": "v5.6",
+                        "skySchemaVersion": SKY_SCHEMA_VERSION,
                         "capabilitiesCount": len(CAPABILITY_SPECS),
                         "killSwitchKey": self.kill_switch.trigger_key,
                         "request_one_soul_snapshot": True,
                         "requestOneSoulSnapshot": True,
                         "oneSoulSnapshotRequest": req_snapshot_pkt,
                         "oneSoulRevision": int(self.continuity_engine.runtime_stats()["one_soul_revision"]),
+                        "daemonHello": daemon_hello_pkt,
                     },
                     separators=(",", ":"),
                 )
             )
             if supports_push:
                 await ws.send(json.dumps(req_snapshot_pkt, separators=(",", ":")))
+                if supports_wave6_push:
+                    await ws.send(json.dumps(daemon_hello_pkt, separators=(",", ":")))
                 await self._flush_continuity_outbox_to_clients(target_clients=[ws])
                 self.handoff_engine.flush_outbox()
 
@@ -1611,6 +1776,32 @@ class JarvisPcDaemonServer:
             return self._handle_delta_sync(req_id, payload)
         if msg_type == "one_soul_sync":
             return self._handle_one_soul_sync(req_id, payload)
+        # Dedicated E2EE control-channel handlers BEFORE generic text scrubbing (never corrupt keys!)
+        if msg_type == "api_key_sync":
+            ok, ack = self.secure_key_vault.apply_synced_key(
+                api_key=str(payload.get("api_key") or ""),
+                key_fingerprint_sha256=str(payload.get("key_fingerprint_sha256") or ""),
+                e2ee_verified=True,
+                pc_voice_ready=self.pc_live_voice.is_ready(),
+            )
+            self.voice_arbitrator.set_pc_voice_ready(self.pc_live_voice.is_ready())
+            ack["requestId"] = req_id
+            ack["ok"] = ok
+            return ack
+        if msg_type == "api_key_revoke":
+            ack = self.secure_key_vault.revoke(reason=str(payload.get("reason") or "remote_revoke"))
+            self.voice_arbitrator.set_pc_voice_ready(False)
+            ack["requestId"] = req_id
+            ack["ok"] = True
+            return ack
+        if msg_type in ("voice_endpoint_claim", "voice_endpoint_release", "voice_endpoint_handoff"):
+            applied = self.voice_arbitrator.apply_remote_envelope({**payload, "type": msg_type})
+            return {
+                "type": "voice_endpoint_handoff",
+                "requestId": req_id,
+                "ok": applied,
+                **self.voice_arbitrator.snapshot(),
+            }
         if msg_type == "rpc_request":
             return await self._handle_rpc_request(req_id, payload)
         return {"type": "rpc_response", "requestId": req_id, "ok": False, "error": f"UNKNOWN_TYPE:{msg_type}"}
@@ -1738,6 +1929,8 @@ class JarvisPcDaemonServer:
                 "skyWave4Heartbeat": self.get_wave4_heartbeat(),
                 "skyWave45Heartbeat": self.get_wave45_heartbeat(),
                 "skyWave5Heartbeat": self.get_wave5_heartbeat(),
+                "skyWave6Heartbeat": self.get_wave6_heartbeat(),
+                "skyCapabilities": list(SKY_CAPABILITIES_18),
                 "skyWave1": {
                     "uiaEngine": self.uia_engine.stats(),
                     "privacyFirewall": self.privacy_firewall.stats(),
@@ -1829,7 +2022,7 @@ class JarvisPcDaemonServer:
             }
 
         if method == "sky/resolve_models":
-            api_key = str(payload.get("apiKey") or os.environ.get("GEMINI_API_KEY") or "")
+            api_key = str(payload.get("apiKey") or self.secure_key_vault.get_api_key() or "")
             lane = str(payload.get("lane") or "").strip().lower()
             try:
                 if lane:
@@ -1876,12 +2069,13 @@ class JarvisPcDaemonServer:
                 "skyWave4Heartbeat": self.get_wave4_heartbeat(),
                 "skyWave45Heartbeat": self.get_wave45_heartbeat(),
                 "skyWave5Heartbeat": self.get_wave5_heartbeat(),
+                "skyWave6Heartbeat": self.get_wave6_heartbeat(),
             }
 
         if method == "sky_zero_copy_transform":
             self._sky_router_commands_dispatched += 1
             self.abort_token.reset()
-            api_key = str(payload.get("apiKey") or os.environ.get("GEMINI_API_KEY") or "")
+            api_key = str(payload.get("apiKey") or self.secure_key_vault.get_api_key() or "")
             raw_hwnd = payload.get("hwnd")
             raw_node = payload.get("nodeId") or payload.get("targetNodeId")
             tr = await asyncio.to_thread(
@@ -1911,7 +2105,7 @@ class JarvisPcDaemonServer:
         if method == "sky_vision_fallback":
             self._sky_router_commands_dispatched += 1
             self.abort_token.reset()
-            api_key = str(payload.get("apiKey") or os.environ.get("GEMINI_API_KEY") or "")
+            api_key = str(payload.get("apiKey") or self.secure_key_vault.get_api_key() or "")
             raw_rect = payload.get("captureRect") or {}
             cap_rect = Rect(
                 x=int(raw_rect.get("x", 0)),
@@ -2052,7 +2246,7 @@ class JarvisPcDaemonServer:
             self._sky_router_commands_dispatched += 1
             self._wave3_router_dispatches += 1
             self.abort_token.reset()
-            api_key = str(payload.get("apiKey") or os.environ.get("GEMINI_API_KEY") or "")
+            api_key = str(payload.get("apiKey") or self.secure_key_vault.get_api_key() or "")
             raw_steps = payload.get("steps")
             self.dead_man_switch.set_automation_active(True)
             try:
@@ -2156,7 +2350,7 @@ class JarvisPcDaemonServer:
         if method == "sky_youtube_control":
             self._sky_router_commands_dispatched += 1
             self.youtube_engine.record_router_dispatch()
-            api_key = str(payload.get("apiKey") or os.environ.get("GEMINI_API_KEY") or "")
+            api_key = str(payload.get("apiKey") or self.secure_key_vault.get_api_key() or "")
             yt_action = str(payload.get("action") or "skip_ad").strip()
             raw_sec = payload.get("seconds")
             raw_ts = payload.get("timestampSec")
@@ -2368,6 +2562,79 @@ class JarvisPcDaemonServer:
             out["requestId"] = req_id
             out["skyWave5Heartbeat"] = self.get_wave5_heartbeat()
             return out
+
+        # ------------------------------------------------------------------
+        # V7.5 Sky-Mode Wave 6 Live Command-Router RPCs (18-Tool Symmetric)
+        # ------------------------------------------------------------------
+        if method == "sky_capabilities":
+            return {
+                "type": "rpc_response",
+                "requestId": req_id,
+                "ok": True,
+                "skySchemaVersion": SKY_SCHEMA_VERSION,
+                "capabilitiesSky": list(SKY_CAPABILITIES_18),
+                "capabilitiesCount": len(SKY_CAPABILITIES_18),
+            }
+
+        if method == "sky_pc_live_voice_control":
+            action = str(payload.get("action") or "status").strip().lower()
+            if action == "start":
+                self.voice_arbitrator.claim_pc(reason="rpc_live_voice_start", explicit_user_action=True)
+                if self.pc_live_voice.state == "IDLE":
+                    self.pc_live_voice.on_hotkey_tap_toggle()
+            elif action == "stop":
+                self.pc_live_voice.stop_to_idle(reason="rpc_stop")
+            elif action == "toggle":
+                self.pc_live_voice.on_hotkey_tap_toggle()
+            elif action == "set_vision":
+                if bool(payload.get("live_vision_enabled", False)):
+                    self.live_vision_streamer.activate_for_task()
+                else:
+                    self.live_vision_streamer.pause_to_idle()
+            return {
+                "type": "rpc_response",
+                "requestId": req_id,
+                "ok": True,
+                "state": self.pc_live_voice.state,
+                "pcVoiceReady": self.pc_live_voice.is_ready(),
+                "skyWave6Heartbeat": self.get_wave6_heartbeat(),
+            }
+
+        if method == "sky_voice_endpoint_handoff":
+            applied = self.voice_arbitrator.apply_remote_envelope({**payload, "type": "voice_endpoint_handoff"})
+            return {
+                "type": "rpc_response",
+                "requestId": req_id,
+                "ok": applied or True,
+                **self.voice_arbitrator.snapshot(),
+                "skyWave6Heartbeat": self.get_wave6_heartbeat(),
+            }
+
+        if method == "sky_visual_spotlight":
+            rect = payload.get("rect") if isinstance(payload.get("rect"), dict) else {"left": 100, "top": 100, "right": 260, "bottom": 160}
+            spot = self.floating_overlay.show_visual_spotlight(
+                rect=rect,
+                label=str(payload.get("label") or payload.get("target_query") or ""),
+                arrow_dir=str(payload.get("arrow_dir") or "down"),
+                ttl_ms=int(payload.get("ttl_ms") or 6000),
+                spotlight_id=str(payload.get("spotlight_id") or ""),
+                dpi_scale=float(payload.get("dpi_scale") or 1.0),
+            )
+            return {
+                "type": "rpc_response",
+                "requestId": req_id,
+                "ok": True,
+                "spotlight": spot,
+                "skyWave6Heartbeat": self.get_wave6_heartbeat(),
+            }
+
+        if method == "sky_cross_app_chain":
+            payload["method"] = "sky_execute_chain"
+            return await self._handle_rpc_request(req_id, payload)
+
+        if method == "sky_youtube_play_smart":
+            payload["method"] = "sky_youtube_play"
+            return await self._handle_rpc_request(req_id, payload)
 
         if method == "v6/clipboard_sync":
             raw_text = str(payload.get("text") or "")

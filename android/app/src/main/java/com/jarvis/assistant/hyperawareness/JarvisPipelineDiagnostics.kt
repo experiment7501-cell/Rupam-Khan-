@@ -113,7 +113,23 @@ data class LastTurnPipelineSnapshot(
     val taskWatcherShieldBlocks: Long = 0L,
     val proactiveAutoMicOpens: Long = 0L,
     val proactiveAutoMicSpeechExtensions: Long = 0L,
-    val approvalCrossDeviceCancels: Long = 0L
+    val approvalCrossDeviceCancels: Long = 0L,
+    // Wave 6 (Stage 6A-6C) — Sub-30ms Barge-In, Context Compression, Key Sync, Spotlight & Voice Arbitrator
+    val lastBargeInLocalFlushMs: Long = 0L,
+    val lastBargeInServerInterruptMs: Long = 0L,
+    val lastTurnTtftMs: Long = 0L,
+    val maxTurnTtftMs: Long = 0L,
+    val contextCompressionActive: Boolean = false,
+    val playbackQueueDepthMs: Float = 0f,
+    val whispersSuppressedDedup: Long = 0L,
+    val voiceEndpointOwner: String = "PHONE",
+    val voiceEndpointRevision: Long = 0L,
+    val voiceEndpointDisconnectFailovers: Long = 0L,
+    val apiKeySyncStatus: String = "UNSYNCED",
+    val apiKeySyncFingerprint: String = "",
+    val pcVoiceReady: Boolean = false,
+    val visualSpotlightsShown: Long = 0L,
+    val activeCallProtectedCount: Long = 0L
 )
 
 /**
@@ -445,6 +461,87 @@ object JarvisPipelineDiagnostics {
 
     fun recordAndroidTierCConfirmBlock() {
         updateLastTurn { cur -> cur.copy(androidTierCConfirmBlocks = cur.androidTierCConfirmBlocks + 1) }
+    }
+
+    fun recordBargeInLocalFlushMs(latencyMs: Long) {
+        val safe = latencyMs.coerceAtLeast(0L)
+        updateLastTurn { cur ->
+            cur.copy(
+                lastBargeInLocalFlushMs = safe,
+                lastBargeInLatencyMs = if (safe > 0L) safe else cur.lastBargeInLatencyMs
+            )
+        }
+    }
+
+    fun recordBargeInServerInterruptMs(latencyMs: Long) {
+        val safe = latencyMs.coerceAtLeast(0L)
+        updateLastTurn { cur -> cur.copy(lastBargeInServerInterruptMs = safe) }
+    }
+
+    fun recordTurnTtftMs(latencyMs: Long) {
+        val safe = latencyMs.coerceAtLeast(0L)
+        updateLastTurn { cur ->
+            cur.copy(
+                lastTurnTtftMs = safe,
+                maxTurnTtftMs = maxOf(cur.maxTurnTtftMs, safe)
+            )
+        }
+    }
+
+    fun recordContextCompressionActive(active: Boolean) {
+        updateLastTurn { cur ->
+            if (cur.contextCompressionActive == active) cur else cur.copy(contextCompressionActive = active)
+        }
+    }
+
+    fun recordPlaybackQueueDepthMs(depthMs: Float) {
+        val safe = depthMs.coerceAtLeast(0f)
+        updateLastTurn { cur ->
+            if (cur.playbackQueueDepthMs == safe) cur else cur.copy(playbackQueueDepthMs = safe)
+        }
+    }
+
+    fun recordWhisperSuppressedDedup() {
+        updateLastTurn { cur -> cur.copy(whispersSuppressedDedup = cur.whispersSuppressedDedup + 1L) }
+    }
+
+    fun recordWave6VoiceOwner(owner: String, revision: Long, pcVoiceReady: Boolean) {
+        updateLastTurn { cur ->
+            cur.copy(
+                voiceEndpointOwner = owner,
+                voiceEndpointRevision = revision,
+                pcVoiceReady = pcVoiceReady
+            )
+        }
+    }
+
+    fun recordWave6DisconnectFailover() {
+        updateLastTurn { cur ->
+            cur.copy(
+                voiceEndpointOwner = "PHONE",
+                voiceEndpointDisconnectFailovers = cur.voiceEndpointDisconnectFailovers + 1L
+            )
+        }
+    }
+
+    fun recordWave6ActiveCallProtected() {
+        updateLastTurn { cur ->
+            cur.copy(activeCallProtectedCount = cur.activeCallProtectedCount + 1L)
+        }
+    }
+
+    fun recordWave6KeySyncStatus(status: String, fingerprint: String, pcVoiceReady: Boolean) {
+        updateLastTurn { cur ->
+            cur.copy(
+                apiKeySyncStatus = status,
+                apiKeySyncFingerprint = fingerprint,
+                pcVoiceReady = pcVoiceReady
+            )
+        }
+    }
+
+    fun recordWave6VisualSpotlightShown() {
+        updateLastTurn { cur -> cur.copy(visualSpotlightsShown = cur.visualSpotlightsShown + 1L) }
     }
 
     fun syncFromUnifiedSoul(snapshot: UnifiedSoulSnapshot) {

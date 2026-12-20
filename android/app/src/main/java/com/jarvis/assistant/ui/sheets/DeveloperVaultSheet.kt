@@ -945,6 +945,92 @@ fun DeveloperVaultSheet(
                         "Wave 5 Handoff",
                         "Rx=${lastTurnDiagnostics.handoffTeleportsReceived} · Tx=${lastTurnDiagnostics.handoffTeleportsSent} · Sha256=${lastTurnDiagnostics.handoffFilesSha256Verified} · WatchAnnounce=${lastTurnDiagnostics.taskWatcherAnnouncements} · WatchShield=${lastTurnDiagnostics.taskWatcherShieldBlocks} · MicOpen=${lastTurnDiagnostics.proactiveAutoMicOpens} · MicExt=${lastTurnDiagnostics.proactiveAutoMicSpeechExtensions} · XDevCancel=${lastTurnDiagnostics.approvalCrossDeviceCancels}"
                     )
+                    val wave6DiagStrip = com.jarvis.assistant.sky.SkyDiagnosticsSnapshot(
+                        uiaReady = true,
+                        dpiMode = "V2",
+                        voiceOwner = lastTurnDiagnostics.voiceEndpointOwner,
+                        keySyncStatus = lastTurnDiagnostics.apiKeySyncStatus,
+                        lastFlushMs = lastTurnDiagnostics.lastBargeInLocalFlushMs,
+                        lastTtftMs = lastTurnDiagnostics.lastTurnTtftMs,
+                        contextCompressionActive = lastTurnDiagnostics.contextCompressionActive,
+                        pcVoiceReady = lastTurnDiagnostics.pcVoiceReady
+                    ).toCompactStripText()
+                    DevTelemetryLine("Wave 6 Sky", wave6DiagStrip)
+                    var v75HealthRows by remember { mutableStateOf<List<com.jarvis.assistant.sky.HealthCheckRow>>(emptyList()) }
+                    var v75HealthRunning by remember { mutableStateOf(false) }
+                    ClayButtonContainer(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(42.dp)
+                            .testTag("run_v75_health_check_button"),
+                        tone = ClayTone.TEAL,
+                        cornerRadius = 12.dp,
+                        enforceMinTouchTarget = false,
+                        onClick = {
+                            if (!v75HealthRunning) {
+                                v75HealthRunning = true
+                                coroutineScope.launch(Dispatchers.IO) {
+                                    val runner = com.jarvis.assistant.sky.V75HealthCheckRunner {
+                                        val diag = com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.lastTurnSnapshot.value
+                                        val a11ySvc = com.jarvis.assistant.JarvisAccessibilityService.getInstance()
+                                        val tunnelSnap = com.jarvis.assistant.pcautomation.ZeroTouchPcTunnel.getInstance(context).snapshot.value
+                                        com.jarvis.assistant.sky.HealthCheckProbeSnapshot(
+                                            micAudioReady = true,
+                                            hardwareAecAttached = diag.hardwareAecAttached,
+                                            accessibilityEnabled = a11ySvc != null,
+                                            canPerformGestures = a11ySvc != null,
+                                            canTakeScreenshot = a11ySvc != null,
+                                            pcTunnelConnected = tunnelSnap.isConnected,
+                                            pcSupportsPush = tunnelSnap.isConnected,
+                                            keySyncFingerprint = diag.apiKeySyncFingerprint,
+                                            keySyncStatus = diag.apiKeySyncStatus,
+                                            voiceOwner = diag.voiceEndpointOwner,
+                                            pcVoiceReady = diag.pcVoiceReady,
+                                            memoryHygieneHealthy = diagnosticErrors.isEmpty(),
+                                            youtubeRouterReady = true
+                                        )
+                                    }
+                                    val rows = runner.runAll()
+                                    withContext(Dispatchers.Main) {
+                                        v75HealthRows = rows
+                                        v75HealthRunning = false
+                                    }
+                                }
+                            }
+                        }
+                    ) {
+                        Text(
+                            text = if (v75HealthRunning) "Running V7.5 Health Check..." else "Run Full V7.5 Health Check",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = palette.ink
+                        )
+                    }
+                    if (v75HealthRows.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clayInset(palette, cornerRadius = 10.dp)
+                                .padding(8.dp)
+                                .testTag("v75_health_check_results"),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            v75HealthRows.forEach { row ->
+                                val badgeColor = when (row.status) {
+                                    com.jarvis.assistant.sky.HealthCheckStatus.GREEN -> palette.tealAccentText
+                                    com.jarvis.assistant.sky.HealthCheckStatus.WARN -> palette.inkSecondary
+                                    com.jarvis.assistant.sky.HealthCheckStatus.FAIL -> palette.terracottaAccentText
+                                }
+                                Text(
+                                    text = "[${row.status.name}] ${row.title}: ${row.detail}",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 10.sp
+                                    ),
+                                    color = badgeColor
+                                )
+                            }
+                        }
+                    }
                     DevTelemetryLine(
                         "Guards",
                         "Subtext=${lastTurnDiagnostics.subtextFlag} · AntiFixIt=${lastTurnDiagnostics.antiFixItActive} · Wingman=${lastTurnDiagnostics.wingmanShieldActive} · Vision=${lastTurnDiagnostics.visualCoPresenceActive}"

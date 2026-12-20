@@ -1,6 +1,9 @@
-# JARVIS V7.5 ("Sky-Mode") Wave 1 — Wheel-Friendly Windows Dependencies
+# JARVIS V7.5 ("Sky-Mode") Wave 6 - Wheel-Friendly Windows Dependencies
 # Install with: pip install --prefer-binary -r pc_daemon/requirements_sky.txt
 
+sounddevice>=0.4.6,<1.0.0; sys_platform == "win32"
+numpy>=1.24.0,<3.0.0; sys_platform == "win32"
+websockets>=12.0,<15.0
 uiautomation>=2.0.20,<3.0.0; sys_platform == "win32"
 comtypes>=1.4.0,<2.0.0; sys_platform == "win32"
 pywin32>=306,<312; sys_platform == "win32"

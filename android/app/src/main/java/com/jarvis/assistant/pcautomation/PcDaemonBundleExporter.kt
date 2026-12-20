@@ -35,7 +35,7 @@ object PcDaemonBundleExporter {
 
     const val ASSET_DIR: String = "pc_daemon"
     const val EXPORT_SUBDIR: String = "pc_daemon_exports"
-    const val OFFLINE_ZIP_NAME: String = "JARVIS_PC_Daemon_V65_OfflineBundle.zip"
+    const val OFFLINE_ZIP_NAME: String = "JARVIS_PC_Daemon_V75_OfflineBundle.zip"
 
     fun normalizeInstallerBaseUrl(raw: String): String {
         return JarvisSettings.migrateLegacyPcDaemonBaseUrl(raw)

@@ -34,7 +34,7 @@ jobs:
       - name: Validate PowerShell AST & Dry-Run Installers
         shell: pwsh
         run: |
-          foreach ($script in @("pc_daemon/install_jarvis_pc.ps1", "pc_daemon/uninstall_jarvis_pc.ps1")) {
+          foreach ($script in @("pc_daemon/install_jarvis_pc.ps1", "pc_daemon/toggle_jarvis_pc.ps1", "pc_daemon/uninstall_jarvis_pc.ps1")) {
             $tokens = $null
             $errors = $null
             [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script), [ref]$tokens, [ref]$errors) | Out-Null
@@ -43,10 +43,13 @@ jobs:
             }
           }
           pwsh -NoProfile -ExecutionPolicy Bypass -File pc_daemon/install_jarvis_pc.ps1 -DryRun
+          pwsh -NoProfile -ExecutionPolicy Bypass -File pc_daemon/toggle_jarvis_pc.ps1 -DryRun
           pwsh -NoProfile -ExecutionPolicy Bypass -File pc_daemon/uninstall_jarvis_pc.ps1 -DryRun
 
-      - name: Verify Daemon Dry-Run CLI & 113 Capabilities
-        run: python pc_daemon/jarvis_pc_daemon.py --dry-run-check
+      - name: Verify Daemon Dry-Run CLI, 14-Subsystem Preflight & 113 Capabilities
+        run: |
+          python pc_daemon/jarvis_pc_daemon.py --dry-run-check
+          python -m pc_daemon.sky.preflight_check --ci-headless
 
       - name: Run Full PC Daemon V5.6 + V6 + V6.5 + V7 + V7.5 Sky E2E Pytest Suites (113-Capability Non-Stub Audit)
         run: pytest -v pc_daemon/tests/test_pc_daemon_e2e.py pc_daemon/tests/test_pc_daemon_v6_e2e.py pc_daemon/tests/test_pc_daemon_v65_e2e.py pc_daemon/tests/test_pc_daemon_v7_e2e.py pc_daemon/tests/test_pc_daemon_v7_5_sky_e2e.py

@@ -153,7 +153,8 @@ data class UserPersonalizationConfig(
     val liveVoiceHyperAwarenessEnabled: Boolean = true,
     val thinkingPauseExtensionEnabled: Boolean = true,
     val antiSelfEchoShieldEnabled: Boolean = true,
-    val ambientWeatherCity: String = ""
+    val ambientWeatherCity: String = "",
+    val autoTransferActiveCallToPcOnUnlock: Boolean = false
 ) {
     /**
      * Formatted user address combining {{USER_NAME}} and {{HONORIFIC}} cleanly.
@@ -266,6 +267,7 @@ data class UserPersonalizationConfig(
             put("thinkingPauseExtensionEnabled", thinkingPauseExtensionEnabled)
             put("antiSelfEchoShieldEnabled", antiSelfEchoShieldEnabled)
             put("ambientWeatherCity", ambientWeatherCity)
+            put("autoTransferActiveCallToPcOnUnlock", autoTransferActiveCallToPcOnUnlock)
             put("effectiveAutoReplyActive", effectiveAutoReplyActive)
             put("effectiveMessagingMode", effectiveMessagingMode.wireValue)
         }
@@ -359,6 +361,7 @@ class UserConfigRepository private constructor(private val appContext: Context) 
         val THINKING_PAUSE_EXTENSION_ENABLED = booleanPreferencesKey("phase4_thinking_pause_extension")
         val ANTI_SELF_ECHO_SHIELD_ENABLED = booleanPreferencesKey("phase4_anti_self_echo_shield")
         val AMBIENT_WEATHER_CITY = stringPreferencesKey("v5_ambient_weather_city")
+        val AUTO_TRANSFER_ACTIVE_CALL_TO_PC = booleanPreferencesKey("v75_auto_transfer_active_call_to_pc_on_unlock")
     }
 
     private val stateLock = Any()
@@ -507,7 +510,9 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                             antiSelfEchoShieldEnabled = prefs[Keys.ANTI_SELF_ECHO_SHIELD_ENABLED]
                                 ?: cur.antiSelfEchoShieldEnabled,
                             ambientWeatherCity = prefs[Keys.AMBIENT_WEATHER_CITY]?.trim()
-                                ?: cur.ambientWeatherCity
+                                ?: cur.ambientWeatherCity,
+                            autoTransferActiveCallToPcOnUnlock = prefs[Keys.AUTO_TRANSFER_ACTIVE_CALL_TO_PC]
+                                ?: cur.autoTransferActiveCallToPcOnUnlock
                         )
                         _configFlow.value = loaded
                         appliedSnapshot = loaded
@@ -648,7 +653,8 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                 liveVoiceHyperAwarenessEnabled = syncPrefs.getBoolean("phase4_live_voice_hyper_awareness", true),
                 thinkingPauseExtensionEnabled = syncPrefs.getBoolean("phase4_thinking_pause_extension", true),
                 antiSelfEchoShieldEnabled = syncPrefs.getBoolean("phase4_anti_self_echo_shield", true),
-                ambientWeatherCity = syncPrefs.getString("v5_ambient_weather_city", "")?.trim() ?: ""
+                ambientWeatherCity = syncPrefs.getString("v5_ambient_weather_city", "")?.trim() ?: "",
+                autoTransferActiveCallToPcOnUnlock = syncPrefs.getBoolean("v75_auto_transfer_active_call_to_pc_on_unlock", false)
             )
         } catch (_: Exception) {
             UserPersonalizationConfig()
@@ -698,6 +704,7 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                 .putBoolean("phase4_thinking_pause_extension", cfg.thinkingPauseExtensionEnabled)
                 .putBoolean("phase4_anti_self_echo_shield", cfg.antiSelfEchoShieldEnabled)
                 .putString("v5_ambient_weather_city", cfg.ambientWeatherCity)
+                .putBoolean("v75_auto_transfer_active_call_to_pc_on_unlock", cfg.autoTransferActiveCallToPcOnUnlock)
             if (markWhitelistExplicit) {
                 editor.putBoolean("whitelisted_packages_explicit_v3", true)
             }
@@ -734,6 +741,26 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                             appContext,
                             nextCfg.userName
                         )
+                    }
+                }
+            } finally {
+                pendingWrites.decrementAndGet()
+            }
+        }
+    }
+
+    fun updateAutoTransferActiveCallToPcOnUnlock(enabled: Boolean) {
+        val nextCfg = synchronized(stateLock) {
+            hasExplicitMutation.set(true)
+            pendingWrites.incrementAndGet()
+            _configFlow.value.copy(autoTransferActiveCallToPcOnUnlock = enabled).also { _configFlow.value = it }
+        }
+        scope.launch {
+            try {
+                persistMutex.withLock {
+                    persistSyncSnapshot(nextCfg)
+                    appContext.jarvisAutoReplyDataStore.edit { prefs ->
+                        prefs[Keys.AUTO_TRANSFER_ACTIVE_CALL_TO_PC] = enabled
                     }
                 }
             } finally {

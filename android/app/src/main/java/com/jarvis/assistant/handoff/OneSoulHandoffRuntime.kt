@@ -70,6 +70,8 @@ class OneSoulHandoffRuntime private constructor(private val appContext: Context)
             }
         }
 
+        private const val KEY_PENDING_API_KEY_REVOKE = "pending_api_key_revoke"
+
         internal fun createForTesting(
             context: Context,
             clockMs: () -> Long = { System.currentTimeMillis() },
@@ -229,10 +231,19 @@ class OneSoulHandoffRuntime private constructor(private val appContext: Context)
         }
         flushOutboxToPc()
         pushOneSoulSync(syncMode = "full")
+        if (prefs.getBoolean(KEY_PENDING_API_KEY_REVOKE, false)) {
+            if (requestApiKeyRevoke("offline_fresh_start_pending")) {
+                prefs.edit().putBoolean(KEY_PENDING_API_KEY_REVOKE, false).apply()
+            }
+        }
     }
 
     fun onTunnelDisconnected(reason: String = "disconnected") {
         fileReceiver.cancelAllOnDisconnect()
+        // Wave 6: 0ms Voice Arbitrator failover back to PHONE on PC disconnect
+        voiceOwner = com.jarvis.assistant.sky.SkyWave6Contract.VOICE_OWNER_PHONE
+        pcVoiceReady = false
+        JarvisPipelineDiagnostics.recordWave6DisconnectFailover()
         publishState {
             it.copy(
                 tunnelConnected = false,
@@ -242,6 +253,162 @@ class OneSoulHandoffRuntime private constructor(private val appContext: Context)
             )
         }
         JarvisPipelineDiagnostics.recordError("OneSoulHandoffRuntime", "PC tunnel disconnected: $reason", null)
+    }
+
+    // -------------------------------------------------------------------------
+    // Wave 6: Zero-Manual-Key E2EE Sync, Revision-Locked Voice Arbitrator & Spotlight
+    // -------------------------------------------------------------------------
+
+    @Volatile
+    var voiceOwner: String = com.jarvis.assistant.sky.SkyWave6Contract.VOICE_OWNER_PHONE
+        private set
+
+    @Volatile
+    var voiceEndpointRevision: Long = 0L
+        private set
+
+    @Volatile
+    var pcVoiceReady: Boolean = false
+        private set
+
+    @Volatile
+    var phoneCallActive: Boolean = false
+        private set
+
+    @Volatile
+    var autoTransferActiveCallToPcOnUnlock: Boolean = false
+        private set
+
+    fun setPhoneCallActive(active: Boolean) {
+        phoneCallActive = active
+    }
+
+    fun setAutoTransferActiveCallToPcOnUnlock(enabled: Boolean) {
+        autoTransferActiveCallToPcOnUnlock = enabled
+    }
+
+    /**
+     * Evaluates voice ownership when the PC unlocks.
+     * - Active phone call + default `autoTransferActiveCallToPcOnUnlock = false` -> keeps `PHONE` (Gate 42 protection).
+     * - Active phone call + `autoTransferActiveCallToPcOnUnlock = true && pcVoiceReady == true` -> transfers cleanly to `PC`.
+     */
+    fun evaluateVoiceOwnerOnPcUnlock(pcUnlocked: Boolean = true): String {
+        if (!pcUnlocked || !pcVoiceReady) {
+            voiceOwner = com.jarvis.assistant.sky.SkyWave6Contract.VOICE_OWNER_PHONE
+            JarvisPipelineDiagnostics.recordWave6VoiceOwner(voiceOwner, voiceEndpointRevision, pcVoiceReady)
+            return voiceOwner
+        }
+        if (phoneCallActive && !autoTransferActiveCallToPcOnUnlock) {
+            JarvisPipelineDiagnostics.recordWave6ActiveCallProtected()
+            voiceOwner = com.jarvis.assistant.sky.SkyWave6Contract.VOICE_OWNER_PHONE
+            JarvisPipelineDiagnostics.recordWave6VoiceOwner(voiceOwner, voiceEndpointRevision, pcVoiceReady)
+            return voiceOwner
+        }
+        voiceOwner = com.jarvis.assistant.sky.SkyWave6Contract.VOICE_OWNER_PC
+        voiceEndpointRevision += 1L
+        JarvisPipelineDiagnostics.recordWave6VoiceOwner(voiceOwner, voiceEndpointRevision, pcVoiceReady)
+        pushVoiceEndpointHandoff(voiceOwner, if (phoneCallActive) "opt_in_unlock_transfer" else "pc_unlock")
+        return voiceOwner
+    }
+
+    fun applyRemoteVoiceEndpointState(state: com.jarvis.assistant.sky.SkyVoiceEndpointState): Boolean {
+        if (state.revision < voiceEndpointRevision) {
+            return false
+        }
+        // Protect active phone call unless user explicitly opted in and PC voice is ready
+        val effectivePcReady = state.pcVoiceReady || pcVoiceReady
+        pcVoiceReady = effectivePcReady
+        if (state.owner == com.jarvis.assistant.sky.SkyWave6Contract.VOICE_OWNER_PC &&
+            phoneCallActive &&
+            !(autoTransferActiveCallToPcOnUnlock && effectivePcReady)
+        ) {
+            JarvisPipelineDiagnostics.recordWave6ActiveCallProtected()
+            voiceOwner = com.jarvis.assistant.sky.SkyWave6Contract.VOICE_OWNER_PHONE
+            voiceEndpointRevision = maxOf(voiceEndpointRevision, state.revision)
+            JarvisPipelineDiagnostics.recordWave6VoiceOwner(voiceOwner, voiceEndpointRevision, pcVoiceReady)
+            return false
+        }
+        voiceOwner = if (state.owner == com.jarvis.assistant.sky.SkyWave6Contract.VOICE_OWNER_PC) {
+            com.jarvis.assistant.sky.SkyWave6Contract.VOICE_OWNER_PC
+        } else {
+            com.jarvis.assistant.sky.SkyWave6Contract.VOICE_OWNER_PHONE
+        }
+        voiceEndpointRevision = state.revision
+        JarvisPipelineDiagnostics.recordWave6VoiceOwner(voiceOwner, voiceEndpointRevision, pcVoiceReady)
+        return true
+    }
+
+    fun requestApiKeySync(apiKey: String): Boolean {
+        val clean = apiKey.trim()
+        if (clean.length < 16) return false
+        val fp = com.jarvis.assistant.sky.SkyWave6Contract.computeKeyFingerprintSha256(clean)
+        val payload = JSONObject().apply {
+            put("type", com.jarvis.assistant.sky.SkyWave6Contract.TYPE_API_KEY_SYNC)
+            put("api_key", clean)
+            put("key_fingerprint_sha256", fp)
+            put("timestamp_ms", clockMs())
+        }
+        return tunnel?.sendPushEnvelope(payload) == true
+    }
+
+    fun requestApiKeyRevoke(reason: String = "android_fresh_start"): Boolean {
+        val payload = JSONObject().apply {
+            put("type", com.jarvis.assistant.sky.SkyWave6Contract.TYPE_API_KEY_REVOKE)
+            put("reason", reason)
+            put("timestamp_ms", clockMs())
+        }
+        val sent = tunnel?.sendPushEnvelope(payload) == true
+        if (!sent) {
+            prefs.edit().putBoolean(KEY_PENDING_API_KEY_REVOKE, true).apply()
+        }
+        return sent
+    }
+
+    fun pushVoiceEndpointHandoff(targetOwner: String, reason: String): Boolean {
+        val payload = com.jarvis.assistant.sky.SkyVoiceEndpointState(
+            owner = targetOwner.uppercase(),
+            revision = voiceEndpointRevision,
+            reason = reason,
+            pcVoiceReady = pcVoiceReady,
+            timestampMs = clockMs()
+        ).toJson(com.jarvis.assistant.sky.SkyWave6Contract.TYPE_VOICE_ENDPOINT_HANDOFF)
+        return tunnel?.sendPushEnvelope(payload) == true
+    }
+
+    private fun handleDaemonHello(envelope: JSONObject): Boolean {
+        val hello = com.jarvis.assistant.sky.SkyDaemonHelloPayload.fromJson(envelope)
+        pcVoiceReady = hello.pcVoiceReady
+        if (hello.voiceEndpointRevision >= voiceEndpointRevision) {
+            voiceEndpointRevision = hello.voiceEndpointRevision
+            if (hello.voiceEndpointOwner == com.jarvis.assistant.sky.SkyWave6Contract.VOICE_OWNER_PC &&
+                !(phoneCallActive && !(autoTransferActiveCallToPcOnUnlock && pcVoiceReady))
+            ) {
+                voiceOwner = com.jarvis.assistant.sky.SkyWave6Contract.VOICE_OWNER_PC
+            }
+        }
+        JarvisPipelineDiagnostics.recordWave6VoiceOwner(voiceOwner, voiceEndpointRevision, pcVoiceReady)
+
+        // Sync pending revoke first if phone was wiped while PC was offline
+        if (prefs.getBoolean(KEY_PENDING_API_KEY_REVOKE, false)) {
+            if (requestApiKeyRevoke("offline_fresh_start_pending")) {
+                prefs.edit().putBoolean(KEY_PENDING_API_KEY_REVOKE, false).apply()
+            }
+            return true
+        }
+
+        // Auto-push Gemini API key over E2EE tunnel when PC is empty or fingerprint mismatches
+        val localKey = runCatching {
+            com.jarvis.assistant.data.JarvisSettingsStore.getInstance(appContext).settings.value.geminiApiKey
+        }.getOrDefault("").trim()
+        if (localKey.length >= 16) {
+            val localFp = com.jarvis.assistant.sky.SkyWave6Contract.computeKeyFingerprintSha256(localKey)
+            if (!hello.apiKeyConfigured || hello.apiKeyFingerprintSha256 != localFp) {
+                requestApiKeySync(localKey)
+            } else {
+                JarvisPipelineDiagnostics.recordWave6KeySyncStatus("SYNCED", localFp, pcVoiceReady)
+            }
+        }
+        return true
     }
 
     // -------------------------------------------------------------------------
@@ -548,6 +715,37 @@ class OneSoulHandoffRuntime private constructor(private val appContext: Context)
                     )
                 }
                 true
+            }
+            com.jarvis.assistant.sky.SkyWave6Contract.TYPE_DAEMON_HELLO -> {
+                handleDaemonHello(envelope)
+            }
+            com.jarvis.assistant.sky.SkyWave6Contract.TYPE_API_KEY_SYNC_ACK -> {
+                val ack = com.jarvis.assistant.sky.SkyApiKeySyncAckPayload.fromJson(envelope)
+                pcVoiceReady = ack.pcVoiceReady
+                val statusLabel = if (ack.status.equals("ok", ignoreCase = true) && ack.apiKeyConfigured) {
+                    "SYNCED"
+                } else if (!ack.apiKeyConfigured) {
+                    "REVOKED"
+                } else {
+                    "WARN"
+                }
+                JarvisPipelineDiagnostics.recordWave6KeySyncStatus(
+                    status = statusLabel,
+                    fingerprint = ack.apiKeyFingerprintSha256,
+                    pcVoiceReady = ack.pcVoiceReady
+                )
+                true
+            }
+            com.jarvis.assistant.sky.SkyWave6Contract.TYPE_VOICE_ENDPOINT_CLAIM,
+            com.jarvis.assistant.sky.SkyWave6Contract.TYPE_VOICE_ENDPOINT_RELEASE,
+            com.jarvis.assistant.sky.SkyWave6Contract.TYPE_VOICE_ENDPOINT_HANDOFF -> {
+                applyRemoteVoiceEndpointState(
+                    com.jarvis.assistant.sky.SkyVoiceEndpointState.fromJson(envelope)
+                )
+            }
+            "sky_visual_spotlight" -> {
+                val payload = com.jarvis.assistant.sky.SkyVisualSpotlightPayload.fromJson(envelope)
+                com.jarvis.assistant.JarvisAccessibilityService.showVisualSpotlight(payload)
             }
             else -> false
         }

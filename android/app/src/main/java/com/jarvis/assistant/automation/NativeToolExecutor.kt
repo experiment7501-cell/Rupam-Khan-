@@ -833,6 +833,38 @@ class NativeToolExecutor(
                     .put("message", if (ok) "PC pe multi-step workflow start kar diya." else "PC tunnel connected nahi hai.")
             }
 
+            "android_visual_spotlight" -> {
+                val label = args.optString("label", "Here").trim().ifBlank { "Here" }
+                val targetDevice = args.optString("target_device", "phone").trim().lowercase()
+                val left = args.optInt("left", 160)
+                val top = args.optInt("top", 320)
+                val right = args.optInt("right", left + 260)
+                val bottom = args.optInt("bottom", top + 120)
+                val payload = com.jarvis.assistant.sky.SkyVisualSpotlightPayload(
+                    spotlightId = "sp_${System.currentTimeMillis()}",
+                    left = left,
+                    top = top,
+                    right = right,
+                    bottom = bottom,
+                    label = label,
+                    arrowDir = "down",
+                    ttlMs = 6_000L
+                )
+                val ok = if (targetDevice == "pc") {
+                    val env = payload.toJson()
+                        .put("type", "rpc_request")
+                        .put("method", "sky_visual_spotlight")
+                    com.jarvis.assistant.pcautomation.ZeroTouchPcTunnel.getInstance(appContext).sendPushEnvelope(env)
+                } else {
+                    com.jarvis.assistant.JarvisAccessibilityService.showVisualSpotlight(payload)
+                }
+                JSONObject()
+                    .put("ok", ok)
+                    .put("target_device", targetDevice)
+                    .put("label", label)
+                    .put("message", if (ok) "Yahan dekhiye — '$label' highlight kar diya." else "Screen spotlight abhi available nahi hai.")
+            }
+
             "execute_macro_plan" -> {
                 val cmd = args.optString("command", args.optString("goal", "")).trim()
                 val summary = args.optString("summary", "").trim()

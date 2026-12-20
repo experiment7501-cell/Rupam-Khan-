@@ -944,6 +944,40 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                                 }
                             )
                         }
+                    } else if (Regex(
+                            "(?:\\bshow\\s+me\\b|\\bdikhao\\b|\\bhighlight\\s+karo\\b|\\bkahan\\s+hai\\b)",
+                            RegexOption.IGNORE_CASE
+                        ).containsMatchIn(cleanIncoming)
+                    ) {
+                        val onPc = zeroTouchTunnelSnapshot.value.isConnected &&
+                            Regex("\\b(?:pc|laptop|computer|desktop)\\b", RegexOption.IGNORE_CASE).containsMatchIn(cleanIncoming)
+                        val label = cleanIncoming.replace(
+                            Regex("(?i)\\b(show\\s+me|dikhao|highlight\\s+karo|kahan\\s+hai|pc|laptop|pe|par|where\\s+is)\\b"),
+                            ""
+                        ).trim().take(36).ifBlank { "Here" }
+                        val sp = com.jarvis.assistant.sky.SkyVisualSpotlightPayload(
+                            spotlightId = "sp_fp_${System.currentTimeMillis()}",
+                            left = 160,
+                            top = 320,
+                            right = 420,
+                            bottom = 440,
+                            label = label,
+                            arrowDir = "down",
+                            ttlMs = 6_000L
+                        )
+                        viewModelScope.launch(Dispatchers.IO) {
+                            val ok = if (onPc) {
+                                val env = sp.toJson()
+                                    .put("type", "rpc_request")
+                                    .put("method", "sky_visual_spotlight")
+                                com.jarvis.assistant.pcautomation.ZeroTouchPcTunnel.getInstance(appContext).sendPushEnvelope(env)
+                            } else {
+                                com.jarvis.assistant.JarvisAccessibilityService.showVisualSpotlight(sp)
+                            }
+                            liveClient.sendSystemStatusUpdate(
+                                if (ok) "[VISUAL_SPOTLIGHT_SHOWN] Highlighting '$label'." else "[VISUAL_SPOTLIGHT_PENDING] Accessibility overlay unavailable."
+                            )
+                        }
                     } else if (zeroTouchTunnelSnapshot.value.isConnected &&
                         com.jarvis.assistant.youtube.YouTubeSmartResolver.parsePcYouTubeCommand(text) != null
                     ) {
@@ -1617,6 +1651,9 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 val handoffRuntime = com.jarvis.assistant.handoff.OneSoulHandoffRuntime.getInstance(appContext)
+                handoffRuntime.setAutoTransferActiveCallToPcOnUnlock(
+                    autoReplyConfigRepo.configFlow.value.autoTransferActiveCallToPcOnUnlock
+                )
                 handoffRuntime.setLocalBridges(
                     onFallbackCommandUtterance = { utterance ->
                         viewModelScope.launch(Dispatchers.IO) {
@@ -5369,6 +5406,16 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             refreshV5Diagnostics()
         }
         showToast(if (city.isBlank()) "Ambient anchor set to offline local clock." else "Weather city saved: ${city.trim()}")
+    }
+
+    fun updateAutoTransferActiveCallToPcOnUnlock(enabled: Boolean) {
+        autoReplyConfigRepo.updateAutoTransferActiveCallToPcOnUnlock(enabled)
+        com.jarvis.assistant.handoff.OneSoulHandoffRuntime.getInstance(appContext)
+            .setAutoTransferActiveCallToPcOnUnlock(enabled)
+        showToast(
+            if (enabled) "Active calls will transfer to PC on unlock when PC Voice is ready."
+            else "Active phone calls stay protected on phone."
+        )
     }
 
     fun setSimulatedBioClockPreset(preset: com.jarvis.assistant.hyperawareness.BioClockSimulatedPreset) {

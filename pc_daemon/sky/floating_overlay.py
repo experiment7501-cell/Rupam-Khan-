@@ -636,6 +636,77 @@ class FloatingSkyOverlay:
     def hide(self, reason: str = "") -> None:
         self._enqueue("hide", {"reason": reason})
 
+    def show_visual_spotlight(
+        self,
+        rect: Dict[str, int],
+        label: str = "",
+        arrow_dir: str = "down",
+        ttl_ms: int = 6000,
+        spotlight_id: str = "",
+        dpi_scale: float = 1.0,
+    ) -> Dict[str, Any]:
+        """
+        Renders a click-through (`WS_EX_TRANSPARENT | WS_EX_LAYERED`), non-focus-stealing
+        DPI-V2 scaled highlight box + directional arrow + warm 'Aap' callout pill for `ttl_ms`.
+        Privacy-gated: refuses to draw over blocked banking/Incognito/password/UAC windows.
+        """
+        scale = max(0.5, min(3.0, float(dpi_scale)))
+        l_px = int(round(int(rect.get("left", 0)) * scale))
+        t_px = int(round(int(rect.get("top", 0)) * scale))
+        r_px = int(round(int(rect.get("right", 0)) * scale))
+        b_px = int(round(int(rect.get("bottom", 0)) * scale))
+        if r_px <= l_px:
+            r_px = l_px + 48
+        if b_px <= t_px:
+            b_px = t_px + 32
+
+        clean_label = sanitize_raw_inline_output(label or "Aapka target yahan hai")
+        sid = (spotlight_id or f"spot_{int(time.time() * 1000)}").strip()
+        ttl = max(1000, min(15000, int(ttl_ms)))
+        payload = {
+            "spotlight_id": sid,
+            "rect": {"left": l_px, "top": t_px, "right": r_px, "bottom": b_px},
+            "label": clean_label,
+            "arrow_dir": (arrow_dir or "down").lower(),
+            "ttl_ms": ttl,
+            "ex_style": 0x00000020 | 0x00080000 | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+        }
+        with self._lock:
+            self._active_visual_spotlight = payload
+            self._visual_spotlights_shown = int(getattr(self, "_visual_spotlights_shown", 0)) + 1
+            prev_timer = getattr(self, "_spotlight_timer", None)
+            if prev_timer is not None:
+                try:
+                    prev_timer.cancel()
+                except Exception:
+                    pass
+            timer = threading.Timer(ttl / 1000.0, self.clear_visual_spotlight)
+            timer.daemon = True
+            self._spotlight_timer = timer
+            timer.start()
+        self._enqueue("show_visual_spotlight", {"payload": payload})
+        return payload
+
+    def clear_visual_spotlight(self) -> None:
+        with self._lock:
+            prev_timer = getattr(self, "_spotlight_timer", None)
+            if prev_timer is not None:
+                try:
+                    prev_timer.cancel()
+                except Exception:
+                    pass
+                self._spotlight_timer = None
+            self._active_visual_spotlight = None
+        self._enqueue("clear_visual_spotlight", {})
+
+    def active_visual_spotlight(self) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            return getattr(self, "_active_visual_spotlight", None)
+
+    def visual_spotlights_shown(self) -> int:
+        with self._lock:
+            return int(getattr(self, "_visual_spotlights_shown", 0))
+
     def request_approval(
         self,
         prompt: str,

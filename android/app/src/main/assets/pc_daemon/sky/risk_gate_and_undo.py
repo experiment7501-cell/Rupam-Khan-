@@ -88,6 +88,11 @@ SKY_PRIMITIVE_ACTIONS = frozenset(
         "sky_execute_ritual",
         "sky_handoff_pull_request",
         "sky_handoff_teleport",
+        "sky_cross_app_chain",
+        "sky_youtube_play_smart",
+        "sky_pc_live_voice_control",
+        "sky_voice_endpoint_handoff",
+        "sky_visual_spotlight",
     }
 )
 
@@ -532,9 +537,14 @@ class RiskGateClassifier:
                 "sky_task_watcher_disarm",
                 "sky_execute_ritual",
                 "sky_handoff_pull_request",
+                "sky_cross_app_chain",
+                "sky_youtube_play_smart",
+                "sky_pc_live_voice_control",
+                "sky_voice_endpoint_handoff",
+                "sky_visual_spotlight",
             ):
                 tier = TIER_A
-                reasons.append(f"sky_wave5_tier_a:{action_lower}")
+                reasons.append(f"sky_wave5_6_tier_a:{action_lower}")
             elif action_lower == "sky_handoff_teleport":
                 ho_dir = str(raw_args.get("direction") or "").strip().lower()
                 ho_kind = str(raw_args.get("kind") or "").strip().lower()

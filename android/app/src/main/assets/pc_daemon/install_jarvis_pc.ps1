@@ -1,20 +1,19 @@
 <#
 .SYNOPSIS
-  JARVIS V6 Ultimate - Zero-Touch Direct Local E2EE PC Daemon 1-Command Windows Auto-Installer.
+  JARVIS V7.5 Sky-Mode - Atomic Staged Windows Installer & Self-Updater (PS 5.1, 7-bit ASCII).
 .DESCRIPTION
-  Installs Python 3.11+ (if missing), provisions an isolated .venv under %LOCALAPPDATA%\JarvisPcDaemon,
-  downloads or copies ALL modular V5.6 + V6 daemon files (jarvis_pc_daemon.py, kill_switch.py,
-  ptt_overlay.py, display_mapper.py, audio_shield.py, context_sensor.py, smart_clipboard.py,
-  health_guardian.py, requirements.txt, and handlers/*.py), generates an ephemeral-once ECDSA P-256
-  TLS 1.3 cert + SHA-256 SPKI certPin + 256-bit token, opens LocalSubnet-only Windows Firewall rules
-  (Private & Public profiles for Home Wi-Fi and Mobile Hotspot), registers a silent pythonw.exe
-  Scheduled Task (AtLogOn + Wake-from-Sleep Event ID 1 + crash auto-restart), starts the daemon
-  silently, and prints the ASCII QR + full certPin + 1-line jarvis-pair://v1?... manual pairing string.
+  Preserves canonical GitHub URL, stages files into _staging_update/, compiles with $SystemPython,
+  backs up live files into _backup_prev/ with automatic rollback on failure, creates/updates both
+  Startup auto-start and Desktop ON/OFF toggle shortcuts via [Environment]::GetFolderPath, and
+  preserves .venv, pairing keys, DPAPI vault, pc_revision, outbox, and Wave 4.5 skill cache.
 #>
 [CmdletBinding()]
 param(
     [string]$SourceBaseUrl = "https://raw.githubusercontent.com/experiment7501-cell/Rupam-Khan-/main/pc_daemon",
     [string]$OfflineDir = "",
+    [switch]$OfflineMode,
+    [switch]$ShowQR,
+    [switch]$ForceRepair,
     [int]$WssPort = 47822,
     [int]$UdpPort = 47821,
     [switch]$Repair,
@@ -25,13 +24,24 @@ param(
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
+if ($OfflineMode -and -not $OfflineDir) {
+    $OfflineDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+}
+if ($ForceRepair) {
+    $Repair = $true
+}
+
 $InstallRoot = Join-Path $env:LOCALAPPDATA "JarvisPcDaemon"
 $AppDir      = Join-Path $InstallRoot "app"
-$HandlersDir = Join-Path $AppDir "handlers"
-$StudioDir   = Join-Path $AppDir "studio"
-$SkyDir      = Join-Path $AppDir "sky"
+$StagingDir  = Join-Path $InstallRoot "_staging_update"
+$BackupDir   = Join-Path $InstallRoot "_backup_prev"
 $VenvDir     = Join-Path $InstallRoot ".venv"
-$TaskName    = "JARVIS_PC_Daemon"
+$ReqHashFile = Join-Path $InstallRoot ".requirements_sha256"
+$PidFile     = Join-Path $AppDir "jarvis_daemon.pid.json"
+$StartupDir  = [Environment]::GetFolderPath("Startup")
+$DesktopDir  = [Environment]::GetFolderPath("Desktop")
+$StartupLnk  = Join-Path $StartupDir "JARVIS_PC_Daemon.lnk"
+$DesktopLnk  = Join-Path $DesktopDir "JARVIS Sky-Mode.lnk"
 
 $DaemonFiles = @(
     "__init__.py",
@@ -45,6 +55,8 @@ $DaemonFiles = @(
     "health_guardian.py",
     "requirements.txt",
     "requirements_sky.txt",
+    "toggle_jarvis_pc.ps1",
+    "uninstall_jarvis_pc.ps1",
     "sky/__init__.py",
     "sky/protocols.py",
     "sky/pc_privacy_firewall.py",
@@ -62,6 +74,13 @@ $DaemonFiles = @(
     "sky/ritual_bridge.py",
     "sky/task_watcher.py",
     "sky/handoff_engine.py",
+    "sky/secure_key_vault.py",
+    "sky/instance_guard.py",
+    "sky/wasapi_duck_controller.py",
+    "sky/voice_arbitrator.py",
+    "sky/pc_live_vision_streamer.py",
+    "sky/pc_live_voice_engine.py",
+    "sky/preflight_check.py",
     "handlers/__init__.py",
     "handlers/base.py",
     "handlers/window_desktop.py",
@@ -82,31 +101,20 @@ $DaemonFiles = @(
     "studio/preview_renderer.py"
 )
 
-function Write-Banner {
-    Write-Host ""
-    Write-Host "========================================================================" -ForegroundColor Cyan
-    Write-Host "  JARVIS V7 Studio - Zero-Touch Local E2EE PC Tunnel (113 Capabilities) " -ForegroundColor Cyan
-    Write-Host "  100% Direct Local LAN (Wi-Fi / Hotspot) | TLS 1.3 SPKI Pinned WSS    " -ForegroundColor DarkCyan
-    Write-Host "========================================================================" -ForegroundColor Cyan
-}
-
-function Find-Python311 {
+function Find-SystemPython {
     foreach ($cmd in @("py", "python", "python3")) {
         $found = Get-Command $cmd -ErrorAction SilentlyContinue
         if ($null -ne $found) {
             try {
                 if ($cmd -eq "py") {
-                    $ver = & py -3.11 -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')" 2>$null
-                    if ($LASTEXITCODE -eq 0 -and $ver) {
-                        $exe = & py -3.11 -c "import sys; print(sys.executable)" 2>$null
-                        if ($exe) { return $exe.Trim() }
+                    $exe = & py -3 -c "import sys; print(sys.executable if sys.version_info >= (3,10) else '')" 2>$null
+                    if ($LASTEXITCODE -eq 0 -and $exe -and $exe.Trim()) {
+                        return $exe.Trim()
                     }
                 }
-                $ver = & $found.Source -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')" 2>$null
-                if ($LASTEXITCODE -eq 0 -and $ver -match "^(\d+)\.(\d+)$") {
-                    if ([int]$Matches[1] -gt 3 -or ([int]$Matches[1] -eq 3 -and [int]$Matches[2] -ge 11)) {
-                        return $found.Source
-                    }
+                $exe2 = & $found.Source -c "import sys; print(sys.executable if sys.version_info >= (3,10) else '')" 2>$null
+                if ($LASTEXITCODE -eq 0 -and $exe2 -and $exe2.Trim()) {
+                    return $exe2.Trim()
                 }
             } catch {}
         }
@@ -114,195 +122,229 @@ function Find-Python311 {
     return $null
 }
 
-function Ensure-Python311 {
-    $py = Find-Python311
+function Ensure-SystemPython {
+    $py = Find-SystemPython
     if ($py) {
-        Write-Host "[OK] Found Python 3.11+: $py" -ForegroundColor Green
+        Write-Host "[OK] Found Python 3.10+: $py" -ForegroundColor Green
         return $py
     }
-    Write-Host "[INFO] Python 3.11+ not found. Installing silently via winget..." -ForegroundColor Yellow
+    Write-Host "[INFO] Python 3.10+ not found. Installing Python 3.12 via winget..." -ForegroundColor Yellow
     $winget = Get-Command winget -ErrorAction SilentlyContinue
     if ($null -ne $winget) {
-        & winget install --id Python.Python.3.11 --exact --silent --accept-package-agreements --accept-source-agreements
+        & winget install --id Python.Python.3.12 --scope user --exact --silent --accept-package-agreements --accept-source-agreements
         $env:Path = [System.Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path", "User")
-        $py = Find-Python311
+        $py = Find-SystemPython
         if ($py) { return $py }
     }
-    Write-Host "[INFO] Falling back to official python.org 3.11 installer..." -ForegroundColor Yellow
-    $installerPath = Join-Path $env:TEMP "python-3.11.9-amd64.exe"
-    Invoke-WebRequest -Uri "https://www.python.org/ftp/python/3.11.9/python-3.11.9-amd64.exe" -OutFile $installerPath -UseBasicParsing
+    $installerPath = Join-Path $env:TEMP "python-3.12.7-amd64.exe"
+    Invoke-WebRequest -Uri "https://www.python.org/ftp/python/3.12.7/python-3.12.7-amd64.exe" -OutFile $installerPath -UseBasicParsing
     Start-Process -FilePath $installerPath -ArgumentList "/quiet InstallAllUsers=0 PrependPath=1 Include_pip=1" -Wait
     Remove-Item -Path $installerPath -Force -ErrorAction SilentlyContinue
     $env:Path = [System.Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path", "User")
-    $py = Find-Python311
+    $py = Find-SystemPython
     if (-not $py) {
-        throw "Python 3.11+ installation failed. Please install Python 3.11+ and re-run."
+        throw "Python 3.10+ installation failed."
     }
     return $py
 }
 
-function Copy-OrDownloadDaemonFiles {
-    New-Item -ItemType Directory -Path $HandlersDir -Force | Out-Null
-    New-Item -ItemType Directory -Path $StudioDir -Force | Out-Null
-    New-Item -ItemType Directory -Path $SkyDir -Force | Out-Null
-    $baseTrim = $SourceBaseUrl.TrimEnd("/")
-
-    foreach ($rel in $DaemonFiles) {
-        $dest = Join-Path $AppDir ($rel -replace "/", "\")
-        $destParent = Split-Path -Parent $dest
-        if (-not (Test-Path $destParent)) {
-            New-Item -ItemType Directory -Path $destParent -Force | Out-Null
-        }
-        if ($OfflineDir -and (Test-Path (Join-Path $OfflineDir ($rel -replace "/", "\")))) {
-            $srcFile = Join-Path $OfflineDir ($rel -replace "/", "\")
-            Copy-Item -Path $srcFile -Destination $dest -Force
-        } else {
-            $url = "$baseTrim/$rel"
-            Invoke-WebRequest -Uri $url -OutFile $dest -UseBasicParsing
-        }
-    }
-    Write-Host "[OK] Provisioned all $($DaemonFiles.Count) modular daemon files (zero missing modules)." -ForegroundColor Green
-}
-
-function Configure-LocalSubnetFirewall {
-    $rules = @(
-        @{ Name = "JARVIS_PC_Daemon_WSS_TCP"; Protocol = "TCP"; LocalPort = $WssPort },
-        @{ Name = "JARVIS_PC_Daemon_Discovery_UDP"; Protocol = "UDP"; LocalPort = $UdpPort }
-    )
-    foreach ($r in $rules) {
+function Stop-VerifiedJarvisProcess {
+    $targetPid = 0
+    if (Test-Path $PidFile) {
         try {
-            $existing = Get-NetFirewallRule -DisplayName $r.Name -ErrorAction SilentlyContinue
-            if ($existing) {
-                Remove-NetFirewallRule -DisplayName $r.Name -ErrorAction SilentlyContinue
+            $meta = Get-Content -Path $PidFile -Raw | ConvertFrom-Json
+            if ($meta.pid) { $targetPid = [int]$meta.pid }
+        } catch {}
+    }
+    if ($targetPid -gt 0) {
+        try {
+            $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$targetPid" -ErrorAction SilentlyContinue
+            if ($proc -and $proc.CommandLine -and $proc.CommandLine -like "*jarvis_pc_daemon*") {
+                Stop-Process -Id $targetPid -Force -ErrorAction SilentlyContinue
+                Start-Sleep -Milliseconds 600
             }
-            New-NetFirewallRule `
-                -DisplayName $r.Name `
-                -Direction Inbound `
-                -Action Allow `
-                -Protocol $r.Protocol `
-                -LocalPort $r.LocalPort `
-                -RemoteAddress LocalSubnet `
-                -Profile Private,Public `
-                -ErrorAction Stop | Out-Null
-            Write-Host "[OK] Firewall rule '$($r.Name)' scoped strictly to LocalSubnet (Private,Public)." -ForegroundColor Green
-        } catch {
-            Write-Host "[WARN] Run elevated once if Windows Firewall blocks LAN traffic on $($r.Protocol)/$($r.LocalPort): $($_.Exception.Message)" -ForegroundColor Yellow
-        }
+        } catch {}
     }
 }
 
-function Register-SilentBackgroundTask {
-    param([string]$PythonwExe, [string]$DaemonScript)
-
-    $action = New-ScheduledTaskAction `
-        -Execute $PythonwExe `
-        -Argument "`"$DaemonScript`" --data-dir `"$InstallRoot`" --port $WssPort --udp-port $UdpPort" `
-        -WorkingDirectory $AppDir
-
-    $triggerLogon = New-ScheduledTaskTrigger -AtLogOn
-
-    # Wake-from-Sleep trigger (System log, Power-Troubleshooter Event ID 1)
-    $cimTriggerClass = Get-CimClass -ClassName MSFT_TaskEventTrigger -Namespace Root/Microsoft/Windows/TaskScheduler
-    $triggerWake = New-CimInstance -CimClass $cimTriggerClass -ClientOnly
-    $triggerWake.Subscription = "<QueryList><Query Id='0' Path='System'><Select Path='System'>*[System[Provider[@Name='Microsoft-Windows-Power-Troubleshooter'] and EventID=1]]</Select></Query></QueryList>"
-    $triggerWake.Enabled = $true
-
-    $settings = New-ScheduledTaskSettingsSet `
-        -AllowStartIfOnBatteries `
-        -DontStopIfGoingOnBatteries `
-        -StartWhenAvailable `
-        -RestartCount 5 `
-        -RestartInterval (New-TimeSpan -Minutes 1) `
-        -ExecutionTimeLimit ([TimeSpan]::Zero) `
-        -MultipleInstances IgnoreNew
-
-    try {
-        Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
-    } catch {}
-
-    Register-ScheduledTask `
-        -TaskName $TaskName `
-        -Action $action `
-        -Trigger @($triggerLogon, $triggerWake) `
-        -Settings $settings `
-        -Description "JARVIS V6 Ultimate Zero-Touch Local E2EE PC Automation Daemon (Silent Background)" `
-        -Force | Out-Null
-
-    Start-ScheduledTask -TaskName $TaskName
-    Write-Host "[OK] Scheduled Task '$TaskName' armed (AtLogOn + Wake-from-Sleep + Crash Auto-Restart)." -ForegroundColor Green
+function Get-ManualEnabled {
+    if (Test-Path $PidFile) {
+        try {
+            $meta = Get-Content -Path $PidFile -Raw | ConvertFrom-Json
+            if ($null -ne $meta.manual_enabled) {
+                return [bool]$meta.manual_enabled
+            }
+        } catch {}
+    }
+    return $true
 }
 
-Write-Banner
+function New-ShortcutFile {
+    param(
+        [string]$LinkPath,
+        [string]$TargetPath,
+        [string]$Arguments,
+        [string]$WorkingDirectory,
+        [int]$WindowStyle = 7,
+        [string]$Description = "JARVIS Sky-Mode"
+    )
+    $wsh = New-Object -ComObject WScript.Shell
+    $sc = $wsh.CreateShortcut($LinkPath)
+    $sc.TargetPath = $TargetPath
+    $sc.Arguments = $Arguments
+    $sc.WorkingDirectory = $WorkingDirectory
+    $sc.WindowStyle = $WindowStyle
+    $sc.Description = $Description
+    $sc.Save()
+}
+
+Write-Host ""
+Write-Host "========================================================================" -ForegroundColor Cyan
+Write-Host "  JARVIS V7.5 Sky-Mode - Zero-Touch Windows PC Installer & Updater      " -ForegroundColor Cyan
+Write-Host "========================================================================" -ForegroundColor Cyan
 
 if ($DryRun) {
-    Write-Host "[DRY-RUN] Validating V6 Ultimate installer manifest & configuration..." -ForegroundColor Green
     Write-Host "[DRY-RUN] InstallRoot    : $InstallRoot"
     Write-Host "[DRY-RUN] SourceBaseUrl  : $SourceBaseUrl"
     Write-Host "[DRY-RUN] OfflineDir     : $(if ($OfflineDir) { $OfflineDir } else { '<online>' })"
     Write-Host "[DRY-RUN] Bundled Files  : $($DaemonFiles.Count) files"
-    Write-Host "[DRY-RUN] Ports          : WSS TCP/$WssPort, UDP/$UdpPort (LocalSubnet only)"
-    Write-Host "[DRY-RUN] Scheduled Task : $TaskName (pythonw.exe, AtLogOn + Wake Event ID 1)"
+    Write-Host "[DRY-RUN] Startup Link   : $StartupLnk"
+    Write-Host "[DRY-RUN] Desktop Toggle : $DesktopLnk"
+    Write-Host "[DRY-RUN] Ports          : WSS TCP/$WssPort, UDP/$UdpPort"
     Write-Host "[DRY-RUN] PASS - Zero system modifications performed." -ForegroundColor Green
     exit 0
 }
 
-# 1. Stop any running daemon before upgrade/repair
-try {
-    Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
-        Where-Object { $_.CommandLine -and $_.CommandLine -like "*jarvis_pc_daemon.py*" } |
-        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-} catch {}
+$SystemPython = Ensure-SystemPython
+$manualEnabled = Get-ManualEnabled
 
-# 2. Ensure Python 3.11+ & download/copy ALL modular files
-$pythonExe = Ensure-Python311
-Copy-OrDownloadDaemonFiles
+# Step B: Atomic staged download/copy + py_compile verification with $SystemPython
+if (Test-Path $StagingDir) { Remove-Item -Path $StagingDir -Recurse -Force -ErrorAction SilentlyContinue }
+New-Item -ItemType Directory -Path $StagingDir -Force | Out-Null
+$baseTrim = $SourceBaseUrl.TrimEnd("/")
 
-# 3. Create isolated .venv & install requirements
-if ($Repair -or -not (Test-Path (Join-Path $VenvDir "Scripts\python.exe"))) {
-    Write-Host "[INFO] Creating isolated virtual environment..." -ForegroundColor Cyan
-    & $pythonExe -m venv $VenvDir
+foreach ($rel in $DaemonFiles) {
+    $stageFile = Join-Path $StagingDir ($rel -replace "/", "\")
+    $stageParent = Split-Path -Parent $stageFile
+    if (-not (Test-Path $stageParent)) {
+        New-Item -ItemType Directory -Path $stageParent -Force | Out-Null
+    }
+    if ($OfflineDir -and (Test-Path (Join-Path $OfflineDir ($rel -replace "/", "\")))) {
+        Copy-Item -Path (Join-Path $OfflineDir ($rel -replace "/", "\")) -Destination $stageFile -Force
+    } else {
+        Invoke-WebRequest -Uri "$baseTrim/$rel" -OutFile $stageFile -UseBasicParsing
+    }
+    if (-not (Test-Path $stageFile) -or ((Get-Item $stageFile).Length -le 0)) {
+        throw "Staging verification failed: missing or empty $rel"
+    }
+    if ($rel.EndsWith(".py")) {
+        & $SystemPython -m py_compile $stageFile
+        if ($LASTEXITCODE -ne 0) {
+            throw "Staging py_compile failed for $rel"
+        }
+    }
 }
-$venvPython  = Join-Path $VenvDir "Scripts\python.exe"
-$venvPythonw = Join-Path $VenvDir "Scripts\pythonw.exe"
-$reqPath     = Join-Path $AppDir "requirements.txt"
-$reqSkyPath  = Join-Path $AppDir "requirements_sky.txt"
-$daemonPath  = Join-Path $AppDir "jarvis_pc_daemon.py"
+Write-Host "[OK] Staged and compiled all $($DaemonFiles.Count) files cleanly." -ForegroundColor Green
 
-Write-Host "[INFO] Installing pinned Python dependencies..." -ForegroundColor Cyan
-& $venvPython -m pip install --upgrade pip --quiet
-& $venvPython -m pip install --prefer-binary -r $reqPath --quiet
-if (Test-Path $reqSkyPath) {
-    & $venvPython -m pip install --prefer-binary -r $reqSkyPath --quiet
+# Step C: Stop verified JARVIS PID, backup previous live install, swap with true rollback
+Stop-VerifiedJarvisProcess
+if (Test-Path $BackupDir) { Remove-Item -Path $BackupDir -Recurse -Force -ErrorAction SilentlyContinue }
+New-Item -ItemType Directory -Path $BackupDir -Force | Out-Null
+
+$swappedOk = $false
+try {
+    foreach ($rel in $DaemonFiles) {
+        $liveFile = Join-Path $AppDir ($rel -replace "/", "\")
+        if (Test-Path $liveFile) {
+            $bakFile = Join-Path $BackupDir ($rel -replace "/", "\")
+            $bakParent = Split-Path -Parent $bakFile
+            if (-not (Test-Path $bakParent)) { New-Item -ItemType Directory -Path $bakParent -Force | Out-Null }
+            Copy-Item -Path $liveFile -Destination $bakFile -Force
+        }
+    }
+    foreach ($rel in $DaemonFiles) {
+        $stageFile = Join-Path $StagingDir ($rel -replace "/", "\")
+        $liveFile = Join-Path $AppDir ($rel -replace "/", "\")
+        $liveParent = Split-Path -Parent $liveFile
+        if (-not (Test-Path $liveParent)) { New-Item -ItemType Directory -Path $liveParent -Force | Out-Null }
+        Copy-Item -Path $stageFile -Destination $liveFile -Force
+    }
+    $swappedOk = $true
+} catch {
+    Write-Host "[ERROR] Swap failed, rolling back from _backup_prev/..." -ForegroundColor Red
+    if (Test-Path $BackupDir) {
+        foreach ($rel in $DaemonFiles) {
+            $bakFile = Join-Path $BackupDir ($rel -replace "/", "\")
+            if (Test-Path $bakFile) {
+                $liveFile = Join-Path $AppDir ($rel -replace "/", "\")
+                Copy-Item -Path $bakFile -Destination $liveFile -Force
+            }
+        }
+    }
+    throw
+} finally {
+    if (Test-Path $StagingDir) { Remove-Item -Path $StagingDir -Recurse -Force -ErrorAction SilentlyContinue }
+}
+if (-not $swappedOk) { throw "Update swap did not complete." }
+
+# Step D: Create/reuse .venv and install requirements only when hash changes
+$VenvPython = Join-Path $VenvDir "Scripts\python.exe"
+$VenvPythonw = Join-Path $VenvDir "Scripts\pythonw.exe"
+if (-not (Test-Path $VenvPython) -or $Repair) {
+    & $SystemPython -m venv $VenvDir
+}
+$req1 = Join-Path $AppDir "requirements.txt"
+$req2 = Join-Path $AppDir "requirements_sky.txt"
+$combinedHash = ((Get-FileHash -Path $req1 -Algorithm SHA256).Hash + "-" + (Get-FileHash -Path $req2 -Algorithm SHA256).Hash)
+$prevHash = if (Test-Path $ReqHashFile) { (Get-Content -Path $ReqHashFile -Raw).Trim() } else { "" }
+if ($Repair -or ($combinedHash -ne $prevHash)) {
+    & $VenvPython -m pip install --upgrade pip --quiet
+    & $VenvPython -m pip install --prefer-binary -r $req1 -r $req2
+    Set-Content -Path $ReqHashFile -Value $combinedHash -NoNewline -Encoding Ascii
 }
 
-# 4. Initialize ECDSA P-256 cert, SPKI certPin, 256-bit token & verify 108/108 handlers
-$pairArgs = @($daemonPath, "--data-dir", $InstallRoot, "--port", "$WssPort", "--init-pair")
-if ($ResetPair) { $pairArgs += "--reset-pair" }
-$pairJsonRaw = & $venvPython @pairArgs
-$pairInfo = $pairJsonRaw | ConvertFrom-Json
-
-# Restrict InstallRoot permissions strictly to current Windows user
+# Step E: Run 14-subsystem preflight check
+Push-Location $InstallRoot
 try {
-    & icacls $InstallRoot /inheritance:r /grant:r "${env:USERNAME}:(OI)(CI)F" | Out-Null
-} catch {}
+    & $VenvPython -m sky.preflight_check
+} catch {
+    & $VenvPython (Join-Path $AppDir "sky\preflight_check.py")
+} finally {
+    Pop-Location
+}
 
-# 5. Open LocalSubnet-only Firewall rules & register silent pythonw.exe Scheduled Task
-Configure-LocalSubnetFirewall
-Register-SilentBackgroundTask -PythonwExe $venvPythonw -DaemonScript $daemonPath
+# Step F: Create/update Startup auto-start AND Desktop ON/OFF toggle shortcuts
+$DaemonScript = Join-Path $AppDir "jarvis_pc_daemon.py"
+$ToggleScript = Join-Path $AppDir "toggle_jarvis_pc.ps1"
 
-# 6. Print Manual Pairing Fallback (BOTH full certPin AND 1-line jarvis-pair://v1?...) + ASCII QR
-Write-Host ""
-Write-Host "========================================================================" -ForegroundColor Green
-Write-Host "  JARVIS PC DAEMON IS LIVE (SILENT BACKGROUND | $($pairInfo.capabilitiesCount) CAPABILITIES)" -ForegroundColor Green
-Write-Host "  EMERGENCY KILL-SWITCH: Tap [Esc x2] or Slam Mouse Top-Left Corner     " -ForegroundColor Yellow
-Write-Host "========================================================================" -ForegroundColor Green
-Write-Host "  Scan this QR code in Android JARVIS -> Settings -> Connect PC:" -ForegroundColor White
-Write-Host ""
-& $venvPython $daemonPath --data-dir $InstallRoot --port $WssPort --print-qr
-Write-Host ""
-Write-Host "  Manual Pairing Fallback (paste 1-line URI OR enter fields individually):" -ForegroundColor Cyan
-Write-Host "  1-Line Pair URI : $($pairInfo.pairingUri)" -ForegroundColor White
-Write-Host "  WSS URL         : $($pairInfo.wssUrl)" -ForegroundColor White
-Write-Host "  256-bit Token   : $($pairInfo.token)" -ForegroundColor White
-Write-Host "  Full Cert Pin   : $($pairInfo.certPin)" -ForegroundColor White
-Write-Host "========================================================================" -ForegroundColor Green
+if ($manualEnabled -and $StartupDir) {
+    New-ShortcutFile `
+        -LinkPath $StartupLnk `
+        -TargetPath $VenvPythonw `
+        -Arguments "`"$DaemonScript`" --data-dir `"$InstallRoot`" --port $WssPort --udp-port $UdpPort" `
+        -WorkingDirectory $AppDir `
+        -WindowStyle 7 `
+        -Description "JARVIS Sky-Mode Background Auto-Start"
+}
+if ($DesktopDir) {
+    New-ShortcutFile `
+        -LinkPath $DesktopLnk `
+        -TargetPath "powershell.exe" `
+        -Arguments "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$ToggleScript`"" `
+        -WorkingDirectory $AppDir `
+        -WindowStyle 7 `
+        -Description "JARVIS Sky-Mode ON/OFF Toggle"
+}
+
+if ($manualEnabled) {
+    Start-Process -FilePath $VenvPythonw -ArgumentList "`"$DaemonScript`" --data-dir `"$InstallRoot`" --port $WssPort --udp-port $UdpPort" -WorkingDirectory $AppDir
+    Write-Host "[OK] JARVIS Sky-Mode started silently. Desktop toggle created." -ForegroundColor Green
+} else {
+    Write-Host "[OK] Updated successfully (auto-start paused per manual_enabled=false)." -ForegroundColor Yellow
+}
+
+if ($ShowQR -or -not (Test-Path (Join-Path $InstallRoot "pairing_config.json"))) {
+    Write-Host "[INFO] Scan pairing QR in JARVIS Android app -> Settings -> Connect PC." -ForegroundColor Cyan
+} else {
+    Write-Host "[INFO] Existing phone pairing and DPAPI key vault preserved." -ForegroundColor Cyan
+}

@@ -122,6 +122,10 @@ object JarvisFreshStartWiper {
             Layer6TurnArbitrator.clearForTesting()
             AdaptiveHabitAndTasteEngine.resetToDay0(appCtx)
             runCatching { com.jarvis.assistant.memory.UnifiedTimelineRepository.getInstance(appCtx).clearAllForFreshStartWipe() }
+            runCatching {
+                com.jarvis.assistant.handoff.OneSoulHandoffRuntime.getInstance(appCtx)
+                    .requestApiKeyRevoke("android_fresh_start")
+            }
             JarvisPipelineDiagnostics.clearAll()
 
             // 6. Re-seed exact Day-0 clean baseline in SQLite + StateFlows

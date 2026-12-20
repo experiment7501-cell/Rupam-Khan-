@@ -336,6 +336,8 @@ class ZeroTouchPcTunnel private constructor(
                             put("ts", System.currentTimeMillis() / 1000L)
                             put("supportsPush", true)
                             put("supportsOneSoulPush", true)
+                            put("supportsWave6Push", true)
+                            put("skySchemaVersion", com.jarvis.assistant.sky.SkyWave6Contract.SKY_SCHEMA_VERSION)
                         }
                         webSocket.send(hello.toString())
                     }
@@ -410,6 +412,8 @@ class ZeroTouchPcTunnel private constructor(
                     put("clientMac", clientMac)
                     put("supportsPush", true)
                     put("supportsOneSoulPush", true)
+                    put("supportsWave6Push", true)
+                    put("skySchemaVersion", com.jarvis.assistant.sky.SkyWave6Contract.SKY_SCHEMA_VERSION)
                 }
                 webSocket?.send(reply.toString())
             }
@@ -424,6 +428,9 @@ class ZeroTouchPcTunnel private constructor(
                     }
                 } else creds
                 markConnectedForState(updated, layer, rtt)
+                msg.optJSONObject("daemonHello")?.let { daemonHello ->
+                    onWave5CanonicalEnvelope?.invoke(daemonHello)
+                }
             }
 
             "KILL_SWITCH_TRIGGERED" -> {
@@ -479,7 +486,14 @@ class ZeroTouchPcTunnel private constructor(
             "sky_approval_request",
             "sky_approval_resolved",
             "sky_chain_progress",
-            "kill_switch_triggered" -> {
+            "kill_switch_triggered",
+            "daemon_hello",
+            "api_key_sync_ack",
+            "voice_endpoint_claim",
+            "voice_endpoint_release",
+            "voice_endpoint_handoff",
+            "sky_visual_spotlight",
+            "sky_pc_live_voice_control" -> {
                 onWave5CanonicalEnvelope?.invoke(msg)
             }
         }
@@ -876,7 +890,15 @@ class ZeroTouchPcTunnel private constructor(
         val ws = activeWebSocket ?: return false
         if (!handshakeAuthenticated) return false
         val envType = payloadObj.optString("type", "rpc_request").ifBlank { "rpc_request" }
-        val wireType = if (envType == "one_soul_sync") "one_soul_sync" else "rpc_request"
+        val wireType = when (envType) {
+            "one_soul_sync",
+            com.jarvis.assistant.sky.SkyWave6Contract.TYPE_API_KEY_SYNC,
+            com.jarvis.assistant.sky.SkyWave6Contract.TYPE_API_KEY_REVOKE,
+            com.jarvis.assistant.sky.SkyWave6Contract.TYPE_VOICE_ENDPOINT_CLAIM,
+            com.jarvis.assistant.sky.SkyWave6Contract.TYPE_VOICE_ENDPOINT_RELEASE,
+            com.jarvis.assistant.sky.SkyWave6Contract.TYPE_VOICE_ENDPOINT_HANDOFF -> envType
+            else -> "rpc_request"
+        }
         val reqId = "w5_${UUID.randomUUID().toString().replace("-", "").take(12)}"
         val ts = System.currentTimeMillis() / 1000L
         val payloadStr = payloadObj.toString()

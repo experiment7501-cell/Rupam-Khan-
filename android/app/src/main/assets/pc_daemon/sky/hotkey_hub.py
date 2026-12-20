@@ -152,16 +152,25 @@ class GlobalHotkeyHub:
         self._running: bool = False
         self._active_modifiers: Dict[str, float] = {}  # mod_name -> last_press_mono
         self._summon_key_held: bool = False
+        self._combo_physically_held: bool = False
+        self._combo_press_mono: float = -999.0
+        self._hold_threshold_sec: float = 0.300
+        self._hold_ptt_active: bool = False
         self._last_summon_mono: float = -999.0
         self._last_kill_tap_mono: float = -999.0
 
         self._summon_listeners: List[Callable[[], Any]] = []
+        self._tap_toggle_listeners: List[Callable[[], Any]] = []
+        self._hold_ptt_active_listeners: List[Callable[[], Any]] = []
+        self._hold_ptt_release_listeners: List[Callable[[float], Any]] = []
         self._kill_listeners: List[Callable[[str], Any]] = []
         self._raw_key_observers: List[Callable[[str, int, bool], None]] = []
         self._overlay_dismiss_cb: Optional[Callable[[], Any]] = None
         self._timeline_kill_cb: Optional[Callable[[str], Any]] = None
 
         self._ctrl_space_count: int = 0
+        self._tap_toggle_count: int = 0
+        self._hold_ptt_count: int = 0
         self._kill_switch_count: int = 0
         self._stale_modifier_resets: int = 0
 
@@ -185,6 +194,21 @@ class GlobalHotkeyHub:
         with self._lock:
             if cb not in self._summon_listeners:
                 self._summon_listeners.append(cb)
+
+    def add_tap_toggle_listener(self, cb: Callable[[], Any]) -> None:
+        with self._lock:
+            if cb not in self._tap_toggle_listeners:
+                self._tap_toggle_listeners.append(cb)
+
+    def add_hold_ptt_active_listener(self, cb: Callable[[], Any]) -> None:
+        with self._lock:
+            if cb not in self._hold_ptt_active_listeners:
+                self._hold_ptt_active_listeners.append(cb)
+
+    def add_hold_ptt_release_listener(self, cb: Callable[[float], Any]) -> None:
+        with self._lock:
+            if cb not in self._hold_ptt_release_listeners:
+                self._hold_ptt_release_listeners.append(cb)
 
     def add_kill_listener(self, cb: Callable[[str], Any]) -> None:
         with self._lock:
@@ -223,6 +247,8 @@ class GlobalHotkeyHub:
             return {
                 "hotkey_hub_running": bool(self._running),
                 "hotkey_ctrl_space_count": int(self._ctrl_space_count),
+                "hotkey_tap_toggle_count": int(self._tap_toggle_count),
+                "hotkey_hold_ptt_count": int(self._hold_ptt_count),
                 "hotkey_kill_switch_count": int(self._kill_switch_count),
                 "hotkey_stale_modifier_resets": int(self._stale_modifier_resets),
                 "active_keyboard_hooks_count": 1 if self._running else 0,
@@ -300,10 +326,36 @@ class GlobalHotkeyHub:
             summon_main = next((k for k in self._summon_combo if k not in _MODIFIER_KEYS), "space")
 
             if event.kind == "release":
+                released_from_combo = False
+                hold_duration_ms = 0.0
+                was_hold_ptt = False
+                tap_cbs: List[Callable[[], Any]] = []
+                rel_cbs: List[Callable[[float], Any]] = []
                 if key in _MODIFIER_KEYS:
                     self._active_modifiers.pop(key, None)
                 if key == summon_main:
                     self._summon_key_held = False
+                # Order-of-release safety: end hold cleanly when EITHER Ctrl OR Space is released
+                if self._combo_physically_held and (key == summon_main or key in summon_mods):
+                    self._combo_physically_held = False
+                    hold_duration_ms = max(0.0, (now - self._combo_press_mono) * 1000.0)
+                    was_hold_ptt = self._hold_ptt_active or (hold_duration_ms >= (self._hold_threshold_sec * 1000.0))
+                    self._hold_ptt_active = False
+                    released_from_combo = True
+                    if was_hold_ptt:
+                        self._hold_ptt_count += 1
+                        rel_cbs = list(self._hold_ptt_release_listeners)
+                    else:
+                        self._tap_toggle_count += 1
+                        tap_cbs = list(self._tap_toggle_listeners)
+                if released_from_combo:
+                    if was_hold_ptt:
+                        for cb in rel_cbs:
+                            self._dispatch_threadsafe(cb, hold_duration_ms)
+                        return "HOTKEY_HOLD_PTT_RELEASE"
+                    for cb in tap_cbs:
+                        self._dispatch_threadsafe(cb)
+                    return "HOTKEY_TAP_LIVE_TOGGLE"
                 return None
 
             # Key press path
@@ -317,7 +369,13 @@ class GlobalHotkeyHub:
                         except Exception:
                             pass
                 return None
-            if raw_obs:
+
+            # Exact chord check (Ctrl+Space with NO Alt, Shift, or Win held!)
+            is_exact_summon_chord = (
+                key == summon_main
+                and set(self._active_modifiers.keys()) == summon_mods
+            )
+            if not is_exact_summon_chord and raw_obs:
                 for obs in raw_obs:
                     try:
                         obs(key, 0, False)
@@ -331,6 +389,8 @@ class GlobalHotkeyHub:
                     self._last_kill_tap_mono = -999.0
                     self._active_modifiers.clear()
                     self._summon_key_held = False
+                    self._combo_physically_held = False
+                    self._hold_ptt_active = False
                     self._kill_switch_count += 1
                     trigger = "kill_switch"
                     kill_cbs = list(self._kill_listeners)
@@ -338,17 +398,28 @@ class GlobalHotkeyHub:
                     timeline_cb = self._timeline_kill_cb
                 else:
                     self._last_kill_tap_mono = now
-            # 2. Configurable summon hotkey (default Ctrl+Space, debounced)
-            elif key == summon_main and summon_mods.issubset(self._active_modifiers.keys()):
+            # 2. Exact dual-mode Ctrl+Space chord (immune to OS key-repeat floods!)
+            elif is_exact_summon_chord:
+                if self._combo_physically_held:
+                    # OS auto-repeat while held -> promote to HOLD_PTT_ACTIVE once >= 300ms
+                    if not self._hold_ptt_active and (now - self._combo_press_mono) >= self._hold_threshold_sec:
+                        self._hold_ptt_active = True
+                        hold_cbs = list(self._hold_ptt_active_listeners)
+                        for cb in hold_cbs:
+                            self._dispatch_threadsafe(cb)
+                        return "HOTKEY_HOLD_PTT_ACTIVE"
+                    return None
                 if not self._summon_key_held and (now - self._last_summon_mono) >= self._summon_debounce_sec:
                     self._summon_key_held = True
+                    self._combo_physically_held = True
+                    self._combo_press_mono = now
+                    self._hold_ptt_active = False
                     self._last_summon_mono = now
                     self._ctrl_space_count += 1
                     trigger = "summon"
                     summon_cbs = list(self._summon_listeners)
 
         if trigger == "kill_switch":
-            # Immediate synchronous abort token bump cancels in-flight UIA/Vision/Transform/Approvals
             self.abort_token.cancel(reason="ESC_DOUBLE_TAP")
             if dismiss_cb is not None:
                 self._dispatch_threadsafe(dismiss_cb)

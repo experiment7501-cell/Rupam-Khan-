@@ -392,10 +392,45 @@ class NativeAudioEngine(private val appContext: Context) {
             }
         }
         val flushLatencyMs = ((System.nanoTime() - flushStartNs) / 1_000_000L).coerceAtLeast(1L)
+        JarvisPipelineDiagnostics.recordBargeInLocalFlushMs(flushLatencyMs)
+        JarvisPipelineDiagnostics.recordPlaybackQueueDepthMs(0f)
         if (wasSpeaking || currentEpoch > 0L) {
             JarvisPipelineDiagnostics.recordTurnEpochFlush(flushLatencyMs)
         }
         return playedFraction
+    }
+
+    // Stage 6A: Bounded 300ms (9,600 bytes @ 16kHz mono PCM16) barge-in pre-roll ring
+    private val preRollLock = Any()
+    private val preRollBuffer = ByteArray(PREROLL_16K_300MS_BYTES)
+    private var preRollWritePos = 0
+    private var preRollFilled = 0
+
+    fun pushCapturePreRoll16k(pcm16k: ByteArray) {
+        if (pcm16k.isEmpty()) return
+        synchronized(preRollLock) {
+            val len = minOf(pcm16k.size, preRollBuffer.size)
+            val start = pcm16k.size - len
+            for (i in 0 until len) {
+                preRollBuffer[preRollWritePos] = pcm16k[start + i]
+                preRollWritePos = (preRollWritePos + 1) % preRollBuffer.size
+            }
+            preRollFilled = (preRollFilled + len).coerceAtMost(preRollBuffer.size)
+        }
+    }
+
+    fun drainCapturePreRoll16k(): ByteArray {
+        synchronized(preRollLock) {
+            if (preRollFilled <= 0) return ByteArray(0)
+            val out = ByteArray(preRollFilled)
+            val readStart = (preRollWritePos - preRollFilled + preRollBuffer.size) % preRollBuffer.size
+            for (i in 0 until preRollFilled) {
+                out[i] = preRollBuffer[(readStart + i) % preRollBuffer.size]
+            }
+            preRollFilled = 0
+            preRollWritePos = 0
+            return out
+        }
     }
 
     fun stop() {
@@ -1124,6 +1159,7 @@ class NativeAudioEngine(private val appContext: Context) {
         const val HARDWARE_BUFFER_MIN_BYTES = 24_000 * 2 * 180 / 1000
         private const val PLAYBACK_WRITE_CHUNK_BYTES = 1_920 // 40ms @ 24kHz mono
         private const val PLAYBACK_LOCK_SLICE_BYTES = 960 // 20ms @ 24kHz mono
+        const val PREROLL_16K_300MS_BYTES = 9_600 // 300ms @ 16kHz mono PCM16
         const val DRAIN_CEILING_MARGIN_MS = MonotonicFrameDrainTracker.DEFAULT_DRAIN_CEILING_MARGIN_MS
 
         /** Hardware AEC echo tail lockout (`120ms`, within 110–150ms range). */

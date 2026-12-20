@@ -67,6 +67,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -2626,12 +2627,54 @@ fun SettingsSheet(
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Text(
-                                        text = "Offline ZIP",
+                                        text = "V7.5 Offline ZIP",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = palette.ink
                                     )
                                 }
                             }
+                        }
+
+                        // Wave 6: Optional active-call transfer toggle (default OFF preserves Gate 42 active-call protection)
+                        val wave6UserConfigRepo = remember(context) {
+                            com.jarvis.assistant.autoreply.UserConfigRepository.getInstance(context)
+                        }
+                        val wave6UserConfig by wave6UserConfigRepo.configFlow.collectAsState()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(palette.tealMid.copy(alpha = 0.08f))
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .testTag("auto_transfer_active_call_pc_row"),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 10.dp)
+                            ) {
+                                Text(
+                                    text = "Auto-transfer active call to PC on unlock",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = palette.ink
+                                )
+                                Text(
+                                    text = "Transfers only when PC Live Voice is ready (off protects active phone calls)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.inkSecondary
+                                )
+                            }
+                            androidx.compose.material3.Switch(
+                                checked = wave6UserConfig.autoTransferActiveCallToPcOnUnlock,
+                                onCheckedChange = { enabled ->
+                                    wave6UserConfigRepo.updateAutoTransferActiveCallToPcOnUnlock(enabled)
+                                    com.jarvis.assistant.handoff.OneSoulHandoffRuntime.getInstance(context)
+                                        .setAutoTransferActiveCallToPcOnUnlock(enabled)
+                                },
+                                modifier = Modifier.testTag("auto_transfer_active_call_pc_toggle")
+                            )
                         }
 
                         lastExportedPcBundle?.let { bundle ->

@@ -70,6 +70,7 @@
 -keep class com.jarvis.assistant.studio.** { *; }
 -keep class com.jarvis.assistant.youtube.** { *; }
 -keep class com.jarvis.assistant.handoff.** { *; }
+-keep class com.jarvis.assistant.sky.** { *; }
 -keep class com.jarvis.assistant.data.JarvisAutoBackupWorker { *; }
 
 # JDK reflection safety under R8 full mode

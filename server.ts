@@ -35,7 +35,26 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = Number(process.env.PORT) || 3000;
+function readCliOption(flag: string): string | undefined {
+  const args = process.argv.slice(2);
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === flag && i + 1 < args.length) {
+      return args[i + 1];
+    }
+    if (arg.startsWith(`${flag}=`)) {
+      return arg.slice(flag.length + 1);
+    }
+  }
+  return undefined;
+}
+
+const parsedCliPort = Number(readCliOption('--port'));
+const PORT =
+  Number.isFinite(parsedCliPort) && parsedCliPort > 0
+    ? parsedCliPort
+    : Number(process.env.PORT) || 3000;
+const HOST = (readCliOption('--host') || process.env.HOST || '0.0.0.0').trim() || '0.0.0.0';
 const isProd = process.env.NODE_ENV === 'production';
 
 let cachedAiClient: GoogleGenAI | null = null;
@@ -3461,8 +3480,12 @@ ${compactElements || '(none exposed by OEM skin)'}`;
 
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
+    const disableHmr = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        ...(disableHmr ? { ws: false, hmr: false } : { hmr: { server } }),
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -3474,8 +3497,13 @@ ${compactElements || '(none exposed by OEM skin)'}`;
     });
   }
 
-  server.listen(PORT, '0.0.0.0', () => {
-    console.log(`JARVIS server listening on http://0.0.0.0:${PORT}`);
+  server.on('error', (err) => {
+    console.error(`Failed to bind JARVIS server on ${HOST}:${PORT}:`, err);
+    process.exit(1);
+  });
+
+  server.listen(PORT, HOST, () => {
+    console.log(`JARVIS server listening on http://${HOST}:${PORT}`);
   });
 }
 

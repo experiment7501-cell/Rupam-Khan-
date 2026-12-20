@@ -118,6 +118,7 @@ class GeminiLiveClient(
     private val didForceRefreshOnReject = AtomicBoolean(false)
     private val whispersDisabledForSession = AtomicBoolean(false)
     private val lastWhisperSentAtMs = AtomicLong(0L)
+    private val lastSpeechDetectedAtMs = AtomicLong(0L)
     private val serverAudioTurnEpoch = AtomicLong(1L)
     private data class TrackedClientFrame(
         val index: Long,
@@ -456,6 +457,9 @@ class GeminiLiveClient(
             statusNote.trim()
         } else {
             "[INTERNAL_CONTEXT_DO_NOT_READ_ALOUD] ${statusNote.trim()}"
+        }
+        if (shouldSuppressDuplicateWhisper(safeNote)) {
+            return false
         }
         val payload = buildSystemStatusUpdatePayload(safeNote)
         val queued = enqueueTrackedStructuredFrame(payload.toString())
@@ -1272,6 +1276,13 @@ class GeminiLiveClient(
         val serverContent = msg.optJSONObject("serverContent")
         if (serverContent != null) {
             if (serverContent.optBoolean("interrupted", false)) {
+                val nowMs = System.currentTimeMillis()
+                val speechStartMs = lastSpeechDetectedAtMs.get()
+                if (speechStartMs > 0L && nowMs >= speechStartMs) {
+                    com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordBargeInServerInterruptMs(
+                        (nowMs - speechStartMs).coerceAtMost(30_000L)
+                    )
+                }
                 currentlyInSpeakingState.set(false)
                 callbacks.onBargeInInterrupted()
                 callbacks.onStateChanged(LiveConnectionState.LISTENING)
@@ -1545,8 +1556,10 @@ class GeminiLiveClient(
         const val OPT_FIELD_END_SENSITIVITY = "endOfSpeechSensitivity"
         const val OPT_FIELD_AFFECTIVE = "enableAffectiveDialog"
         const val MAX_REPLAY_QUEUE_SIZE = 16
-        const val DEFAULT_PREFIX_PADDING_MS = 180
-        const val DEFAULT_SILENCE_DURATION_MS = 500
+        const val DEFAULT_PREFIX_PADDING_MS = 150
+        const val DEFAULT_SILENCE_DURATION_MS = 380
+        const val CONTEXT_COMPRESSION_TRIGGER_TOKENS = 24_000
+        const val CONTEXT_COMPRESSION_TARGET_TOKENS = 12_000
         const val QUICK_RESUME_GAP_MS = 3L * 60_000L
 
         fun detectUnsupportedOptionalField(reasonText: String): String? {
@@ -1614,6 +1627,7 @@ class GeminiLiveClient(
                     put("silenceDurationMs", silenceDurationMs.coerceIn(250, 1_500))
                 }
                 if (includeEndOfSpeechSensitivity) {
+                    put("startOfSpeechSensitivity", "START_SENSITIVITY_LOW")
                     put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
                 }
             }
@@ -1661,14 +1675,24 @@ class GeminiLiveClient(
                         if (enableContextWindowCompression) {
                             put(
                                 "contextWindowCompression",
-                                JSONObject().put("slidingWindow", JSONObject())
+                                JSONObject()
+                                    .put("triggerTokens", CONTEXT_COMPRESSION_TRIGGER_TOKENS)
+                                    .put(
+                                        "slidingWindow",
+                                        JSONObject().put("targetTokens", CONTEXT_COMPRESSION_TARGET_TOKENS)
+                                    )
                             )
+                            com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordContextCompressionActive(true)
+                        } else {
+                            com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordContextCompressionActive(false)
                         }
                         put("inputAudioTranscription", JSONObject())
                         put("outputAudioTranscription", JSONObject())
                         put(
                             "realtimeInputConfig",
-                            JSONObject().put("automaticActivityDetection", aadObj)
+                            JSONObject()
+                                .put("activityHandling", "START_OF_ACTIVITY_INTERRUPTS")
+                                .put("automaticActivityDetection", aadObj)
                         )
                         put(
                             "systemInstruction",
@@ -1690,6 +1714,33 @@ class GeminiLiveClient(
                 "realtimeInput",
                 JSONObject().put("audioStreamEnd", true)
             )
+        }
+
+        private val lastWhisperHashLock = Any()
+        @Volatile
+        private var lastWhisperCanonical: String = ""
+
+        /**
+         * Delta-only mid-call whisper deduplication: skips re-sending identical state whispers
+         * to prevent latency creep and redundant prompt bloat during continuous calls.
+         */
+        fun shouldSuppressDuplicateWhisper(whisperText: String): Boolean {
+            val canonical = whisperText.trim().lowercase().replace(Regex("\\s+"), " ")
+            if (canonical.isEmpty()) return true
+            synchronized(lastWhisperHashLock) {
+                if (canonical == lastWhisperCanonical) {
+                    com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordWhisperSuppressedDedup()
+                    return true
+                }
+                lastWhisperCanonical = canonical
+                return false
+            }
+        }
+
+        fun resetWhisperDedup() {
+            synchronized(lastWhisperHashLock) {
+                lastWhisperCanonical = ""
+            }
         }
 
         /**

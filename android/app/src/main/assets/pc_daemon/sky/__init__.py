@@ -215,6 +215,48 @@ from .handoff_engine import (
     sanitize_filename,
     validate_handoff_file_path,
 )
+from .secure_key_vault import (
+    SecureKeyVault,
+    compute_key_fingerprint,
+)
+from .instance_guard import (
+    InstanceGuard,
+    MUTEX_NAME,
+)
+from .wasapi_duck_controller import (
+    DEFAULT_DUCK_FACTOR,
+    PcWasapiDuckController,
+)
+from .voice_arbitrator import (
+    OWNER_PC,
+    OWNER_PHONE,
+    VoiceEndpointArbitrator,
+)
+from .pc_live_vision_streamer import (
+    AUTO_PAUSE_CHAT_SEC,
+    MAX_FRAME_BYTES,
+    MAX_FRAME_WIDTH,
+    PcLiveVisionStreamer,
+)
+from .pc_live_voice_engine import (
+    FOLLOW_UP_IDLE_SEC,
+    FOLLOW_UP_MAX_EXTENDED_SEC,
+    HUMAN_COMPANION_AND_RESPECT_LOCK,
+    MAX_FOLLOW_UP_CHAIN,
+    PcLiveVoiceEngine,
+    PriorityWsSendQueue,
+    STATE_CONTINUOUS_LIVE,
+    STATE_FOLLOW_UP_10S,
+    STATE_HOLD_PTT_RECORDING,
+    STATE_IDLE,
+    STATE_PROCESSING_AND_SPEAKING,
+    build_exact_gemini_live_setup_payload,
+    build_live_video_frame_payload,
+    compute_pcm16_rms,
+    is_follow_up_dismiss_phrase,
+    resample_pcm16_linear,
+    sanitize_live_transcript,
+)
 
 __all__ = [
     "AbortToken",

@@ -198,3 +198,77 @@ tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
     }
 }
+
+abstract class PackageJarvisPcOfflineZipTask extends DefaultTask {
+    @InputDirectory
+    @PathSensitive(PathSensitivity.RELATIVE)
+    abstract DirectoryProperty getSourceDir()
+
+    @OutputDirectory
+    abstract DirectoryProperty getOutputDir()
+
+    @TaskAction
+    void packageBundle() {
+        File srcRoot = getSourceDir().get().getAsFile()
+        if (!srcRoot.exists() || !srcRoot.isDirectory()) {
+            throw new GradleException("JARVIS PC daemon source directory missing: " + srcRoot.absolutePath)
+        }
+        File outRoot = getOutputDir().get().getAsFile()
+        if (!outRoot.exists()) {
+            outRoot.mkdirs()
+        }
+        File zipFile = new File(outRoot, "JARVIS_PC_Daemon_V75_OfflineBundle.zip")
+        List<File> included = []
+        srcRoot.eachFileRecurse(groovy.io.FileType.FILES) { File f ->
+            String rel = srcRoot.toPath().relativize(f.toPath()).toString().replace('\\', '/')
+            boolean excluded = rel.contains('__pycache__/') ||
+                rel.endsWith('.pyc') ||
+                rel.startsWith('tests/') ||
+                rel.contains('/tests/') ||
+                rel.startsWith('.venv/') ||
+                rel.contains('/.venv/') ||
+                rel.startsWith('.pytest_cache/') ||
+                rel.contains('/.pytest_cache/') ||
+                rel.endsWith('.log')
+            if (!excluded) {
+                included.add(f)
+            }
+        }
+        if (included.isEmpty()) {
+            throw new GradleException("JARVIS V7.5 offline bundle ZIP would be empty - aborting build.")
+        }
+        included.sort { File a, File b -> a.absolutePath <=> b.absolutePath }
+        new java.util.zip.ZipOutputStream(new java.io.BufferedOutputStream(new java.io.FileOutputStream(zipFile))).withCloseable { java.util.zip.ZipOutputStream zos ->
+            included.each { File f ->
+                String entryName = srcRoot.toPath().relativize(f.toPath()).toString().replace('\\', '/')
+                zos.putNextEntry(new java.util.zip.ZipEntry(entryName))
+                f.withInputStream { java.io.InputStream is ->
+                    zos << is
+                }
+                zos.closeEntry()
+            }
+            String batContent = "@echo off\r\n" +
+                "title JARVIS V7.5 Sky-Mode Offline Setup\r\n" +
+                "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"%~dp0install_jarvis_pc.ps1\" -OfflineDir \"%~dp0\"\r\n" +
+                "if errorlevel 1 (\r\n" +
+                "  echo.\r\n" +
+                "  echo [ERROR] JARVIS V7.5 setup exited with an error.\r\n" +
+                "  pause\r\n" +
+                ")\r\n"
+            zos.putNextEntry(new java.util.zip.ZipEntry("Run_JARVIS_Offline_Setup.bat"))
+            zos.write(batContent.getBytes("UTF-8"))
+            zos.closeEntry()
+        }
+    }
+}
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        String capName = variant.name.substring(0, 1).toUpperCase(java.util.Locale.ROOT) + variant.name.substring(1)
+        def zipTaskProvider = tasks.register("packageJarvisPcOfflineZip${capName}", PackageJarvisPcOfflineZipTask) {
+            sourceDir.set(file("${projectDir}/src/main/assets/pc_daemon"))
+            outputDir.set(layout.buildDirectory.dir("generated/jarvis_pc_zip/${variant.name}"))
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(zipTaskProvider, { it.getOutputDir() })
+    }
+}

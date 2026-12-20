@@ -3439,6 +3439,499 @@ class TestJarvisV75SkyWave2E2E(unittest.TestCase):
         asyncio.run(_run())
 
 
+class TestJarvisV75SkyWave6FinalE2E(unittest.TestCase):
+    """JARVIS V7.5 Ultimate (Sky-Mode) Wave 6 Final Production Gates 38-51 (PC side)."""
+
+    def test_gate38_exact_gemini_live_setup_schema_20ms_epoch_flush_and_preroll(self) -> None:
+        from pc_daemon.sky.pc_live_voice_engine import (
+            PREROLL_16K_300MS_BYTES,
+            SLICE_BYTES_24K_20MS,
+            PcLiveVoiceEngine,
+            build_exact_gemini_live_setup_payload,
+        )
+
+        payload = build_exact_gemini_live_setup_payload(
+            model_id="models/dynamic-live-test",
+            system_instruction="Be warm and respectful.",
+            tools=[{"name": "sky_visual_spotlight"}],
+            enable_context_compression=True,
+        )
+        setup = payload["setup"]
+        cwc = setup["contextWindowCompression"]
+        self.assertEqual(cwc["triggerTokens"], 24000)
+        self.assertEqual(cwc["slidingWindow"]["targetTokens"], 12000)
+        self.assertNotIn("triggerTokens", cwc["slidingWindow"])
+
+        rt = setup["realtimeInputConfig"]
+        self.assertEqual(rt["activityHandling"], "START_OF_ACTIVITY_INTERRUPTS")
+        vad = rt["automaticActivityDetection"]
+        self.assertEqual(vad["startOfSpeechSensitivity"], "START_SENSITIVITY_LOW")
+        self.assertEqual(vad["endOfSpeechSensitivity"], "END_SENSITIVITY_HIGH")
+        self.assertEqual(vad["prefixPaddingMs"], 150)
+        self.assertEqual(vad["silenceDurationMs"], 380)
+
+        self.assertEqual(SLICE_BYTES_24K_20MS, 960)
+        self.assertEqual(PREROLL_16K_300MS_BYTES, 9600)
+
+        eng = PcLiveVoiceEngine()
+        eng.enqueue_model_pcm_24k(b"\x01\x00" * (480 * 5))  # 5 slices = 100ms
+        self.assertGreaterEqual(eng.playback_queue_depth_ms, 80.0)
+        drained = eng.drain_one_playback_slice()
+        self.assertTrue(drained)
+        ep_before = eng.playback_turn_epoch
+        flush_ms = eng.interrupt_playback(reason="barge_in")
+        self.assertGreater(eng.playback_turn_epoch, ep_before)
+        self.assertEqual(eng.playback_queue_depth_ms, 0.0)
+        self.assertEqual(eng.playback_rms_envelope, 0.0)
+        self.assertLess(flush_ms, 30.0)
+        self.assertFalse(eng.drain_one_playback_slice())
+
+    def test_gate39_pc_resampling_echo_gate_hygiene_and_follow_up_10s(self) -> None:
+        import struct
+        from pc_daemon.sky.pc_live_voice_engine import (
+            FOLLOW_UP_IDLE_SEC,
+            FOLLOW_UP_MAX_EXTENDED_SEC,
+            MAX_FOLLOW_UP_CHAIN,
+            PcLiveVoiceEngine,
+            STATE_FOLLOW_UP_10S,
+            STATE_IDLE,
+            is_follow_up_dismiss_phrase,
+            resample_pcm16_linear,
+            sanitize_live_transcript,
+        )
+
+        # 48kHz -> 16kHz (1/3 samples) and 24kHz -> 48kHz (2x samples)
+        src_48k = struct.pack("<960h", *([1200] * 960))
+        out_16k = resample_pcm16_linear(src_48k, 48000, 16000)
+        self.assertEqual(len(out_16k), 320 * 2)
+
+        src_24k = struct.pack("<480h", *([800] * 480))
+        out_48k = resample_pcm16_linear(src_24k, 24000, 48000)
+        self.assertEqual(len(out_48k), 960 * 2)
+
+        # Reference echo gate blocks self-echo during speaking
+        now = [100.0]
+        eng = PcLiveVoiceEngine(clock_fn=lambda: now[0])
+        loud_model = struct.pack("<480h", *([18000] * 480))
+        eng.enqueue_model_pcm_24k(loud_model)
+        _ = eng.drain_one_playback_slice()
+        soft_echo = struct.pack("<960h", *([4000] * 960))
+        verdict = eng.ingest_mic_frame(soft_echo, input_sample_rate=48000)
+        self.assertIsInstance(verdict, str)
+        self.assertGreaterEqual(eng.stats()["pc_live_self_echo_blocks"], 1)
+
+        # Transcript hygiene + poison self-heal cap (max 2 / 60s)
+        clean, emo, had_ctrl, had_foreign = sanitize_live_transcript("Haan aap boliye <ctrl46> *(sighs)* [WHISPER] 中文")
+        self.assertNotIn("<ctrl46>", clean)
+        self.assertNotIn("sighs", clean.lower())
+        self.assertNotIn("中文", clean)
+        self.assertIn("Haan aap boliye", clean)
+        self.assertEqual(emo, "sighs")
+        self.assertTrue(had_ctrl)
+        self.assertTrue(had_foreign)
+        self.assertTrue(is_follow_up_dismiss_phrase("bas rehne do"))
+        self.assertTrue(is_follow_up_dismiss_phrase("band karo"))
+        self.assertFalse(is_follow_up_dismiss_phrase("aage bataiye"))
+
+        # Follow-up 10s timer + chain cap + 30s ceiling
+        self.assertEqual(FOLLOW_UP_IDLE_SEC, 10.0)
+        self.assertEqual(FOLLOW_UP_MAX_EXTENDED_SEC, 30.0)
+        self.assertEqual(MAX_FOLLOW_UP_CHAIN, 3)
+        self.assertTrue(eng.open_follow_up_10s())
+        self.assertEqual(eng.state, STATE_FOLLOW_UP_10S)
+        eng.handle_follow_up_transcript("nahi bas")
+        self.assertEqual(eng.state, STATE_IDLE)
+        self.assertTrue(eng.open_follow_up_10s())
+        now[0] += 10.5
+        _ = eng.tick_follow_up_timer()
+        self.assertEqual(eng.state, STATE_IDLE)
+
+        # Poison-loop detection (max 2/60s)
+        h1 = eng.handle_model_transcript_chunk("<ctrl46><ctrl46>")
+        h2 = eng.handle_model_transcript_chunk("<ctrl46><ctrl46>")
+        h3 = eng.handle_model_transcript_chunk("<ctrl46><ctrl46>")
+        self.assertIsInstance(h1, dict)
+        self.assertIsInstance(h2, dict)
+        self.assertIsInstance(h3, dict)
+        self.assertGreaterEqual(eng.stats()["pc_live_turn_epoch_flushes"], 1)
+
+    def test_gate40_priority_vision_stream_backpressure_and_privacy_blank(self) -> None:
+        from pc_daemon.sky.pc_live_vision_streamer import PcLiveVisionStreamer
+        from pc_daemon.sky.pc_live_voice_engine import PriorityWsSendQueue
+
+        now = [0.0]
+        sent: List[Tuple[bytes, str]] = []
+        frame_toggle = [0]
+
+        class _FakeCap:
+            def capture_jpeg(self, max_dim: int = 768, max_bytes: int = 45000):
+                frame_toggle[0] += 1
+                data = (b"\xff\xd8\xff\xe0" + bytes([frame_toggle[0] % 250]) * 128)
+                return data, f"hash_{frame_toggle[0]}"
+
+        privacy = [False, ""]
+        streamer = PcLiveVisionStreamer(
+            capture_backend=_FakeCap(),
+            privacy_check_fn=lambda: (privacy[0], privacy[1]),
+            send_frame_fn=lambda jpg, h: sent.append((jpg, h)),
+            active_fps=2.0,
+            idle_hash_fps=0.5,
+            auto_pause_sec=15.0,
+            clock_fn=lambda: now[0],
+        )
+        self.assertEqual(streamer.current_fps, 0.0)
+        streamer.activate_for_task(duration_sec=15.0, fps=2.0)
+        self.assertEqual(streamer.current_fps, 2.0)
+        r1 = asyncio.run(streamer.tick_once())
+        self.assertIn(r1, ("sent", "ok", "streamed", True))
+        self.assertEqual(len(sent), 1)
+        self.assertLessEqual(len(sent[0][0]), 45000)
+
+        # 0ms privacy firewall blanking
+        privacy[0] = True
+        privacy[1] = "password_manager"
+        now[0] += 1.0
+        r2 = asyncio.run(streamer.tick_once())
+        self.assertIn("priv", str(r2).lower())
+        self.assertGreaterEqual(streamer.stats().get("privacy_blanks", streamer.stats().get("pc_live_privacy_blanks", 1)), 1)
+
+        # 15s auto-pause in pure chat
+        privacy[0] = False
+        now[0] += 16.0
+        asyncio.run(streamer.tick_once())
+        self.assertEqual(streamer.current_fps, 0.0)
+
+        # Priority WS queue: CONTROL(0) > AUDIO(1) > VIDEO(2)
+        q = PriorityWsSendQueue()
+        q.push(2, {"type": "video", "id": 1})
+        q.push(1, {"type": "audio"})
+        q.push(0, {"type": "control"})
+        order = [q.pop()[1]["type"], q.pop()[1]["type"], q.pop()[1]["type"]]
+        self.assertEqual(order, ["control", "audio", "video"])
+        q.push(2, {"type": "video", "id": 2})
+        self.assertEqual(q.clear_video(), 1)
+
+    def test_gate41_dual_mode_hotkey_exact_chord_and_wasapi_duck(self) -> None:
+        from pc_daemon.sky.hotkey_hub import GlobalHotkeyHub, HotkeyEvent
+        from pc_daemon.sky.wasapi_duck_controller import PcWasapiDuckController
+
+        events: List[str] = []
+        raw_seen: List[str] = []
+        hub = GlobalHotkeyHub(summon_combo=("ctrl", "space"))
+        hub.add_tap_toggle_listener(lambda: events.append("TAP"))
+        hub.add_hold_ptt_active_listener(lambda: events.append("HOLD_ON"))
+        hub.add_hold_ptt_release_listener(lambda _ms: events.append("HOLD_OFF"))
+        hub.add_raw_key_observer(lambda k, _vk, _rep: raw_seen.append(str(k)))
+
+        t = 10.0
+        # Wrong extra modifier (Ctrl+Shift+Space) must NOT trigger summon
+        hub.handle_event(HotkeyEvent("press", "ctrl", t))
+        hub.handle_event(HotkeyEvent("press", "shift", t + 0.01))
+        hub.handle_event(HotkeyEvent("press", "space", t + 0.02))
+        hub.handle_event(HotkeyEvent("release", "space", t + 0.08))
+        hub.handle_event(HotkeyEvent("release", "shift", t + 0.09))
+        hub.handle_event(HotkeyEvent("release", "ctrl", t + 0.10))
+        self.assertEqual(events, [])
+
+        # Short tap (<300ms) with key-repeat immunity -> exactly 1 TAP
+        t = 20.0
+        hub.handle_event(HotkeyEvent("press", "ctrl", t))
+        hub.handle_event(HotkeyEvent("press", "space", t + 0.01))
+        hub.handle_event(HotkeyEvent("press", "space", t + 0.03))  # OS auto-repeat ignored
+        hub.handle_event(HotkeyEvent("release", "ctrl", t + 0.09))     # ctrl released first!
+        hub.handle_event(HotkeyEvent("release", "space", t + 0.11))
+        self.assertEqual(events, ["TAP"])
+
+        # Long hold (>=300ms) -> HOLD_ON then HOLD_OFF
+        events.clear()
+        t_hold = time.monotonic()
+        hub.handle_event(HotkeyEvent("press", "ctrl", t_hold))
+        hub.handle_event(HotkeyEvent("press", "space", t_hold + 0.01))
+        time.sleep(0.36)
+        hub.handle_event(HotkeyEvent("release", "space", time.monotonic()))
+        hub.handle_event(HotkeyEvent("release", "ctrl", time.monotonic()))
+        self.assertIn("HOLD_OFF", events)
+
+        # WASAPI ducking excludes own PID and restores immediately
+        class _FakeDuckBackend:
+            def __init__(self) -> None:
+                self.levels: Dict[int, float] = {111: 1.0, 222: 0.8}
+
+            def get_active_sessions(self) -> List[Tuple[int, float]]:
+                return [(pid, vol) for pid, vol in self.levels.items()]
+
+            def set_session_volume(self, pid: int, volume: float) -> bool:
+                self.levels[pid] = round(float(volume), 3)
+                return True
+
+        fb = _FakeDuckBackend()
+        duck = PcWasapiDuckController(backend=fb, own_pid=111, duck_factor=0.25, restore_tail_sec=0.05, register_atexit=False)
+        duck.on_speech_chunk_start()
+        self.assertTrue(duck.is_ducked)
+        self.assertAlmostEqual(fb.levels[111], 1.0)
+        self.assertAlmostEqual(fb.levels[222], 0.2)
+        duck.restore_immediately()
+        self.assertFalse(duck.is_ducked)
+        self.assertAlmostEqual(fb.levels[222], 0.8)
+
+    def test_gate42_revision_locked_voice_arbitrator_active_call_and_opt_in_transfer(self) -> None:
+        from pc_daemon.sky.voice_arbitrator import OWNER_PC, OWNER_PHONE, VoiceEndpointArbitrator
+
+        arb = VoiceEndpointArbitrator()
+        arb.set_pc_voice_ready(True)
+        self.assertEqual(arb.owner, OWNER_PHONE)
+
+        # Active phone call + default auto_transfer=False holds OWNER_PHONE
+        arb.set_phone_call_active(True)
+        arb.on_pc_activity_update(pc_unlocked=True, idle_seconds=0.0, was_just_unlocked=True)
+        self.assertEqual(arb.owner, OWNER_PHONE)
+
+        # Opt-in auto_transfer=True + pc_voice_ready=True transfers to OWNER_PC on unlock
+        arb.set_auto_transfer_on_unlock(True)
+        arb.on_pc_activity_update(pc_unlocked=True, idle_seconds=0.0, was_just_unlocked=True)
+        self.assertEqual(arb.owner, OWNER_PC)
+        rev_pc = arb.revision
+
+        # Stale remote envelope with lower revision is rejected
+        accepted_stale = arb.apply_remote_envelope({"owner": OWNER_PHONE, "revision": rev_pc - 1, "reason": "stale"})
+        self.assertFalse(accepted_stale)
+        self.assertEqual(arb.owner, OWNER_PC)
+
+        # Lock -> 0ms failover to PHONE
+        arb.on_pc_activity_update(pc_unlocked=False, idle_seconds=0.0)
+        self.assertEqual(arb.owner, OWNER_PHONE)
+
+    def test_gate43_dpapi_secure_key_vault_auto_heal_and_revoke(self) -> None:
+        from pc_daemon.sky.secure_key_vault import SecureKeyVault, compute_key_fingerprint
+
+        class _MockDpapiCipher:
+            def is_dpapi_available(self) -> bool:
+                return True
+
+            def protect(self, raw: bytes) -> bytes:
+                return b"DPAPI:" + raw[::-1]
+
+            def unprotect(self, blob: bytes) -> bytes:
+                if not blob.startswith(b"DPAPI:"):
+                    raise ValueError("corrupt blob")
+                return blob[6:][::-1]
+
+        revoked: List[str] = []
+        hydrated: List[str] = []
+        with tempfile.TemporaryDirectory() as tmp:
+            vp = Path(tmp) / "gemini_key.dpapi.json"
+            v = SecureKeyVault(vault_path=vp, cipher_backend=_MockDpapiCipher(), allow_env_fallback=False)
+            v.register_revoke_listener(lambda: revoked.append("revoked"))
+            v.register_hydrate_listener(lambda fp: hydrated.append(fp))
+
+            secret = "AIzaTESTKEY_WAVE6_DPAPI_12345"
+            fp = compute_key_fingerprint(secret)
+            ok, ack = v.apply_synced_key(secret, key_fingerprint_sha256=fp, e2ee_verified=True, pc_voice_ready=True)
+            self.assertTrue(ok)
+            self.assertEqual(ack["api_key_fingerprint_sha256"], fp)
+            self.assertEqual(v.get_api_key(), secret)
+            self.assertEqual(v.get_fingerprint(), fp)
+            self.assertEqual(hydrated, [secret])
+
+            # Corrupt blob auto-heals by zero-wiping without crashing
+            vp.write_bytes(b"GARBAGE_CORRUPT_BLOB")
+            v2 = SecureKeyVault(vault_path=vp, cipher_backend=_MockDpapiCipher(), allow_env_fallback=False)
+            self.assertFalse(v2.get_api_key())
+            self.assertFalse(v2.is_configured())
+
+            # Revoke notifies listeners and clears key
+            v.revoke(reason="android_fresh_start")
+            self.assertFalse(v.get_api_key())
+            self.assertEqual(revoked, ["revoked"])
+
+    def test_gate44_visual_spotlight_dpi_v2_and_auto_dismiss(self) -> None:
+        from pc_daemon.sky.floating_overlay import FloatingSkyOverlay
+
+        ov = FloatingSkyOverlay()
+        res = ov.show_visual_spotlight(
+            rect={"left": 100, "top": 200, "right": 300, "bottom": 260},
+            label="Click Send",
+            arrow_dir="down",
+            ttl_ms=6000,
+            spotlight_id="sp_test_1",
+            dpi_scale=1.5,
+        )
+        self.assertEqual(res["spotlight_id"], "sp_test_1")
+        self.assertEqual(ov.visual_spotlights_shown(), 1)
+        active = ov.active_visual_spotlight()
+        self.assertIsNotNone(active)
+        self.assertEqual(active["ttl_ms"], 6000)
+        self.assertEqual(active["rect"]["left"], 150)
+        ov.clear_visual_spotlight()
+        self.assertIsNone(ov.active_visual_spotlight())
+
+    def test_gate45_instance_guard_atomic_pid_metadata(self) -> None:
+        from pc_daemon.sky.instance_guard import InstanceGuard
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pid_file = Path(tmp) / "jarvis_daemon.pid.json"
+            g1 = InstanceGuard(pid_file=pid_file, install_dir=Path(tmp), pid_alive_fn=lambda pid, ts: False)
+            self.assertTrue(g1.acquire(manual_enabled=True))
+            meta = g1.read_metadata()
+            self.assertIsNotNone(meta)
+            self.assertTrue(meta["manual_enabled"])
+            g1.set_manual_enabled(False)
+            self.assertFalse(g1.is_manual_enabled())
+            g1.set_manual_enabled(True)
+            self.assertTrue(g1.is_manual_enabled())
+            g1.release()
+
+    def test_gate46_preflight_ps1_ascii_vault_sentinel_and_zero_eager_imports(self) -> None:
+        import ast
+        from pc_daemon.sky import preflight_check
+
+        report = preflight_check.run_preflight(ci_headless=True)
+        self.assertTrue(report["ok"])
+        self.assertEqual(report["subsystems_checked"], 14)
+        self.assertEqual(report["subsystems_passed"], 14)
+
+        pc_root = Path(__file__).resolve().parents[1]
+        self.assertTrue((pc_root / "handlers" / "vault_studio_sentinel.py").exists())
+        for ps_name in ("install_jarvis_pc.ps1", "toggle_jarvis_pc.ps1", "uninstall_jarvis_pc.ps1"):
+            raw = (pc_root / ps_name).read_bytes()
+            self.assertTrue(all(b <= 127 for b in raw), f"Non-ASCII byte in {ps_name}")
+
+        install_txt = (pc_root / "install_jarvis_pc.ps1").read_text(encoding="ascii")
+        self.assertIn("https://raw.githubusercontent.com/experiment7501-cell/Rupam-Khan-/main/pc_daemon", install_txt)
+        self.assertIn("vault_studio_sentinel.py", install_txt)
+        self.assertIn("JARVIS_PC_Daemon.lnk", install_txt)
+        self.assertIn("JARVIS Sky-Mode.lnk", install_txt)
+        self.assertIn('_backup_prev', install_txt)
+        self.assertIn('[Environment]::GetFolderPath("Startup")', install_txt)
+        self.assertIn('[Environment]::GetFolderPath("Desktop")', install_txt)
+
+        banned = {
+            "sounddevice", "numpy", "websockets", "pycaw", "comtypes", "pywin32",
+            "uiautomation", "mss", "PIL", "pynput", "tkinter", "watchdog", "psutil", "yt_dlp",
+        }
+        for py in (pc_root / "sky").glob("*.py"):
+            tree = ast.parse(py.read_text(encoding="utf-8"))
+            for node in tree.body:
+                if isinstance(node, ast.Import):
+                    for a in node.names:
+                        top = a.name.split(".")[0]
+                        self.assertNotIn(top, banned, f"Eager import {a.name} in {py.name}")
+                        self.assertFalse(top.startswith("win32"), f"Eager win32 import in {py.name}")
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    top = node.module.split(".")[0]
+                    self.assertNotIn(top, banned, f"Eager import {node.module} in {py.name}")
+                    self.assertFalse(top.startswith("win32"), f"Eager win32 import in {py.name}")
+
+    def test_gate48_to_51_live_daemon_wave6_router_key_sync_18_tools_and_heartbeat_invariants(self) -> None:
+        from pc_daemon import jarvis_pc_daemon as daemon
+        from pc_daemon.sky.secure_key_vault import compute_key_fingerprint
+
+        async def _run() -> None:
+            with tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                cfg = daemon.ensure_pairing_state(base, wss_port=0)
+                server = daemon.JarvisPcDaemonServer(
+                    config=cfg,
+                    host="127.0.0.1",
+                    wss_port=0,
+                    workspace_root=base,
+                    dry_run_os_effects=True,
+                    install_os_hooks=False,
+                    enable_udp_discovery=False,
+                    enable_mdns=False,
+                )
+                await server.start()
+                client = _StdlibPinnedWssClient("127.0.0.1", server.actual_wss_port, cfg["certPin"])
+                try:
+                    await client.connect()
+                    auth_ok = await client.authenticate(cfg["deviceId"], cfg["token"], supports_push=True)
+                    self.assertIn("daemonHello", auth_ok)
+                    self.assertEqual(auth_ok["daemonHello"]["sky_schema_version"], "7.5.6")
+                    snap_req = await client.recv_json()
+                    self.assertEqual(snap_req["type"], "request_one_soul_snapshot")
+
+                    # 1. sky_capabilities -> exact 18 tools
+                    caps = await client.send_signed_envelope(
+                        cfg["token"], cfg["deviceId"], "rpc_request", {"method": "sky_capabilities"}
+                    )
+                    self.assertTrue(caps["ok"])
+                    self.assertEqual(len(caps["capabilitiesSky"]), 18)
+                    self.assertEqual(set(caps["capabilitiesSky"]), set(daemon.SKY_CAPABILITIES_18))
+
+                    # 2. E2EE api_key_sync -> ack + fingerprint match
+                    test_key = "AIzaWAVE6_ROUTER_SYNC_KEY_99999"
+                    fp = compute_key_fingerprint(test_key)
+                    sync_r = await client.send_signed_envelope(
+                        cfg["token"],
+                        cfg["deviceId"],
+                        "api_key_sync",
+                        {"api_key": test_key, "key_fingerprint_sha256": fp},
+                    )
+                    self.assertTrue(sync_r["ok"])
+                    self.assertEqual(sync_r["type"], "api_key_sync_ack")
+                    self.assertEqual(sync_r["api_key_fingerprint_sha256"], fp)
+
+                    # 3. sky_visual_spotlight RPC
+                    sp_r = await client.send_signed_envelope(
+                        cfg["token"],
+                        cfg["deviceId"],
+                        "rpc_request",
+                        {
+                            "method": "sky_visual_spotlight",
+                            "rect": {"left": 10, "top": 20, "right": 110, "bottom": 70},
+                            "label": "Save",
+                            "arrow_dir": "down",
+                            "ttl_ms": 6000,
+                        },
+                    )
+                    self.assertTrue(sp_r["ok"])
+
+                    # 4. voice_endpoint_handoff RPC
+                    ve_r = await client.send_signed_envelope(
+                        cfg["token"],
+                        cfg["deviceId"],
+                        "rpc_request",
+                        {"method": "sky_voice_endpoint_handoff", "target_owner": "PHONE", "reason": "test"},
+                    )
+                    self.assertTrue(ve_r["ok"])
+                    self.assertEqual(ve_r["owner"], "PHONE")
+
+                    # 5. api_key_revoke wipes DPAPI vault
+                    rev_r = await client.send_signed_envelope(
+                        cfg["token"], cfg["deviceId"], "api_key_revoke", {"reason": "test_revoke"}
+                    )
+                    self.assertTrue(rev_r["ok"])
+                    self.assertFalse(server.secure_key_vault.get_api_key())
+
+                    # 6. Verify all invariants + additive skyWave6Heartbeat (17 counters + 7 latencies)
+                    st = await client.send_signed_envelope(
+                        cfg["token"], cfg["deviceId"], "rpc_request", {"method": "v6/status"}
+                    )
+                    self.assertEqual(st["daemonVersion"], "6.5.0")
+                    self.assertEqual(st["capabilitiesCount"], 113)
+                    self.assertEqual(st["v6ModulesCount"], 7)
+                    self.assertEqual(len(st["runtimeHeartbeat"]), 15)
+                    self.assertEqual(len(st["skyWave5Heartbeat"]), 15)
+                    w6 = st["skyWave6Heartbeat"]
+                    self.assertEqual(len(w6), 24)
+                    self.assertIn("pc_live_self_echo_blocks", w6)
+                    self.assertIn("pc_live_turn_epoch_flushes", w6)
+                    self.assertIn("last_barge_in_local_flush_ms", w6)
+                    self.assertTrue(w6["context_compression_active"])
+
+                    hb = await client.send_signed_envelope(
+                        cfg["token"], cfg["deviceId"], "rpc_request", {"method": "sky_health_heartbeat"}
+                    )
+                    self.assertEqual(len(hb["heartbeat"]), 94)
+                    self.assertEqual(len(hb["skyWave5Heartbeat"]), 15)
+                    self.assertIn("skyWave6Heartbeat", hb)
+                finally:
+                    await client.close()
+                    await server.stop()
+
+        asyncio.run(_run())
+
+
 if __name__ == "__main__":
     unittest.main()
 

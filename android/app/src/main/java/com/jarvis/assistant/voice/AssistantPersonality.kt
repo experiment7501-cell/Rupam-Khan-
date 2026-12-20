@@ -984,6 +984,21 @@ object AssistantPersonality {
                 required = listOf("goal")
             )
         )
+        arr.put(
+            fn(
+                name = "android_visual_spotlight",
+                description = "Highlight a UI control on the phone or paired PC screen with a non-blocking glowing spotlight ring and arrow ('Show me' / 'Dikhao').",
+                properties = mapOf(
+                    "label" to prop("string", "Short label of the button or control to spotlight"),
+                    "target_device" to prop("string", "Target screen: 'phone' or 'pc'"),
+                    "left" to prop("integer", "Optional left pixel coordinate"),
+                    "top" to prop("integer", "Optional top pixel coordinate"),
+                    "right" to prop("integer", "Optional right pixel coordinate"),
+                    "bottom" to prop("integer", "Optional bottom pixel coordinate")
+                ),
+                required = listOf("label")
+            )
+        )
 
         // Expose up to 20 discovered PC Companion MCP tools directly with Gemini-safe schemas
         pcTools.take(20).forEach { tool ->
