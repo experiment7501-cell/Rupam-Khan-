@@ -79,6 +79,7 @@ class JarvisWaveAStabilizationTest {
         LiveWebSearchEngine.resetLastResultCode()
         JarvisPipelineDiagnostics.clearAll()
         LivingVaultsSoulBridge.resetToDay0()
+        LanguageSoulEngine.resetToDay0()
         BondEscalationEngine.clearForTesting()
         AffectiveNeuroEngine.clearForTesting()
         AntiRepetitionLedger.resetToDay0(context)
@@ -373,7 +374,7 @@ class JarvisWaveAStabilizationTest {
 
         val evolved = LivingVaultsSoulBridge.evaluateAndRecordStanceEvolutionIfTriggered(
             context = context,
-            userText = "Actually think about deep silence after midnight because zero Slack interruptions help architecture.",
+            userText = "Actually think about late night coding in deep silence after midnight because zero Slack interruptions help architecture.",
             assistantReply = "Fair point, deep uninterrupted quiet after midnight actually helps complex architecture.",
             nowMs = t0
         )
@@ -423,7 +424,7 @@ class JarvisWaveAStabilizationTest {
         // V7 JSON import restores evolution deltas too
         assertTrue(db.importAllV7TablesJson(v7Export) >= 2)
         assertEquals(2, db.getOpinionEvolutionDeltas(limit = 10).size)
-        assertTrue(db.deleteV5EntriesForMemory("morning_walks") >= 1)
+        assertTrue(db.deleteV5EntriesForMemory("morning_walks", "morning walks") >= 1)
         assertEquals(1, db.getOpinionEvolutionDeltas(limit = 10).size)
 
         LivingVaultsSoulBridge.resetToDay0()
