@@ -843,7 +843,7 @@ object FriendshipChaptersEngine {
         summarizer: ((List<UnifiedDialogueTurn>) -> String?)? = null
     ): FriendshipChapterRecord? {
         val db = JarvisAutonomousDatabase.getInstance(context.applicationContext)
-        val pending = db.getPendingEvictedTurns(limit = 30)
+        val pending: List<UnifiedDialogueTurn> = db.getPendingEvictedTurns(limit = 30)
         if (pending.isEmpty()) return null
         if (!forceOnSessionClose && pending.size < EVICTED_ROLLUP_BATCH_SIZE) return null
 
@@ -870,7 +870,8 @@ object FriendshipChaptersEngine {
 
         // Commit Chapter FIRST; advance rolled-up watermark ONLY AFTER commit returns cleanly
         db.upsertFriendshipChapter(record)
-        db.markEvictedTurnsRolledUp(pending.map { it.turnId })
+        val rolledUpIds: List<String> = pending.map { turn: UnifiedDialogueTurn -> turn.turnId }
+        db.markEvictedTurnsRolledUp(rolledUpIds)
         return record
     }
 

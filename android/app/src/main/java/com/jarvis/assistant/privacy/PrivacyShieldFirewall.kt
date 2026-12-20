@@ -6,7 +6,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import androidx.annotation.Keep
-import com.jarvis.assistant.diagnostics.JarvisPipelineDiagnostics
+import com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -291,11 +291,11 @@ object PrivacyShieldFirewall {
                 }
             } catch (err: Throwable) {
                 _ocrRuntimeErrorsCount.incrementAndGet()
-                runCatching {
+                runCatching<Unit> {
                     JarvisPipelineDiagnostics.recordError(
                         component = "PrivacyShieldFirewall",
                         message = "Bundled OCR inspection error (highRisk=$highRiskContextActive)",
-                        error = err
+                        throwable = err
                     )
                 }
                 if (highRiskContextActive) {

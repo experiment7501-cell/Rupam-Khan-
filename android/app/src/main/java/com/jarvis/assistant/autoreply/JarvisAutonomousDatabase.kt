@@ -53,6 +53,9 @@ import com.jarvis.assistant.hyperawareness.PatternObservationStatus
 import com.jarvis.assistant.hyperawareness.RitualStatus
 import com.jarvis.assistant.hyperawareness.RitualTargetPlatform
 import com.jarvis.assistant.hyperawareness.SelfIdentityManifestRecord
+import com.jarvis.assistant.hyperawareness.UnifiedDialogueRole
+import com.jarvis.assistant.hyperawareness.UnifiedDialogueSurface
+import com.jarvis.assistant.hyperawareness.UnifiedDialogueTurn
 import com.jarvis.assistant.pcautomation.PcActionAuditRecord
 import com.jarvis.assistant.pcautomation.PcLearnedSkillRecord
 import org.json.JSONArray
@@ -5370,10 +5373,12 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
                 out.add(
                     UnifiedDialogueTurn(
                         turnId = c.getString(0).orEmpty(),
-                        surface = UnifiedDialogueSurface.entries.firstOrNull { it.wireValue == surfaceWire }
-                            ?: UnifiedDialogueSurface.TEXT_CHAT,
-                        role = UnifiedDialogueRole.entries.firstOrNull { it.wireValue == roleWire }
-                            ?: UnifiedDialogueRole.USER,
+                        surface = UnifiedDialogueSurface.entries.firstOrNull { surface: UnifiedDialogueSurface ->
+                            surface.wireValue == surfaceWire
+                        } ?: UnifiedDialogueSurface.TEXT_CHAT,
+                        role = UnifiedDialogueRole.entries.firstOrNull { role: UnifiedDialogueRole ->
+                            role.wireValue == roleWire
+                        } ?: UnifiedDialogueRole.USER,
                         text = decryptField(c.getString(3).orEmpty()),
                         timestampMs = c.getLong(4)
                     )
