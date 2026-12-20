@@ -550,6 +550,7 @@ class JarvisV7AuditBatches1To5RegressionTest {
         assertTrue(composeRule.onAllNodesWithText("Flush=4 · StaleDrop=5 · SelfBlocked=6 · Duck=ON", substring = true).fetchSemanticsNodes().isNotEmpty())
         assertTrue(composeRule.onAllNodesWithText("Delivered=7 · Rejected=1", substring = true).fetchSemanticsNodes().isNotEmpty())
         assertTrue(composeRule.onAllNodesWithText("Lang=2 · Neuro=8 · L7=3 · Mem=9 · Vault=4", substring = true).fetchSemanticsNodes().isNotEmpty())
-        assertTrue(composeRule.onAllNodesWithText("Tick=${tickNowMs}ms · ShieldBlocks=2", substring = true).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(composeRule.onAllNodesWithText("LastTick=", substring = true).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(composeRule.onAllNodesWithText("ago · ShieldBlocks=2", substring = true).fetchSemanticsNodes().isNotEmpty())
     }
 }
