@@ -11,6 +11,8 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import com.jarvis.assistant.JarvisVoiceService
 import com.jarvis.assistant.automation.AccessibilityServiceHealth
 import com.jarvis.assistant.automation.JarvisSelfAwareness
@@ -307,6 +309,9 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     private val pendingLiveTurnTextRef = AtomicReference<String?>(null)
     private val pendingUncommittedUserLine = AtomicReference("")
     private val userTurnAwaitingFreshUtterance = AtomicBoolean(true)
+    private val liveTranscriptBubbleOrderer = com.jarvis.assistant.voice.LiveTranscriptBubbleOrderer()
+    private val liveHistoryPersistMutex = Mutex()
+    private val liveBubbleSessionEpoch = AtomicLong(System.currentTimeMillis())
     @Volatile
     private var lastCommittedLiveUserTurn: Pair<String, Long>? = null
     private val activeChatGeneration = AtomicLong(0L)
@@ -570,7 +575,32 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     private val internalLiveTurns = ArrayDeque<InternalLiveTurn>()
     private val internalLiveLock = Any()
 
-    private fun recordInternalLiveTurn(mode: String, userText: String, assistantText: String) {
+    private fun flushPendingUserBubbleBeforeToolOrAssistant(mode: String) {
+        val flushedUser = liveTranscriptBubbleOrderer.flushPendingUserBeforeAssistantOrTool()
+        if (flushedUser != null) {
+            pendingUncommittedUserLine.set("")
+            recordInternalLiveTurn(
+                mode = mode,
+                userText = flushedUser.text,
+                assistantText = "",
+                explicitUserTimestampMs = flushedUser.timestampMs,
+                explicitUserMessageId = "hub_u_${liveBubbleSessionEpoch.get()}_${flushedUser.turnId}"
+            )
+            return
+        }
+        val fallbackPending = pendingUncommittedUserLine.getAndSet("").trim()
+        if (fallbackPending.isNotEmpty()) {
+            recordInternalLiveTurn(mode = mode, userText = fallbackPending, assistantText = "")
+        }
+    }
+
+    private fun recordInternalLiveTurn(
+        mode: String,
+        userText: String,
+        assistantText: String,
+        explicitUserTimestampMs: Long? = null,
+        explicitUserMessageId: String? = null
+    ) {
         val rawUser = userText.trim()
         val cleanAssistant = assistantText.trim()
         val nowMs = System.currentTimeMillis()
@@ -588,13 +618,19 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             if (deduplicatedUser.isNotEmpty()) {
                 lastCommittedLiveUserTurn = deduplicatedUser to nowMs
             }
-            internalLiveTurns.addLast(InternalLiveTurn(mode = mode, userText = deduplicatedUser, assistantText = cleanAssistant, timestampMs = nowMs))
+            internalLiveTurns.addLast(InternalLiveTurn(mode = mode, userText = deduplicatedUser, assistantText = cleanAssistant, timestampMs = explicitUserTimestampMs ?: nowMs))
             while (internalLiveTurns.size > 24) {
                 internalLiveTurns.removeFirst()
             }
             deduplicatedUser
         }
-        persistLiveOrVoiceTurnToHistory(mode = mode, userText = cleanUser, assistantText = cleanAssistant)
+        persistLiveOrVoiceTurnToHistory(
+            mode = mode,
+            userText = cleanUser,
+            assistantText = cleanAssistant,
+            explicitUserTimestampMs = explicitUserTimestampMs,
+            explicitUserMessageId = explicitUserMessageId
+        )
     }
 
     /**
@@ -602,7 +638,13 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
      * into Today's unified Daily Live Hub (`1 Calendar Day = 1 Master Live Thread`), unless
      * Ephemeral Incognito Live Mode (`isIncognitoLive`) is active.
      */
-    private fun persistLiveOrVoiceTurnToHistory(mode: String, userText: String, assistantText: String) {
+    private fun persistLiveOrVoiceTurnToHistory(
+        mode: String,
+        userText: String,
+        assistantText: String,
+        explicitUserTimestampMs: Long? = null,
+        explicitUserMessageId: String? = null
+    ) {
         if (_liveState.value.isIncognitoLive) return
         val isVisualTurn = mode == "live_vision" ||
             voiceSessionWithCamera.get() ||
@@ -620,57 +662,74 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         val activeLangWire = settings.value.language.wireValue
 
         livePostTurnScope.launch {
-            runCatching {
-                val pendingId = _pendingUndoDelete.value?.session?.id
-                if (pendingId == "hub_$dayKey") return@launch
+            liveHistoryPersistMutex.withLock {
+                runCatching {
+                    val pendingId = _pendingUndoDelete.value?.session?.id
+                    if (pendingId == "hub_$dayKey") return@runCatching
 
-                var latestMemState: com.jarvis.assistant.data.DailyMemoryState? = null
-                var targetSessionId = "hub_$dayKey"
+                    var latestMemState: com.jarvis.assistant.data.DailyMemoryState? = null
+                    var targetSessionId = "hub_$dayKey"
 
-            if (userText.isNotEmpty()) {
-                val (sess, stateAfterUser) = vault.appendDailyHubTurn(
-                    dayKey = dayKey,
-                    segmentId = segId,
-                    role = "user",
-                    text = userText,
-                    timestampMs = nowMs,
-                    languageWire = activeLangWire,
-                    mode = resolvedHubMode,
-                    isVisualTurn = isVisualTurn
-                )
-                targetSessionId = sess.id
-                latestMemState = stateAfterUser
-            }
-            if (assistantText.isNotEmpty()) {
-                val (sess, stateAfterAssistant) = vault.appendDailyHubTurn(
-                    dayKey = dayKey,
-                    segmentId = segId,
-                    role = "assistant",
-                    text = assistantText,
-                    timestampMs = nowMs + 1L,
-                    languageWire = activeLangWire,
-                    mode = resolvedHubMode,
-                    isVisualTurn = isVisualTurn
-                )
-                targetSessionId = sess.id
-                latestMemState = stateAfterAssistant
-            }
+                    if (userText.isNotEmpty()) {
+                        val userMsgTs = explicitUserTimestampMs ?: nowMs
+                        val (sess, stateAfterUser) = if (!explicitUserMessageId.isNullOrBlank()) {
+                            vault.appendDailyHubTurn(
+                                dayKey = dayKey,
+                                segmentId = segId,
+                                role = "user",
+                                text = userText,
+                                timestampMs = userMsgTs,
+                                languageWire = activeLangWire,
+                                mode = resolvedHubMode,
+                                isVisualTurn = isVisualTurn,
+                                messageId = explicitUserMessageId
+                            )
+                        } else {
+                            vault.appendDailyHubTurn(
+                                dayKey = dayKey,
+                                segmentId = segId,
+                                role = "user",
+                                text = userText,
+                                timestampMs = userMsgTs,
+                                languageWire = activeLangWire,
+                                mode = resolvedHubMode,
+                                isVisualTurn = isVisualTurn
+                            )
+                        }
+                        targetSessionId = sess.id
+                        latestMemState = stateAfterUser
+                    }
+                    if (assistantText.isNotEmpty()) {
+                        val (sess, stateAfterAssistant) = vault.appendDailyHubTurn(
+                            dayKey = dayKey,
+                            segmentId = segId,
+                            role = "assistant",
+                            text = assistantText,
+                            timestampMs = nowMs + 1L,
+                            languageWire = activeLangWire,
+                            mode = resolvedHubMode,
+                            isVisualTurn = isVisualTurn
+                        )
+                        targetSessionId = sess.id
+                        latestMemState = stateAfterAssistant
+                    }
 
-            activeLiveHistorySessionId = targetSessionId
-            if (_activeSessionId.value == targetSessionId) {
-                _activeSessionMessages.value = vault.queryMessagesForSession(targetSessionId)
-                _activeSessionSegments.value = vault.getSegmentsForDay(dayKey)
-            }
+                    activeLiveHistorySessionId = targetSessionId
+                    if (_activeSessionId.value == targetSessionId) {
+                        _activeSessionMessages.value = vault.queryMessagesForSession(targetSessionId)
+                        _activeSessionSegments.value = vault.getSegmentsForDay(dayKey)
+                    }
 
-                if ((latestMemState?.turnsSinceCompaction ?: 0) >= DailyLiveMemoryManager.COMPACT_EVERY_ASSISTANT_TURNS) {
-                    triggerRollingCompactionAsync(dayKey = dayKey, force = false)
+                    if ((latestMemState?.turnsSinceCompaction ?: 0) >= DailyLiveMemoryManager.COMPACT_EVERY_ASSISTANT_TURNS) {
+                        triggerRollingCompactionAsync(dayKey = dayKey, force = false)
+                    }
+                }.onFailure { err ->
+                    com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                        component = "LiveHistoryPersist",
+                        message = "Failed persisting live turn to daily hub",
+                        throwable = err
+                    )
                 }
-            }.onFailure { err ->
-                com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
-                    component = "LiveHistoryPersist",
-                    message = "Failed persisting live turn to daily hub",
-                    throwable = err
-                )
             }
         }
     }
@@ -875,6 +934,21 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     val trimmedCandidate = mergedUserCaption.trim()
                     if (trimmedCandidate.isNotEmpty()) {
                         pendingUncommittedUserLine.set(trimmedCandidate)
+                        val lateAnchored = liveTranscriptBubbleOrderer.onUserTranscript(trimmedCandidate)
+                        if (lateAnchored != null && !_liveState.value.isIncognitoLive) {
+                            val modeNow = if (voiceSessionWithCamera.get() || _liveState.value.screenVisionActive) {
+                                "live_vision"
+                            } else {
+                                "live_voice"
+                            }
+                            recordInternalLiveTurn(
+                                mode = modeNow,
+                                userText = lateAnchored.text,
+                                assistantText = "",
+                                explicitUserTimestampMs = lateAnchored.timestampMs,
+                                explicitUserMessageId = "hub_u_${liveBubbleSessionEpoch.get()}_${lateAnchored.turnId}"
+                            )
+                        }
                     }
                     ProactivePresenceEngine.recordUserDirectInteraction()
                     val cfg = autoReplyConfig.value
@@ -1188,6 +1262,12 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     }
                     val cleanText = parsedSoFar.cleanedText
                     if (cleanText.isNotBlank()) {
+                        val modeNow = if (voiceSessionWithCamera.get() || _liveState.value.screenVisionActive) {
+                            "live_vision"
+                        } else {
+                            "live_voice"
+                        }
+                        flushPendingUserBubbleBeforeToolOrAssistant(modeNow)
                         _liveState.update { it.copy(liveAssistantTranscript = cleanText) }
                     }
                 }
@@ -1253,7 +1333,20 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                         } else {
                             "live_voice"
                         }
-                        recordInternalLiveTurn(mode = mode, userText = userLine, assistantText = completedText)
+                        val orderedBatch = liveTranscriptBubbleOrderer.commitAssistantTranscript(
+                            text = completedText,
+                            turnComplete = true
+                        )
+                        val orderedUser = orderedBatch.firstOrNull {
+                            it.role == com.jarvis.assistant.voice.LiveBubbleRole.USER
+                        }
+                        recordInternalLiveTurn(
+                            mode = mode,
+                            userText = orderedUser?.text ?: userLine,
+                            assistantText = completedText,
+                            explicitUserTimestampMs = orderedUser?.timestampMs,
+                            explicitUserMessageId = orderedUser?.let { "hub_u_${liveBubbleSessionEpoch.get()}_${it.turnId}" }
+                        )
                         if (!_liveState.value.isIncognitoLive) {
                             val activeRegName = com.jarvis.assistant.hyperawareness.LanguageSoulEngine.activeRegister.name
                             val turnUserLine = userLine
@@ -1378,6 +1471,13 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             }
 
             override suspend fun onToolCall(toolName: String, args: JSONObject): JSONObject {
+                val modeNow = if (voiceSessionWithCamera.get() || _liveState.value.screenVisionActive) {
+                    "live_vision"
+                } else {
+                    "live_voice"
+                }
+                flushPendingUserBubbleBeforeToolOrAssistant(modeNow)
+                liveTranscriptBubbleOrderer.commitToolAck("Running $toolName...")
                 _liveState.update { it.copy(activeToolStatus = "Running $toolName...") }
                 val res = toolExecutor.execute(toolName, args)
                 _liveState.update { it.copy(activeToolStatus = "") }
@@ -2186,6 +2286,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         stopBackgroundVoiceStandby(keepAlive = false, awaitAudioRelease = true)
         assistantTurnBuffer.clear()
         pendingUncommittedUserLine.set("")
+        liveTranscriptBubbleOrderer.reset()
+        liveBubbleSessionEpoch.set(System.currentTimeMillis())
         isReconnectCycle.set(false)
         userTurnAwaitingFreshUtterance.set(true)
         _liveState.update {

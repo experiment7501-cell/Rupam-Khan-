@@ -110,7 +110,8 @@ class AdaptiveBargeInDetector {
                 sustainedSpeechMs += frameDurationMs.coerceAtLeast(10L)
                 val latency = (nowMs - speechOnsetAtMs).coerceAtLeast(sustainedSpeechMs)
 
-                if (!triggeredForCurrentUtterance && sustainedSpeechMs >= BARGE_IN_MIN_SUSTAINED_SPEECH_MS) {
+                val requiredSustainedMs = minSustainedSpeechMsForRoute(isHeadsetConnected)
+                if (!triggeredForCurrentUtterance && sustainedSpeechMs >= requiredSustainedMs) {
                     triggeredForCurrentUtterance = true
                     return AdaptiveBargeInEvaluation(
                         action = AdaptiveBargeInAction.TRIGGER_BARGE_IN,
@@ -148,9 +149,15 @@ class AdaptiveBargeInDetector {
 
     companion object {
         const val BARGE_IN_MIN_SUSTAINED_SPEECH_MS = 20L
+        /** Loudspeaker (MODE_NORMAL) sustained-speech threshold (55–75ms) to prevent self-cutoffs. */
+        const val SPEAKERPHONE_BARGE_IN_MIN_SUSTAINED_SPEECH_MS = 65L
         const val MAX_BARGE_IN_FLUSH_BUDGET_MS = 120L
         const val SHORT_BACKCHANNEL_MAX_MS = 240L
         const val MIN_TONAL_SPEECH_CONFIDENCE = 0.24f
+
+        @JvmStatic
+        fun minSustainedSpeechMsForRoute(isHeadsetConnected: Boolean): Long =
+            if (isHeadsetConnected) BARGE_IN_MIN_SUSTAINED_SPEECH_MS else SPEAKERPHONE_BARGE_IN_MIN_SUSTAINED_SPEECH_MS
 
         private val BACKCHANNEL_ONLY_REGEX = Regex(
             "^(?:h+m+|m+h+m+|haa+n+|ha+n+|a+c+h+a+|o+k+a*y+|y+e+a*h+|y+e+s+|r+i+g+h+t+|j+e+e+|u+h+u+h+|h+u+n+)$",

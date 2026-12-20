@@ -219,6 +219,7 @@ class JarvisLiveForegroundService : Service() {
     private fun stopSelfSafe() {
         running = false
         liveVoiceSessionActive = false
+        mediaCoexistListening = false
         currentMuted = false
         releaseBoundedWakeLock()
         runCatching {
@@ -235,6 +236,7 @@ class JarvisLiveForegroundService : Service() {
     override fun onDestroy() {
         running = false
         liveVoiceSessionActive = false
+        mediaCoexistListening = false
         releaseBoundedWakeLock()
         super.onDestroy()
     }
@@ -259,6 +261,9 @@ class JarvisLiveForegroundService : Service() {
 
         @Volatile
         var liveVoiceSessionActive: Boolean = false
+
+        @Volatile
+        var mediaCoexistListening: Boolean = false
 
         @Volatile
         var currentMuted: Boolean = false
@@ -303,6 +308,7 @@ class JarvisLiveForegroundService : Service() {
 
         fun stop(context: Context) {
             liveVoiceSessionActive = false
+            mediaCoexistListening = false
             if (!running) return
             val intent = Intent(context.applicationContext, JarvisLiveForegroundService::class.java).apply {
                 action = ACTION_STOP

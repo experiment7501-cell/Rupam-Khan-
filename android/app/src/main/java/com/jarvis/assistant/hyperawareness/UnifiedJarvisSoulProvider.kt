@@ -928,7 +928,9 @@ object UnifiedJarvisSoulProvider {
                 else ->
                     "Stay warmly human with natural breath and relaxed pitch contour. $cleanCue"
             }
-            val scrubbed = NativeVocalMicroExpressionDirector.scrubStageTagsFromUiText(raw)
+            val scrubbed = com.jarvis.assistant.voice.GeminiLiveClient.sanitizeInternalContextWhisper(
+                NativeVocalMicroExpressionDirector.scrubStageTagsFromUiText(raw)
+            )
                 .replace(Regex("\\s+"), " ")
                 .trim()
             return scrubbed.split(" ").take(MAX_MID_CALL_WHISPER_WORDS).joinToString(" ")

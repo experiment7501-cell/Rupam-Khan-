@@ -463,10 +463,12 @@ class GeminiLiveClient(
     fun sendSystemStatusUpdate(statusNote: String): Boolean {
         if (intentionallyClosed.get() || whispersDisabledForSession.get() || statusNote.isBlank()) return false
         if (!setupComplete.get() && latestResumptionHandle.isNullOrBlank()) return false
-        val safeNote = if (statusNote.trimStart().startsWith("[")) {
-            statusNote.trim()
+        val cleanedRaw = sanitizeInternalContextWhisper(statusNote)
+        if (cleanedRaw.isBlank()) return false
+        val safeNote = if (cleanedRaw.startsWith("[")) {
+            cleanedRaw
         } else {
-            "[INTERNAL_CONTEXT_DO_NOT_READ_ALOUD] ${statusNote.trim()}"
+            "[INTERNAL_CONTEXT_DO_NOT_READ_ALOUD] $cleanedRaw"
         }
         if (shouldSuppressDuplicateWhisper(safeNote)) {
             return false
@@ -1815,6 +1817,25 @@ class GeminiLiveClient(
          * Delta-only mid-call whisper deduplication: skips re-sending identical state whispers
          * to prevent latency creep and redundant prompt bloat during continuous calls.
          */
+        private val RAW_TELEMETRY_KV_REGEX = Regex(
+            "(?i)\\b(?:valence|arousal|attachment|hurt|dominance|hurtscore|receptivity)\\s*[:=]\\s*[-+]?\\d+(?:\\.\\d+)?(?:/\\d+|%)?\\s*[,;|·]*"
+        )
+
+        /**
+         * Strips raw numeric affective telemetry (e.g. `Valence=0.45`, `Hurt=12/75`, `Attachment=90%`)
+         * from `[INTERNAL_CONTEXT_DO_NOT_READ_ALOUD]` whispers so Gemini Live never sounds robotic
+         * or accidentally reads metrics aloud.
+         */
+        @JvmStatic
+        fun sanitizeInternalContextWhisper(raw: String): String {
+            return RAW_TELEMETRY_KV_REGEX.replace(raw.trim(), " ")
+                .replace(Regex("\\s{2,}"), " ")
+                .replace(Regex("\\s+([.,;|])"), "$1")
+                .trim()
+                .trimEnd(',', ';', '|', '·')
+                .trim()
+        }
+
         fun shouldSuppressDuplicateWhisper(whisperText: String): Boolean {
             val canonical = whisperText.trim().lowercase().replace(Regex("\\s+"), " ")
             if (canonical.isEmpty()) return true

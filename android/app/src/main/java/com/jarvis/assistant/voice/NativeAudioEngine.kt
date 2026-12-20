@@ -156,6 +156,14 @@ class NativeAudioEngine(private val appContext: Context) {
 
     private val taggedPreRollDeque = ArrayDeque<TaggedPreRollFrame>(12)
 
+    // Post-Wave-D: binder-safe ~200ms cached isMusicActive sampler for MEDIA_COEXIST_LISTENING
+    @Volatile
+    private var cachedExternalMusicActive = false
+    private var lastMusicActiveSampleAtMs = 0L
+    private val musicCheckAudioManager by lazy {
+        runCatching { appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }.getOrNull()
+    }
+
     @Volatile
     private var pcmCaptureCallback: ((ByteArray) -> Unit)? = null
 
@@ -685,8 +693,29 @@ class NativeAudioEngine(private val appContext: Context) {
                                     nowMillis = now
                                 )
                             }
-                            val isSpeechFrame = rms >= max(bargeInDetector.currentNoiseFloorRms() * 1.45f, 0.045f) &&
-                                spectralFlatness <= 0.72f
+                            val musicActiveNow = if (!isHeadset &&
+                                (JarvisLiveForegroundService.mediaCoexistListening || focusController.isMediaCoexistListening())
+                            ) {
+                                if (now - lastMusicActiveSampleAtMs >= MUSIC_ACTIVE_SAMPLE_INTERVAL_MS) {
+                                    lastMusicActiveSampleAtMs = now
+                                    cachedExternalMusicActive = runCatching {
+                                        musicCheckAudioManager?.isMusicActive == true
+                                    }.getOrDefault(false)
+                                }
+                                cachedExternalMusicActive
+                            } else {
+                                cachedExternalMusicActive = false
+                                false
+                            }
+                            val speechOnsetThreshold = computeMediaCoexistSpeechThreshold(
+                                adaptiveNoiseFloorRms = bargeInDetector.currentNoiseFloorRms(),
+                                mediaCoexistActive = JarvisLiveForegroundService.mediaCoexistListening || focusController.isMediaCoexistListening(),
+                                isMusicActive = musicActiveNow,
+                                isHeadsetConnected = isHeadset,
+                                aiSpeaking = speakingNow,
+                                inPostSpeechEchoLockout = inPostSpeechEchoLockout
+                            )
+                            val isSpeechFrame = rms >= speechOnsetThreshold && spectralFlatness <= 0.72f
                             if (isSpeechFrame) {
                                 activeFollowUpSpeechMs += CAPTURE_FRAME_MS
                                 uplinkSpeechActive.set(true)
@@ -721,10 +750,24 @@ class NativeAudioEngine(private val appContext: Context) {
                         }
 
                         val frameSeq = captureFrameSeq.incrementAndGet()
+                        val mediaMusicGateBlock = !isHeadset &&
+                            !speakingNow &&
+                            !inPostSpeechEchoLockout &&
+                            (JarvisLiveForegroundService.mediaCoexistListening || focusController.isMediaCoexistListening()) &&
+                            cachedExternalMusicActive &&
+                            rms < computeMediaCoexistSpeechThreshold(
+                                adaptiveNoiseFloorRms = bargeInDetector.currentNoiseFloorRms(),
+                                mediaCoexistActive = true,
+                                isMusicActive = true,
+                                isHeadsetConnected = false,
+                                aiSpeaking = false,
+                                inPostSpeechEchoLockout = false
+                            )
                         val gateBlockedNow = blockedSpeakerEcho ||
+                            mediaMusicGateBlock ||
                             (inPostSpeechEchoLockout && rms < max(bargeInDetector.currentNoiseFloorRms() * 1.8f, 0.08f))
                         if (gateBlockedNow) {
-                            if (speechHangoverRemainingMs > 0L && !blockedSpeakerEcho) {
+                            if (speechHangoverRemainingMs > 0L && !blockedSpeakerEcho && !mediaMusicGateBlock) {
                                 speechHangoverRemainingMs = (speechHangoverRemainingMs - CAPTURE_FRAME_MS).coerceAtLeast(0L)
                                 lastSentFrameSeq.set(frameSeq)
                                 pcmCaptureCallback?.invoke(slice)
@@ -811,7 +854,9 @@ class NativeAudioEngine(private val appContext: Context) {
                             focusController.acquire(FOCUS_TAG_LIVE_SPEAKING)
                         }
 
-                        val rawSlice = if (readBytes == ioScratch.size) ioScratch else ioScratch.copyOf(readBytes)
+                        val rawEvenLen = readBytes and 1.inv()
+                        if (rawEvenLen <= 0) continue
+                        val rawSlice = if (rawEvenLen == ioScratch.size) ioScratch else ioScratch.copyOf(rawEvenLen)
                         val processedPcm = if (isFirstChunkOfUtterance) {
                             isFirstChunkOfUtterance = false
                             applyMicroFadeIn(rawSlice, FADE_IN_MS)
@@ -830,20 +875,21 @@ class NativeAudioEngine(private val appContext: Context) {
                         recordPlaybackReferenceRms(rms)
                         _audioLevelFlow.value = (_audioLevelFlow.value * 0.45f + rms * 0.55f).coerceIn(0f, 1f)
 
+                        var currentTrack = activeTrack
                         var offset = 0
                         while (offset < processedPcm.size && running.get() && !playbackResetPending.get()) {
                             val currentExpectedTrack = synchronized(audioSwapLock) { audioTrack }
-                            if (currentExpectedTrack !== activeTrack) break
+                            if (currentExpectedTrack !== currentTrack) break
                             val stepBytes = minOf(PLAYBACK_LOCK_SLICE_BYTES, processedPcm.size - offset)
                             var written = synchronized(audioTrackIoLock) {
                                 if (!running.get() || playbackResetPending.get()) {
                                     0
                                 } else {
-                                    if (activeTrack.playState != AudioTrack.PLAYSTATE_PLAYING) {
-                                        runCatching { activeTrack.play() }
+                                    if (currentTrack.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                                        runCatching { currentTrack.play() }
                                     }
                                     runCatching {
-                                        activeTrack.write(
+                                        currentTrack.write(
                                             processedPcm,
                                             offset,
                                             stepBytes,
@@ -856,8 +902,9 @@ class NativeAudioEngine(private val appContext: Context) {
                                 written == AudioTrack.ERROR_INVALID_OPERATION ||
                                 written == AudioTrack.ERROR_BAD_VALUE
                             ) {
-                                val rebuilt = rebuildAudioTrackOnWriteFailure(activeTrack)
+                                val rebuilt = rebuildAudioTrackOnWriteFailure(currentTrack)
                                 if (rebuilt != null) {
+                                    currentTrack = rebuilt
                                     // Replay the pending chunk once onto the fresh AudioTrack
                                     written = synchronized(audioTrackIoLock) {
                                         if (!running.get() || playbackResetPending.get()) {
@@ -877,7 +924,7 @@ class NativeAudioEngine(private val appContext: Context) {
                                     if (written > 0) {
                                         drainTracker.onFramesWritten(written)
                                         offset += written
-                                        break
+                                        continue
                                     }
                                 }
                                 break
@@ -886,7 +933,7 @@ class NativeAudioEngine(private val appContext: Context) {
                             drainTracker.onFramesWritten(written)
                             offset += written
                         }
-                        sampleAndRecordUnderruns(activeTrack)
+                        sampleAndRecordUnderruns(currentTrack)
                     } else if (aiSpeaking.get()) {
                         val activeTrack = synchronized(audioSwapLock) { audioTrack }
                         val rawHead = if (activeTrack != null) safeReadPlaybackHeadPosition(activeTrack) else 0
@@ -924,6 +971,7 @@ class NativeAudioEngine(private val appContext: Context) {
         _isAiSpeakingFlow.value = false
         lastPlaybackEndedAtMs.set(System.currentTimeMillis())
         lastPlaybackTailSample = 0
+        ringBuffer.clearCarryByte()
         needsUtterancePreRoll.set(true)
         bargeInDetector.resetUtterance()
         scheduleDelayedSpeakingFocusRelease()
@@ -1337,10 +1385,12 @@ class NativeAudioEngine(private val appContext: Context) {
         const val CAPTURE_CHUNK_BYTES = 640
         /** >= 512 KB bounded circular ring buffer (~10.9s @ 24kHz 16-bit mono). */
         const val RING_BUFFER_CAPACITY_BYTES = PcmRingBuffer.DEFAULT_CAPACITY_BYTES
-        /** 90ms @ 24kHz 16-bit mono jitter pre-roll cushion (4320 bytes). */
-        const val PRE_ROLL_TARGET_BYTES = 4_320
-        private const val PRE_ROLL_MAX_WAIT_MS = 110L
-        /** Minimum 180ms hardware AudioTrack buffer @ 24kHz 16-bit mono (8640 bytes). */
+        /** 60ms @ 24kHz 16-bit mono jitter pre-roll cushion (2880 bytes). */
+        const val PRE_ROLL_TARGET_BYTES = 2_880
+        private const val PRE_ROLL_MAX_WAIT_MS = 85L
+        const val MUSIC_ACTIVE_SAMPLE_INTERVAL_MS = 200L
+        const val MEDIA_COEXIST_MUSIC_ONSET_FLOOR_RMS = 0.16f
+        /** Minimum 180ms hardware AudioTrack buffer @ 24kHz 16-bit mono (8640 bytes, >= 160ms). */
         const val HARDWARE_BUFFER_MIN_BYTES = 24_000 * 2 * 180 / 1000
         private const val PLAYBACK_WRITE_CHUNK_BYTES = 1_920 // 40ms @ 24kHz mono
         private const val PLAYBACK_LOCK_SLICE_BYTES = 960 // 20ms @ 24kHz mono
@@ -1366,6 +1416,32 @@ class NativeAudioEngine(private val appContext: Context) {
         private const val DEV_AUDIO_PREFS = "jarvis_dev_audio_prefs"
         private const val KEY_HARDWARE_CALL_AEC_MODE = "hardware_call_aec_mode"
         private val commModeRefCount = AtomicInteger(0)
+
+        /** True while JARVIS itself owns `MODE_IN_COMMUNICATION` (Dev Vault Hardware Call-AEC). */
+        @JvmStatic
+        fun isJarvisCommunicationModeActive(): Boolean = commModeRefCount.get() > 0
+
+        /**
+         * Smart active-music vs paused-video sensitivity gate:
+         * - During `MEDIA_COEXIST_LISTENING` with active loudspeaker media and JARVIS silent,
+         *   raises speech-onset threshold above typical music floor so lyrics do not false-trigger.
+         * - Immediately returns to normal sensitivity when media pauses or a headset is connected.
+         */
+        @JvmStatic
+        fun computeMediaCoexistSpeechThreshold(
+            adaptiveNoiseFloorRms: Float,
+            mediaCoexistActive: Boolean,
+            isMusicActive: Boolean,
+            isHeadsetConnected: Boolean,
+            aiSpeaking: Boolean,
+            inPostSpeechEchoLockout: Boolean
+        ): Float {
+            val baseThreshold = max(adaptiveNoiseFloorRms * 1.45f, 0.045f)
+            if (isHeadsetConnected || !mediaCoexistActive || !isMusicActive || aiSpeaking || inPostSpeechEchoLockout) {
+                return baseThreshold
+            }
+            return max(max(adaptiveNoiseFloorRms * 2.15f, MEDIA_COEXIST_MUSIC_ONSET_FLOOR_RMS), baseThreshold)
+        }
 
         fun isHardwareCallAecModeEnabled(context: Context): Boolean = runCatching {
             context.applicationContext

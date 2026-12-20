@@ -28,17 +28,29 @@ class AssistantAudioFocusController private constructor(context: Context) {
     private var hasAudioFocus = false
     @Volatile
     private var backgroundGraceActive = false
+    @Volatile
+    private var mediaCoexistListening = false
 
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         synchronized(lock) {
             when (focusChange) {
-                AudioManager.AUDIOFOCUS_LOSS,
+                AudioManager.AUDIOFOCUS_LOSS -> {
+                    hasAudioFocus = false
+                    if (JarvisLiveForegroundService.liveVoiceSessionActive) {
+                        mediaCoexistListening = true
+                        JarvisLiveForegroundService.mediaCoexistListening = true
+                        backgroundGraceActive = true
+                    }
+                    JarvisPipelineDiagnostics.recordSpeechGatedDuckState(false)
+                }
                 AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                     hasAudioFocus = false
                     JarvisPipelineDiagnostics.recordSpeechGatedDuckState(false)
                 }
                 AudioManager.AUDIOFOCUS_GAIN,
                 AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK -> {
+                    mediaCoexistListening = false
+                    JarvisLiveForegroundService.mediaCoexistListening = false
                     hasAudioFocus = activeTags.isNotEmpty()
                     JarvisPipelineDiagnostics.recordSpeechGatedDuckState(hasAudioFocus)
                 }
@@ -92,9 +104,28 @@ class AssistantAudioFocusController private constructor(context: Context) {
     fun releaseAll() {
         synchronized(lock) {
             activeTags.clear()
+            mediaCoexistListening = false
+            JarvisLiveForegroundService.mediaCoexistListening = false
             abandonDuckFocusLocked()
         }
     }
+
+    fun enterMediaCoexistModeForLive() {
+        synchronized(lock) {
+            mediaCoexistListening = true
+            JarvisLiveForegroundService.mediaCoexistListening = true
+            backgroundGraceActive = true
+        }
+    }
+
+    fun exitMediaCoexistMode() {
+        synchronized(lock) {
+            mediaCoexistListening = false
+            JarvisLiveForegroundService.mediaCoexistListening = false
+        }
+    }
+
+    fun isMediaCoexistListening(): Boolean = mediaCoexistListening
 
     fun isDuckingActive(): Boolean = synchronized(lock) { activeTags.isNotEmpty() && hasAudioFocus }
 
@@ -130,9 +161,15 @@ class AssistantAudioFocusController private constructor(context: Context) {
     private fun requestDuckFocusLocked() {
         val am = audioManager ?: return
         try {
+            val useMediaSpeechAttrs = mediaCoexistListening || JarvisLiveForegroundService.liveVoiceSessionActive
+            val desiredUsage = if (useMediaSpeechAttrs) {
+                AudioAttributes.USAGE_MEDIA
+            } else {
+                AudioAttributes.USAGE_ASSISTANT
+            }
             val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val attrs = AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                    .setUsage(desiredUsage)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
                 val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)

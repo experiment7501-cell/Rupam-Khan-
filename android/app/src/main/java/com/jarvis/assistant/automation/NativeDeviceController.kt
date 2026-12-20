@@ -583,24 +583,19 @@ class NativeDeviceController(private val appContext: Context) {
     fun searchAndPlayYouTube(query: String): Pair<Boolean, String> {
         val cleanQuery = query.trim()
         if (cleanQuery.isEmpty()) return false to "Please provide a YouTube search query."
+        val previousTitle = com.jarvis.assistant.youtube.YouTubeSmartController.getLastLaunchedTitle()
+        val allowReplay = com.jarvis.assistant.youtube.YouTubeSmartController.isExplicitReplayQuery(cleanQuery)
         val a11y = JarvisAccessibilityService.getInstance()
         if (a11y != null) {
-            JarvisAccessibilityService.armYouTubeAutoPlay()
+            JarvisAccessibilityService.armYouTubeAutoPlay(cleanQuery, previousTitle, allowReplay)
         }
         return try {
-            val intent = Intent(Intent.ACTION_SEARCH).apply {
-                setPackage("com.google.android.youtube")
-                putExtra("query", cleanQuery)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
+            val intent = com.jarvis.assistant.youtube.YouTubeSmartController.buildFreshYouTubeSearchIntent(cleanQuery)
             startActivityBackgroundSafe(intent)
             true to "Searching YouTube and auto-playing '$cleanQuery'."
         } catch (_: Exception) {
             try {
-                val webUri = Uri.parse("https://www.youtube.com/results?search_query=${URLEncoder.encode(cleanQuery, "UTF-8")}")
-                val viewIntent = Intent(Intent.ACTION_VIEW, webUri).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
+                val viewIntent = com.jarvis.assistant.youtube.YouTubeSmartController.buildFreshYouTubeSearchIntent(cleanQuery, packageName = null)
                 startActivityBackgroundSafe(viewIntent)
                 true to "Opened YouTube search for '$cleanQuery'."
             } catch (e: Exception) {

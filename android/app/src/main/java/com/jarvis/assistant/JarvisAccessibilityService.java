@@ -286,22 +286,34 @@ public class JarvisAccessibilityService extends AccessibilityService {
         }
     };
 
-    // Armed YouTube ad-aware first-video auto-play state
+    // Armed YouTube ad-aware, mini-player-safe, verified track-switching state
     private volatile boolean youTubeAutoPlayArmed = false;
+    private volatile boolean youTubeAutoPlayConfirmed = false;
+    private volatile boolean youTubeAutoPlayFinished = false;
+    private volatile boolean youTubeBackAttempted = false;
+    private volatile boolean youTubeSearchTypedAttempted = false;
+    private volatile boolean youTubeCandidateTapped = false;
+    private volatile long youTubeTappedAtMs = 0L;
     private volatile long youTubeAutoPlayExpiresAt = 0L;
+    private volatile String youTubeTargetQuery = "";
+    private volatile String youTubePreviousTitle = "";
+    private volatile boolean youTubeAllowReplay = false;
+    private volatile String youTubeLastPickedTitle = "";
     private final Runnable youTubePlayPollRunnable = new Runnable() {
         @Override
         public void run() {
             if (!youTubeAutoPlayArmed) return;
             if (System.currentTimeMillis() > youTubeAutoPlayExpiresAt) {
                 youTubeAutoPlayArmed = false;
+                youTubeAutoPlayFinished = true;
                 return;
             }
             if (tryClickYouTubeFirstVideo()) {
                 youTubeAutoPlayArmed = false;
+                youTubeAutoPlayFinished = true;
                 return;
             }
-            mainHandler.postDelayed(this, 340L);
+            mainHandler.postDelayed(this, 320L);
         }
     };
 
@@ -407,10 +419,37 @@ public class JarvisAccessibilityService extends AccessibilityService {
     }
 
     public static boolean armYouTubeAutoPlay() {
+        return armYouTubeAutoPlay("", "", false);
+    }
+
+    public static boolean armYouTubeAutoPlay(
+        @Nullable String query,
+        @Nullable String previousTitle,
+        boolean allowReplay
+    ) {
         JarvisAccessibilityService svc = instance;
         if (svc == null) return false;
-        svc.armYouTubeAutoPlayInternal();
+        svc.armYouTubeAutoPlayInternal(
+            query != null ? query : "",
+            previousTitle != null ? previousTitle : "",
+            allowReplay
+        );
         return true;
+    }
+
+    public static boolean isYouTubeAutoPlayConfirmed() {
+        JarvisAccessibilityService svc = instance;
+        return svc != null && svc.youTubeAutoPlayConfirmed;
+    }
+
+    public static boolean isYouTubeAutoPlayFinished() {
+        JarvisAccessibilityService svc = instance;
+        return svc == null || svc.youTubeAutoPlayFinished;
+    }
+
+    public static String getLastYouTubePickedTitle() {
+        JarvisAccessibilityService svc = instance;
+        return svc != null && svc.youTubeLastPickedTitle != null ? svc.youTubeLastPickedTitle : "";
     }
 
     public static boolean armInstagramAutoSend(String message) {
@@ -487,11 +526,21 @@ public class JarvisAccessibilityService extends AccessibilityService {
         mainHandler.postDelayed(whatsAppSendPollRunnable, useSearch ? 700L : 450L);
     }
 
-    private void armYouTubeAutoPlayInternal() {
+    private void armYouTubeAutoPlayInternal(String query, String previousTitle, boolean allowReplay) {
+        youTubeTargetQuery = query != null ? query.trim() : "";
+        youTubePreviousTitle = previousTitle != null ? previousTitle.trim() : "";
+        youTubeAllowReplay = allowReplay;
+        youTubeLastPickedTitle = "";
+        youTubeAutoPlayConfirmed = false;
+        youTubeAutoPlayFinished = false;
+        youTubeBackAttempted = false;
+        youTubeSearchTypedAttempted = false;
+        youTubeCandidateTapped = false;
+        youTubeTappedAtMs = 0L;
         youTubeAutoPlayArmed = true;
-        youTubeAutoPlayExpiresAt = System.currentTimeMillis() + 10000L;
+        youTubeAutoPlayExpiresAt = System.currentTimeMillis() + 6500L;
         mainHandler.removeCallbacks(youTubePlayPollRunnable);
-        mainHandler.postDelayed(youTubePlayPollRunnable, 1650L);
+        mainHandler.postDelayed(youTubePlayPollRunnable, 950L);
     }
 
     private void armInstagramAutoSendInternal(String message, String recipientName) {
@@ -5849,28 +5898,115 @@ public class JarvisAccessibilityService extends AccessibilityService {
             int sw = size[0];
             int sh = size[1];
             float density = getScreenDensity();
-            int minTopPx = (int) (sh * 0.14f);
-            int maxTopPx = (int) (sh * 0.78f);
+            int minTopPx = (int) (sh * 0.12f);
+            int maxTopPx = (int) (sh * 0.84f);
             int minCardWidthPx = Math.max(Math.round(96f * density), (int) (sw * 0.28f));
             int minCardHeightPx = Math.max(Math.round(56f * density), (int) (sh * 0.08f));
 
-            AccessibilityNodeInfo videoNode = findYouTubeFirstVideoNode(
+            boolean watchPageVisible = isYouTubeFullWatchPageVisible(root, sh);
+            boolean adSkipVisible = hasYouTubeAdIndicator(root);
+
+            // Step 1: After tapping a candidate card, verify transition to Watch-Page (even if an ad plays first).
+            if (youTubeCandidateTapped) {
+                String observedTitle = watchPageVisible ? youTubeLastPickedTitle : "";
+                boolean switched = com.jarvis.assistant.youtube.YouTubeSmartController.verifyYouTubeSwitchOutcome(
+                    youTubePreviousTitle,
+                    observedTitle,
+                    watchPageVisible,
+                    adSkipVisible
+                );
+                if (switched) {
+                    youTubeAutoPlayConfirmed = true;
+                    return true;
+                }
+                if ((System.currentTimeMillis() - youTubeTappedAtMs) >= 2200L) {
+                    youTubeAutoPlayConfirmed = false;
+                    youTubeAutoPlayArmed = false;
+                    youTubeAutoPlayFinished = true;
+                    return false;
+                }
+                return false;
+            }
+
+            // Step 2: Check whether YouTube is stuck on the previous full Watch-Page instead of Search Results.
+            // Prefer tapping Collapse/Minimize or Search FIRST before GLOBAL_ACTION_BACK so YouTube never exits to Home.
+            if (watchPageVisible && !youTubeSearchTypedAttempted) {
+                if (!youTubeBackAttempted) {
+                    youTubeBackAttempted = true;
+                    AccessibilityNodeInfo collapseBtn = findNodeByViewIdSuffix(root, ":id/player_collapse_button");
+                    if (collapseBtn == null) {
+                        collapseBtn = findNodeByExactOrDesc(root, new String[]{"collapse", "minimize", "minimize player", "collapse video"});
+                    }
+                    if (collapseBtn != null) {
+                        try {
+                            if (performClickOnNodeOrParent(collapseBtn)) {
+                                return false;
+                            }
+                        } finally {
+                            safeRecycleIfNotRoot(collapseBtn, root);
+                        }
+                    }
+                    if (tryTypeAndSubmitYouTubeSearch(root, youTubeTargetQuery)) {
+                        youTubeSearchTypedAttempted = true;
+                        return false;
+                    }
+                    performGlobalAction(GLOBAL_ACTION_BACK);
+                    return false;
+                }
+                if (tryTypeAndSubmitYouTubeSearch(root, youTubeTargetQuery)) {
+                    youTubeSearchTypedAttempted = true;
+                    return false;
+                }
+            }
+
+            // Step 3: Score search-result cards (token match first; Devanagari/Bengali fallback if needed).
+            AccessibilityNodeInfo[] bestNodes = new AccessibilityNodeInfo[2]; // [0]=token match, [1]=non-Latin fallback
+            String[] bestTitles = new String[]{"", ""};
+            findBestYouTubeVideoCandidates(
+                root,
                 root,
                 minCardWidthPx,
                 minCardHeightPx,
                 minTopPx,
-                maxTopPx
+                maxTopPx,
+                sh,
+                bestNodes,
+                bestTitles
             );
-            if (videoNode != null) {
+
+            AccessibilityNodeInfo chosen = bestNodes[0] != null ? bestNodes[0] : bestNodes[1];
+            String chosenTitle = bestNodes[0] != null ? bestTitles[0] : bestTitles[1];
+            AccessibilityNodeInfo unused = bestNodes[0] != null ? bestNodes[1] : null;
+            if (unused != null) {
+                safeRecycleIfNotRoot(unused, root);
+            }
+
+            if (chosen != null) {
                 try {
-                    if (performClickOnNodeOrParent(videoNode)) return true;
-                    Rect r = new Rect();
-                    videoNode.getBoundsInScreen(r);
-                    if (r.width() >= minCardWidthPx && r.height() >= minCardHeightPx) {
-                        return dispatchTapGesture(r.centerX(), r.centerY(), 60L);
+                    boolean clicked = performClickOnNodeOrParent(chosen);
+                    if (!clicked) {
+                        Rect r = new Rect();
+                        chosen.getBoundsInScreen(r);
+                        if (r.width() >= minCardWidthPx && r.height() >= minCardHeightPx) {
+                            clicked = dispatchTapGesture(r.centerX(), r.centerY(), 60L);
+                        }
+                    }
+                    if (clicked) {
+                        youTubeCandidateTapped = true;
+                        youTubeTappedAtMs = System.currentTimeMillis();
+                        youTubeLastPickedTitle = chosenTitle != null ? chosenTitle.trim() : "";
+                        // Do not report done yet — wait 1 poll tick to verify Watch-Page switch!
+                        return false;
                     }
                 } finally {
-                    safeRecycleIfNotRoot(videoNode, root);
+                    safeRecycleIfNotRoot(chosen, root);
+                }
+            }
+
+            // Step 4: If no matching cards appeared yet and we haven't explicitly typed into Search, do it once.
+            if (!youTubeSearchTypedAttempted && !youTubeTargetQuery.isEmpty()) {
+                if (tryTypeAndSubmitYouTubeSearch(root, youTubeTargetQuery)) {
+                    youTubeSearchTypedAttempted = true;
                 }
             }
             return false;
@@ -5881,14 +6017,87 @@ public class JarvisAccessibilityService extends AccessibilityService {
         }
     }
 
-    private AccessibilityNodeInfo findYouTubeFirstVideoNode(
+    private boolean isYouTubeFullWatchPageVisible(AccessibilityNodeInfo root, int screenHeight) {
+        AccessibilityNodeInfo watchPlayer = findNodeByViewIdSuffix(root, ":id/watch_player");
+        if (watchPlayer == null) {
+            watchPlayer = findNodeByViewIdSuffix(root, ":id/player_view");
+        }
+        if (watchPlayer == null) {
+            watchPlayer = findNodeByViewIdSuffix(root, ":id/next_gen_watch_layout");
+        }
+        if (watchPlayer == null) return false;
+        try {
+            Rect r = new Rect();
+            watchPlayer.getBoundsInScreen(r);
+            return watchPlayer.isVisibleToUser() && r.height() >= (int) (screenHeight * 0.22f);
+        } finally {
+            safeRecycleIfNotRoot(watchPlayer, root);
+        }
+    }
+
+    private boolean hasYouTubeAdIndicator(AccessibilityNodeInfo root) {
+        AccessibilityNodeInfo skipBtn = findNodeByViewIdSuffix(root, ":id/skip_ad_button");
+        if (skipBtn == null) {
+            skipBtn = findNodeByViewIdSuffix(root, ":id/skip_ad_button_text");
+        }
+        if (skipBtn != null) {
+            boolean visible = skipBtn.isVisibleToUser();
+            safeRecycleIfNotRoot(skipBtn, root);
+            if (visible) return true;
+        }
+        AccessibilityNodeInfo adBadge = findNodeByExactOrDesc(root, new String[]{"sponsored", "ad", "skip ad"});
+        if (adBadge != null) {
+            boolean visible = adBadge.isVisibleToUser();
+            safeRecycleIfNotRoot(adBadge, root);
+            return visible;
+        }
+        return false;
+    }
+
+    private boolean tryTypeAndSubmitYouTubeSearch(AccessibilityNodeInfo root, String query) {
+        if (query == null || query.trim().isEmpty()) return false;
+        AccessibilityNodeInfo edit = findNodeByViewIdSuffix(root, ":id/search_edit_text");
+        if (edit == null) {
+            edit = findFirstEditableNode(root);
+        }
+        if (edit == null) {
+            AccessibilityNodeInfo searchBtn = findNodeByViewIdSuffix(root, ":id/menu_item_1");
+            if (searchBtn == null) {
+                searchBtn = findNodeByExactOrDesc(root, new String[]{"search", "search youtube"});
+            }
+            if (searchBtn != null) {
+                try {
+                    return performClickOnNodeOrParent(searchBtn);
+                } finally {
+                    safeRecycleIfNotRoot(searchBtn, root);
+                }
+            }
+            return false;
+        }
+        try {
+            boolean typed = setTextOnNodeWithFallback(edit, query.trim());
+            if (typed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                edit.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId());
+            }
+            return typed;
+        } finally {
+            safeRecycleIfNotRoot(edit, root);
+        }
+    }
+
+    private void findBestYouTubeVideoCandidates(
         AccessibilityNodeInfo node,
+        AccessibilityNodeInfo root,
         int minCardWidthPx,
         int minCardHeightPx,
         int minTopPx,
-        int maxTopPx
+        int maxTopPx,
+        int screenHeight,
+        AccessibilityNodeInfo[] bestNodes,
+        String[] bestTitles
     ) {
-        if (node == null) return null;
+        if (node == null) return;
+        if (bestNodes[0] != null) return;
         if (node.isVisibleToUser() && node.isClickable()) {
             Rect bounds = new Rect();
             node.getBoundsInScreen(bounds);
@@ -5898,24 +6107,26 @@ public class JarvisAccessibilityService extends AccessibilityService {
                 bounds.width() >= minCardWidthPx) {
                 CharSequence desc = node.getContentDescription();
                 CharSequence txt = node.getText();
-                String combined = ((desc != null ? desc.toString() : "") + " " + (txt != null ? txt.toString() : ""))
-                    .trim()
-                    .toLowerCase(Locale.ROOT);
-                boolean isAd = combined.contains("sponsored")
-                    || combined.startsWith("ad ")
-                    || combined.contains("· ad")
-                    || combined.contains("promoted")
-                    || combined.contains("advertisement")
-                    || combined.contains("visit advertiser")
-                    || combined.contains("install now");
-                boolean isShortsShelf = combined.contains("shorts")
-                    || combined.contains("short video");
-                boolean isUiChrome = combined.equals("search")
-                    || combined.contains("voice search")
-                    || combined.contains("filter")
-                    || combined.equals("subscribe");
-                if (combined.length() > 18 && !isAd && !isShortsShelf && !isUiChrome) {
-                    return node;
+                String viewId = node.getViewIdResourceName();
+                String combined = ((desc != null ? desc.toString() : "") + " " + (txt != null ? txt.toString() : "")).trim();
+                com.jarvis.assistant.youtube.YouTubeSmartController.YouTubeCardMatchKind kind =
+                    com.jarvis.assistant.youtube.YouTubeSmartController.evaluateYouTubeCardCandidate(
+                        combined,
+                        viewId,
+                        bounds.top,
+                        screenHeight,
+                        youTubeTargetQuery,
+                        youTubePreviousTitle,
+                        youTubeAllowReplay
+                    );
+                if (kind == com.jarvis.assistant.youtube.YouTubeSmartController.YouTubeCardMatchKind.ELIGIBLE_TOKEN_MATCH) {
+                    bestNodes[0] = AccessibilityNodeInfo.obtain(node);
+                    bestTitles[0] = combined;
+                    return;
+                } else if (kind == com.jarvis.assistant.youtube.YouTubeSmartController.YouTubeCardMatchKind.ELIGIBLE_NON_LATIN_FALLBACK &&
+                    bestNodes[1] == null) {
+                    bestNodes[1] = AccessibilityNodeInfo.obtain(node);
+                    bestTitles[1] = combined;
                 }
             }
         }
@@ -5923,21 +6134,21 @@ public class JarvisAccessibilityService extends AccessibilityService {
         for (int i = 0; i < childCount; i++) {
             AccessibilityNodeInfo child = node.getChild(i);
             if (child != null) {
-                AccessibilityNodeInfo match = findYouTubeFirstVideoNode(
+                findBestYouTubeVideoCandidates(
                     child,
+                    root,
                     minCardWidthPx,
                     minCardHeightPx,
                     minTopPx,
-                    maxTopPx
+                    maxTopPx,
+                    screenHeight,
+                    bestNodes,
+                    bestTitles
                 );
-                if (match != null) {
-                    if (match != child) safeRecycle(child);
-                    return match;
-                }
                 safeRecycle(child);
+                if (bestNodes[0] != null) return;
             }
         }
-        return null;
     }
 
     // =========================================================================

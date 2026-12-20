@@ -102,9 +102,11 @@ object LiveTranscriptSanitizer {
         ) {
             return true
         }
-        // Catch tiny ASR echo hallucinations containing Turkish-exclusive diacritics (case-sensitive so ASCII i/I never matches ı/İ) or known echo words
+        // Catch tiny ASR echo hallucinations containing non-target European diacritics
+        // (Nordic/German/Turkish: ä/ö/ü/ø/å/ğ/ş/ı/ß/æ/œ) or known echo words while keeping "café" & Indic/English intact.
         if (trimmed.length <= 24 &&
             (TURKISH_EXCLUSIVE_CHARS_REGEX.containsMatchIn(trimmed) ||
+                EUROPEAN_NOISE_DIACRITICS_REGEX.containsMatchIn(trimmed) ||
                 TURKISH_ECHO_WORDS_REGEX.containsMatchIn(trimmed))
         ) {
             return true
@@ -113,6 +115,7 @@ object LiveTranscriptSanitizer {
     }
 
     private val TURKISH_EXCLUSIVE_CHARS_REGEX = Regex("[ğşıĞŞİ]")
+    private val EUROPEAN_NOISE_DIACRITICS_REGEX = Regex("[äöüøåßæœÄÖÜØÅÆŒ]")
     private val TURKISH_ECHO_WORDS_REGEX = Regex(
         "\\b(?:sekt[oö]r\\w*|te[sş]ekk[uü]r\\w*|g[oö]r[uü][sş][uü]r[uü]z|merhaba|l[uü]tfen)\\b",
         RegexOption.IGNORE_CASE

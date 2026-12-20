@@ -57,11 +57,19 @@ class CallAndFocusPreemptionMonitor(private val appContext: Context) {
     @Volatile
     private var focusPreemptedFlag = false
 
+    @Volatile
+    private var mediaCoexistFlag = false
+
+    @Volatile
+    private var onMediaCoexistEnteredCallback: ((reason: String) -> Unit)? = null
+
+    fun isMediaCoexistListening(): Boolean = mediaCoexistFlag
+
     fun isPreemptedNow(): Boolean {
         if (focusPreemptedFlag) return true
         val mode = runCatching { audioManager?.mode ?: AudioManager.MODE_NORMAL }
             .getOrDefault(AudioManager.MODE_NORMAL)
-        if (mode == AudioManager.MODE_RINGTONE || mode == AudioManager.MODE_IN_CALL) {
+        if (isExternalCallAudioMode(mode, NativeAudioEngine.isJarvisCommunicationModeActive())) {
             return true
         }
         return false
@@ -71,13 +79,16 @@ class CallAndFocusPreemptionMonitor(private val appContext: Context) {
         onPreempted: (reason: String) -> Unit,
         onTransientFocusLost: ((reason: String) -> Unit)? = null,
         onFocusRegained: (() -> Unit)? = null,
-        onDuckChanged: ((ducked: Boolean) -> Unit)? = null
+        onDuckChanged: ((ducked: Boolean) -> Unit)? = null,
+        onMediaCoexistEntered: ((reason: String) -> Unit)? = null
     ) {
         onPreemptedCallback = onPreempted
         onTransientLostCallback = onTransientFocusLost
         onFocusRegainedCallback = onFocusRegained
         onDuckChangedCallback = onDuckChanged
+        onMediaCoexistEnteredCallback = onMediaCoexistEntered
         focusPreemptedFlag = false
+        mediaCoexistFlag = false
         if (!monitoring.compareAndSet(false, true)) return
 
         registerAudioFocusWatcher()
@@ -93,13 +104,17 @@ class CallAndFocusPreemptionMonitor(private val appContext: Context) {
             onTransientLostCallback = null
             onFocusRegainedCallback = null
             onDuckChangedCallback = null
+            onMediaCoexistEnteredCallback = null
+            mediaCoexistFlag = false
             return
         }
         onPreemptedCallback = null
         onTransientLostCallback = null
         onFocusRegainedCallback = null
         onDuckChangedCallback = null
+        onMediaCoexistEnteredCallback = null
         focusPreemptedFlag = false
+        mediaCoexistFlag = false
         unregisterAudioFocusWatcher()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             unregisterModeChangedWatcherApi31()
@@ -109,25 +124,91 @@ class CallAndFocusPreemptionMonitor(private val appContext: Context) {
 
     fun simulatePreemptionForTesting(reason: String = "test_call_preemption") {
         focusPreemptedFlag = true
+        mediaCoexistFlag = false
         onPreemptedCallback?.invoke(reason)
+    }
+
+    internal fun simulateAudioFocusChangeForTesting(
+        focusChange: Int,
+        audioMode: Int,
+        liveVoiceSessionActive: Boolean,
+        jarvisOwnsCommunicationMode: Boolean = false
+    ): PreemptionAction {
+        val action = classifyAudioFocusChange(
+            focusChange = focusChange,
+            audioMode = audioMode,
+            liveVoiceSessionActive = liveVoiceSessionActive,
+            jarvisOwnsCommunicationMode = jarvisOwnsCommunicationMode
+        )
+        when (action) {
+            PreemptionAction.HARD_PAUSE_CALL -> {
+                mediaCoexistFlag = false
+                focusPreemptedFlag = true
+                onPreemptedCallback?.invoke("audio_focus_call_loss")
+            }
+            PreemptionAction.ENTER_MEDIA_COEXIST -> {
+                focusPreemptedFlag = false
+                mediaCoexistFlag = true
+                onMediaCoexistEnteredCallback?.invoke("audio_focus_media_loss")
+            }
+            PreemptionAction.TRANSIENT_PAUSE -> {
+                focusPreemptedFlag = true
+                onTransientLostCallback?.invoke("audio_focus_transient_loss")
+            }
+            PreemptionAction.DUCK_ONLY -> onDuckChangedCallback?.invoke(true)
+            PreemptionAction.REGAIN_FOCUS -> {
+                val hadState = focusPreemptedFlag || mediaCoexistFlag
+                focusPreemptedFlag = false
+                mediaCoexistFlag = false
+                onDuckChangedCallback?.invoke(false)
+                if (hadState) {
+                    onFocusRegainedCallback?.invoke()
+                }
+            }
+            PreemptionAction.IGNORE -> Unit
+        }
+        return action
     }
 
     private fun handlePreemption(reason: String) {
         if (!monitoring.get()) return
+        mediaCoexistFlag = false
         focusPreemptedFlag = true
         JarvisPipelineDiagnostics.recordError("CallAndFocusPreemption", "Preempted: $reason")
         onPreemptedCallback?.invoke(reason)
     }
 
+    private fun enterMediaCoexistListening(reason: String) {
+        if (!monitoring.get()) return
+        focusPreemptedFlag = false
+        mediaCoexistFlag = true
+        JarvisLiveForegroundService.mediaCoexistListening = true
+        runCatching {
+            AssistantAudioFocusController.getInstance(appContext).enterMediaCoexistModeForLive()
+        }
+        onMediaCoexistEnteredCallback?.invoke(reason)
+    }
+
     private fun registerAudioFocusWatcher() {
         val am = audioManager ?: return
         val listener = AudioManager.OnAudioFocusChangeListener { focusChange ->
-            when (focusChange) {
-                AudioManager.AUDIOFOCUS_LOSS -> {
+            val currentMode = runCatching { am.mode }.getOrDefault(AudioManager.MODE_NORMAL)
+            val action = classifyAudioFocusChange(
+                focusChange = focusChange,
+                audioMode = currentMode,
+                liveVoiceSessionActive = JarvisLiveForegroundService.liveVoiceSessionActive,
+                jarvisOwnsCommunicationMode = NativeAudioEngine.isJarvisCommunicationModeActive()
+            )
+            when (action) {
+                PreemptionAction.HARD_PAUSE_CALL -> {
                     onDuckChangedCallback?.invoke(false)
-                    handlePreemption("audio_focus_permanent_loss")
+                    handlePreemption("audio_focus_call_loss_$focusChange")
                 }
-                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                PreemptionAction.ENTER_MEDIA_COEXIST -> {
+                    onDuckChangedCallback?.invoke(false)
+                    enterMediaCoexistListening("audio_focus_media_loss")
+                }
+                PreemptionAction.TRANSIENT_PAUSE -> {
                     focusPreemptedFlag = true
                     onDuckChangedCallback?.invoke(false)
                     val cb = onTransientLostCallback
@@ -138,17 +219,23 @@ class CallAndFocusPreemptionMonitor(private val appContext: Context) {
                         handlePreemption("audio_focus_lost_$focusChange")
                     }
                 }
-                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                PreemptionAction.DUCK_ONLY -> {
                     onDuckChangedCallback?.invoke(true)
                 }
-                AudioManager.AUDIOFOCUS_GAIN -> {
-                    val wasPreempted = focusPreemptedFlag
+                PreemptionAction.REGAIN_FOCUS -> {
+                    val wasPreempted = focusPreemptedFlag || mediaCoexistFlag
                     focusPreemptedFlag = false
+                    mediaCoexistFlag = false
+                    JarvisLiveForegroundService.mediaCoexistListening = false
+                    runCatching {
+                        AssistantAudioFocusController.getInstance(appContext).exitMediaCoexistMode()
+                    }
                     onDuckChangedCallback?.invoke(false)
                     if (wasPreempted) {
                         onFocusRegainedCallback?.invoke()
                     }
                 }
+                PreemptionAction.IGNORE -> Unit
             }
         }
         legacyFocusListener = listener
@@ -156,19 +243,28 @@ class CallAndFocusPreemptionMonitor(private val appContext: Context) {
             val useCallUsage = NativeAudioEngine.isHardwareCallAecModeEnabled(appContext)
             val usage = if (useCallUsage) AudioAttributes.USAGE_VOICE_COMMUNICATION else AudioAttributes.USAGE_MEDIA
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                     .setAudioAttributes(
                         AudioAttributes.Builder()
                             .setUsage(usage)
                             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                             .build()
                     )
+                    .setAcceptsDelayedFocusGain(true)
+                    .setWillPauseWhenDucked(false)
                     .setOnAudioFocusChangeListener(listener)
                     .build()
                 focusRequest = req
                 val grant = am.requestAudioFocus(req)
                 if (grant == AudioManager.AUDIOFOCUS_REQUEST_FAILED) {
-                    handlePreemption("audio_focus_request_denied")
+                    val mode = runCatching { am.mode }.getOrDefault(AudioManager.MODE_NORMAL)
+                    if (isExternalCallAudioMode(mode, NativeAudioEngine.isJarvisCommunicationModeActive())) {
+                        handlePreemption("audio_focus_request_denied")
+                    } else if (JarvisLiveForegroundService.liveVoiceSessionActive) {
+                        enterMediaCoexistListening("audio_focus_request_media_coexist")
+                    } else {
+                        handlePreemption("audio_focus_request_denied")
+                    }
                 }
             } else {
                 @Suppress("DEPRECATION")
@@ -177,10 +273,17 @@ class CallAndFocusPreemptionMonitor(private val appContext: Context) {
                 val grant = am.requestAudioFocus(
                     listener,
                     stream,
-                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
                 )
                 if (grant == AudioManager.AUDIOFOCUS_REQUEST_FAILED) {
-                    handlePreemption("audio_focus_request_denied")
+                    val mode = runCatching { am.mode }.getOrDefault(AudioManager.MODE_NORMAL)
+                    if (isExternalCallAudioMode(mode, NativeAudioEngine.isJarvisCommunicationModeActive())) {
+                        handlePreemption("audio_focus_request_denied")
+                    } else if (JarvisLiveForegroundService.liveVoiceSessionActive) {
+                        enterMediaCoexistListening("audio_focus_request_media_coexist")
+                    } else {
+                        handlePreemption("audio_focus_request_denied")
+                    }
                 }
             }
         }
@@ -204,7 +307,7 @@ class CallAndFocusPreemptionMonitor(private val appContext: Context) {
     private fun registerModeChangedWatcherApi31() {
         val am = audioManager ?: return
         val listener = AudioManager.OnModeChangedListener { newMode ->
-            if (newMode == AudioManager.MODE_RINGTONE || newMode == AudioManager.MODE_IN_CALL) {
+            if (isExternalCallAudioMode(newMode, NativeAudioEngine.isJarvisCommunicationModeActive())) {
                 handlePreemption("audio_mode_call_$newMode")
             }
         }
@@ -249,5 +352,59 @@ class CallAndFocusPreemptionMonitor(private val appContext: Context) {
         val cb = telephonyCallback as? TelephonyCallback ?: return
         runCatching { tm.unregisterTelephonyCallback(cb) }
         telephonyCallback = null
+    }
+
+    enum class PreemptionAction {
+        HARD_PAUSE_CALL,
+        ENTER_MEDIA_COEXIST,
+        TRANSIENT_PAUSE,
+        DUCK_ONLY,
+        REGAIN_FOCUS,
+        IGNORE
+    }
+
+    companion object {
+        /**
+         * Returns `true` strictly for real external GSM/VoIP calls.
+         * When JARVIS itself holds `MODE_IN_COMMUNICATION` (optional Dev Vault Hardware Call-AEC),
+         * never self-preempt the active Live Voice microphone.
+         */
+        @JvmStatic
+        fun isExternalCallAudioMode(mode: Int, jarvisOwnsCommunicationMode: Boolean): Boolean {
+            return when (mode) {
+                AudioManager.MODE_RINGTONE,
+                AudioManager.MODE_IN_CALL -> true
+                AudioManager.MODE_IN_COMMUNICATION -> !jarvisOwnsCommunicationMode
+                else -> false
+            }
+        }
+
+        /**
+         * Pure classifier separating real phone/VoIP call preemption from YouTube/media-app focus loss.
+         */
+        @JvmStatic
+        fun classifyAudioFocusChange(
+            focusChange: Int,
+            audioMode: Int,
+            liveVoiceSessionActive: Boolean,
+            jarvisOwnsCommunicationMode: Boolean = false
+        ): PreemptionAction {
+            val isCall = isExternalCallAudioMode(audioMode, jarvisOwnsCommunicationMode)
+            return when (focusChange) {
+                AudioManager.AUDIOFOCUS_LOSS -> when {
+                    isCall -> PreemptionAction.HARD_PAUSE_CALL
+                    liveVoiceSessionActive -> PreemptionAction.ENTER_MEDIA_COEXIST
+                    else -> PreemptionAction.HARD_PAUSE_CALL
+                }
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> when {
+                    isCall -> PreemptionAction.HARD_PAUSE_CALL
+                    liveVoiceSessionActive -> PreemptionAction.ENTER_MEDIA_COEXIST
+                    else -> PreemptionAction.TRANSIENT_PAUSE
+                }
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> PreemptionAction.DUCK_ONLY
+                AudioManager.AUDIOFOCUS_GAIN -> PreemptionAction.REGAIN_FOCUS
+                else -> PreemptionAction.IGNORE
+            }
+        }
     }
 }

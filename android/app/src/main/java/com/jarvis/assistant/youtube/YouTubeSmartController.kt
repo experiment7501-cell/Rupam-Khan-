@@ -45,6 +45,9 @@ object YouTubeSmartController {
     @Volatile
     private var lastLaunchedState: ActiveYouTubeState? = null
 
+    @JvmStatic
+    fun getLastLaunchedTitle(): String = lastLaunchedState?.title?.trim().orEmpty()
+
     /**
      * Pure helper for deterministic Robolectric testing of live `MediaSession` position extrapolation.
      */
@@ -85,6 +88,245 @@ object YouTubeSmartController {
         return YouTubeSmartResolver.PKG_YOUTUBE
     }
 
+    enum class YouTubeCardMatchKind {
+        REJECTED,
+        ELIGIBLE_TOKEN_MATCH,
+        ELIGIBLE_NON_LATIN_FALLBACK
+    }
+
+    private val REPLAY_QUERY_REGEX = Regex(
+        "\\b(?:replay|repeat|again|phir\\s+se|dobara|dubara|wahi|same\\s+(?:song|video|gaana|track))\\b",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val YOUTUBE_NOISE_TOKENS = setOf(
+        "song", "video", "music", "official", "audio", "lyrics", "lyric", "full", "hd", "4k",
+        "play", "chalao", "chala", "lagao", "bajao", "sunao", "open", "search", "youtube", "yt",
+        "pe", "par", "mein", "me", "on", "in", "ka", "ki", "ke", "ko", "the", "a", "an", "and"
+    )
+
+    @JvmStatic
+    fun isExplicitReplayQuery(rawQuery: String): Boolean {
+        return REPLAY_QUERY_REGEX.containsMatchIn(rawQuery.trim())
+    }
+
+    @JvmStatic
+    fun hasNonLatinIndicScript(text: String): Boolean {
+        return text.any { ch ->
+            ch in '\u0900'..'\u097F' || // Devanagari (Hindi/Marathi)
+                ch in '\u0980'..'\u09FF' // Bengali
+        }
+    }
+
+    @JvmStatic
+    fun normalizeYouTubeTokens(raw: String): Set<String> {
+        val cleaned = raw.trim()
+            .lowercase(java.util.Locale.ROOT)
+            .replace(Regex("[^\\p{L}\\p{N}\\s]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (cleaned.isEmpty()) return emptySet()
+        return cleaned.split(' ')
+            .filter { it.length >= 2 && it !in YOUTUBE_NOISE_TOKENS }
+            .toSet()
+    }
+
+    @JvmStatic
+    fun isSameYouTubeTitle(candidateTitle: String, previousTitle: String): Boolean {
+        val cNorm = normalizeYouTubeTokens(candidateTitle)
+        val pNorm = normalizeYouTubeTokens(previousTitle)
+        if (cNorm.isEmpty() || pNorm.isEmpty()) {
+            val cRaw = candidateTitle.trim().lowercase(java.util.Locale.ROOT)
+            val pRaw = previousTitle.trim().lowercase(java.util.Locale.ROOT)
+            return cRaw.isNotEmpty() && pRaw.isNotEmpty() && (cRaw == pRaw || (cRaw.length >= 8 && pRaw.contains(cRaw)) || (pRaw.length >= 8 && cRaw.contains(pRaw)))
+        }
+        if (cNorm == pNorm) return true
+        val overlap = cNorm.count { it in pNorm }
+        val minSize = minOf(cNorm.size, pNorm.size)
+        return minSize >= 2 && (overlap.toFloat() / minSize.toFloat()) >= 0.8f
+    }
+
+    @JvmStatic
+    fun isMiniPlayerRegionOrId(
+        viewId: String?,
+        combinedText: String,
+        boundsTop: Int,
+        screenHeight: Int
+    ): Boolean {
+        if (screenHeight > 0 && boundsTop >= (screenHeight * 0.85f).toInt()) {
+            return true
+        }
+        val idLow = viewId?.lowercase(java.util.Locale.ROOT).orEmpty()
+        if (idLow.contains("floaty_bar") ||
+            idLow.contains("mini_player") ||
+            idLow.contains("miniplayer") ||
+            idLow.contains("player_fragment_container")
+        ) {
+            return true
+        }
+        val txtLow = combinedText.lowercase(java.util.Locale.ROOT)
+        return txtLow.contains("miniplayer") || txtLow.contains("mini player")
+    }
+
+    @JvmStatic
+    fun transliterateIndicToLatin(raw: String): String {
+        if (!hasNonLatinIndicScript(raw)) return raw
+        val sb = StringBuilder(raw.length * 2)
+        for (ch in raw) {
+            val mapped = when (ch) {
+                // Devanagari vowels & matras
+                'अ' -> "a"; 'आ', 'ा' -> "a"; 'इ', 'ि' -> "i"; 'ई', 'ी' -> "i"
+                'उ', 'ु' -> "u"; 'ऊ', 'ू' -> "u"; 'ए', 'े' -> "e"; 'ऐ', 'ै' -> "ai"
+                'ओ', 'ो' -> "o"; 'औ', 'ौ' -> "au"; 'ऋ', 'ृ' -> "ri"
+                'ं', 'ँ' -> "n"; 'ः' -> "h"; '्' -> ""
+                // Devanagari consonants
+                'क', 'क़' -> "k"; 'ख', 'ख़' -> "kh"; 'ग', 'ग़' -> "g"; 'घ' -> "gh"; 'ङ' -> "n"
+                'च' -> "ch"; 'छ' -> "chh"; 'ज', 'ज़' -> "j"; 'झ' -> "jh"; 'ञ' -> "n"
+                'ट' -> "t"; 'ठ' -> "th"; 'ड', 'ड़' -> "d"; 'ढ', 'ढ़' -> "dh"; 'ण' -> "n"
+                'त' -> "t"; 'थ' -> "th"; 'द' -> "d"; 'ध' -> "dh"; 'न' -> "n"
+                'प' -> "p"; 'फ', 'फ़' -> "f"; 'ब' -> "b"; 'भ' -> "bh"; 'म' -> "m"
+                'य' -> "y"; 'र' -> "r"; 'ल' -> "l"; 'व' -> "v"
+                'श', 'ष' -> "sh"; 'स' -> "s"; 'ह' -> "h"
+                // Bengali vowels & matras
+                'অ' -> "o"; 'আ', 'া' -> "a"; 'ই', 'ি' -> "i"; 'ঈ', 'ী' -> "i"
+                'উ', 'ু' -> "u"; 'ঊ', 'ূ' -> "u"; 'এ', 'ে' -> "e"; 'ঐ', 'ৈ' -> "oi"
+                'ও', 'ো' -> "o"; 'ঔ', 'ৌ' -> "ou"; 'ঋ', 'ৃ' -> "ri"
+                'ং', 'ঁ' -> "n"; 'ঃ' -> "h"; '্' -> ""
+                // Bengali consonants
+                'ক' -> "k"; 'খ' -> "kh"; 'গ' -> "g"; 'ঘ' -> "gh"; 'ঙ' -> "n"
+                'চ' -> "ch"; 'ছ' -> "chh"; 'জ' -> "j"; 'ঝ' -> "jh"; 'ঞ' -> "n"
+                'ট' -> "t"; 'ঠ' -> "th"; 'ড', 'ড়' -> "d"; 'ঢ', 'ঢ়' -> "dh"; 'ণ' -> "n"
+                'ত' -> "t"; 'থ' -> "th"; 'দ' -> "d"; 'ধ' -> "dh"; 'ন' -> "n"; 'ৎ' -> "t"
+                'প' -> "p"; 'ফ' -> "ph"; 'ব' -> "b"; 'ভ' -> "bh"; 'ম' -> "m"
+                'য', 'য়' -> "y"; 'র' -> "r"; 'ল' -> "l"
+                'শ', 'ষ' -> "sh"; 'স' -> "s"; 'হ' -> "h"
+                else -> ch.toString()
+            }
+            sb.append(mapped)
+        }
+        return sb.toString()
+    }
+
+    /**
+     * Evaluates a YouTube search-result Accessibility node candidate.
+     * - Excludes bottom mini-player region (`>= 85%` screen height or mini-player view IDs)
+     * - Excludes ads/sponsored cards, Channel/Subscribe headers, Shorts shelves, and UI chrome
+     * - Excludes `previousTitle` unless user explicitly requested replay
+     * - Matches normalized & Indic-transliterated tokens against Latin titles, and gracefully allows
+     *   non-Latin Devanagari/Bengali queries to fall back to the first verified organic video card
+     */
+    @JvmStatic
+    fun evaluateYouTubeCardCandidate(
+        combinedText: String,
+        viewId: String?,
+        boundsTop: Int,
+        screenHeight: Int,
+        query: String,
+        previousTitle: String,
+        allowReplay: Boolean
+    ): YouTubeCardMatchKind {
+        val trimmed = combinedText.trim()
+        if (trimmed.length <= 12) return YouTubeCardMatchKind.REJECTED
+        if (isMiniPlayerRegionOrId(viewId, trimmed, boundsTop, screenHeight)) {
+            return YouTubeCardMatchKind.REJECTED
+        }
+        val low = trimmed.lowercase(java.util.Locale.ROOT)
+        val viewIdLow = viewId?.lowercase(java.util.Locale.ROOT).orEmpty()
+        val isAd = low.contains("sponsored") ||
+            low.startsWith("ad ") ||
+            low.contains("ad ·") ||
+            low.contains("· ad") ||
+            low.contains("promoted") ||
+            low.contains("advertisement") ||
+            low.contains("visit advertiser") ||
+            low.contains("install now") ||
+            low.contains("shop now")
+        val isChannelCard = viewIdLow.contains("channel_item") ||
+            viewIdLow.contains("channel_card") ||
+            viewIdLow.contains("subscribe_button") ||
+            low.contains("subscribers") ||
+            low.contains("subscriber") ||
+            low.contains("official artist channel") ||
+            low.contains("visit channel") ||
+            low.contains("view channel") ||
+            low.contains("subscribed") ||
+            (low.contains("subscribe") && !low.contains("minute") && !low.contains("second") && !low.contains("ago"))
+        val isShortsShelf = low.contains("shorts") || low.contains("short video")
+        val isUiChrome = low == "search" ||
+            low.contains("voice search") ||
+            low.contains("filter") ||
+            low == "more actions"
+        if (isAd || isChannelCard || isShortsShelf || isUiChrome) {
+            return YouTubeCardMatchKind.REJECTED
+        }
+        if (!allowReplay && previousTitle.isNotBlank() && isSameYouTubeTitle(trimmed, previousTitle)) {
+            return YouTubeCardMatchKind.REJECTED
+        }
+        val queryTokens = normalizeYouTubeTokens(query)
+        val transliteratedQueryTokens = if (hasNonLatinIndicScript(query)) {
+            normalizeYouTubeTokens(transliterateIndicToLatin(query))
+        } else {
+            emptySet()
+        }
+        if (queryTokens.isEmpty() && transliteratedQueryTokens.isEmpty()) {
+            return YouTubeCardMatchKind.ELIGIBLE_TOKEN_MATCH
+        }
+        val cardTokens = normalizeYouTubeTokens(trimmed)
+        val allQueryTokens = queryTokens + transliteratedQueryTokens
+        val hasOverlap = allQueryTokens.any { qt ->
+            cardTokens.any { ct -> ct == qt || (qt.length >= 4 && ct.contains(qt)) || (ct.length >= 4 && qt.contains(ct)) }
+        }
+        if (hasOverlap) {
+            return YouTubeCardMatchKind.ELIGIBLE_TOKEN_MATCH
+        }
+        return if (hasNonLatinIndicScript(query)) {
+            YouTubeCardMatchKind.ELIGIBLE_NON_LATIN_FALLBACK
+        } else {
+            YouTubeCardMatchKind.REJECTED
+        }
+    }
+
+    /**
+     * Confirms a YouTube track switch succeeded.
+     * Treats Search-Results -> Watch-Page transition as valid even when a skippable ad plays first
+     * before the song title settles.
+     */
+    @JvmStatic
+    fun verifyYouTubeSwitchOutcome(
+        previousTitle: String,
+        observedTitle: String,
+        transitionedToWatchPage: Boolean,
+        adPlayingOnWatchPage: Boolean = false
+    ): Boolean {
+        if (transitionedToWatchPage || adPlayingOnWatchPage) return true
+        val obs = observedTitle.trim()
+        if (obs.isEmpty()) return false
+        if (previousTitle.isBlank()) return true
+        return !isSameYouTubeTitle(obs, previousTitle)
+    }
+
+    @JvmStatic
+    fun buildFreshYouTubeSearchIntent(
+        cleanQuery: String,
+        packageName: String? = YouTubeSmartResolver.PKG_YOUTUBE
+    ): Intent {
+        val searchUrl = "https://www.youtube.com/results?search_query=${URLEncoder.encode(cleanQuery.trim(), "UTF-8")}"
+        return Intent(Intent.ACTION_VIEW, Uri.parse(searchUrl)).apply {
+            if (!packageName.isNullOrBlank()) {
+                setPackage(packageName)
+            }
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+    }
+
+    @JvmStatic
+    fun buildFreshYouTubeWatchIntent(watchUrl: String, packageName: String): Intent {
+        return Intent(Intent.ACTION_VIEW, Uri.parse(watchUrl)).apply {
+            setPackage(packageName)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+    }
+
     suspend fun playSmart(
         context: Context,
         rawQuery: String,
@@ -105,6 +347,10 @@ object YouTubeSmartController {
             focus.isExternalMediaPlaying()
         }
 
+        val previousTitle = lastLaunchedState?.title?.trim().orEmpty()
+        val allowReplay = isExplicitReplayQuery(cleanQuery)
+        val normalizedQuery = YouTubeSmartResolver.cleanQuery(cleanQuery).ifBlank { cleanQuery }
+
         val resolved = YouTubeSmartResolver.resolve(
             rawQuery = cleanQuery,
             startTimestampSec = startTimestampSec,
@@ -117,55 +363,131 @@ object YouTubeSmartController {
             else -> "youtube_app"
         }
 
-        if (resolved.ok && resolved.watchUrl.isNotBlank()) {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(resolved.watchUrl)).apply {
-                setPackage(pkg)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
+        val resolvedMatchesPrevious = !allowReplay &&
+            previousTitle.isNotBlank() &&
+            resolved.title.isNotBlank() &&
+            isSameYouTubeTitle(resolved.title, previousTitle)
+
+        if (resolved.ok && resolved.watchUrl.isNotBlank() && !resolvedMatchesPrevious) {
+            val intent = buildFreshYouTubeWatchIntent(resolved.watchUrl, pkg)
             val launched = launcherOverride?.invoke(intent) ?: launchIntentSafe(appCtx, intent)
             if (launched) {
-                val st = ActiveYouTubeState(
-                    ok = true,
-                    blockedReason = "",
-                    videoId = resolved.videoId,
-                    timestampSec = resolved.startTimestampSec,
-                    browser = browserLabel,
-                    title = resolved.title,
-                    isPlaying = true,
-                    updatedAtMs = System.currentTimeMillis(),
-                    sourceDevice = "android"
-                )
-                lastLaunchedState = st
-                JarvisPipelineDiagnostics.recordYtAndroidPlay()
-                return YouTubePlayResult(
-                    ok = true,
-                    usedFallbackA11y = false,
-                    packageUsed = pkg,
-                    watchUrl = resolved.watchUrl,
-                    videoId = resolved.videoId,
-                    title = resolved.title,
-                    message = "YouTube pe '${resolved.title.ifBlank { resolved.videoId }}' chala diya hai.",
-                    state = st
-                )
+                val shouldVerifyLive = launcherOverride == null &&
+                    pkg == YouTubeSmartResolver.PKG_YOUTUBE &&
+                    JarvisAccessibilityService.isConnected(appCtx)
+                val switchVerified = if (shouldVerifyLive) {
+                    var verified = false
+                    val deadlineMs = System.currentTimeMillis() + 2_200L
+                    while (System.currentTimeMillis() < deadlineMs) {
+                        kotlinx.coroutines.delay(350L)
+                        val stNow = extractActiveYouTubeState(appCtx)
+                        val isWatch = stNow.ok && stNow.isPlaying
+                        if (verifyYouTubeSwitchOutcome(
+                                previousTitle = previousTitle,
+                                observedTitle = stNow.title,
+                                transitionedToWatchPage = isWatch && (stNow.title.isBlank() || !isSameYouTubeTitle(stNow.title, previousTitle))
+                            )
+                        ) {
+                            verified = true
+                            break
+                        }
+                    }
+                    verified
+                } else {
+                    true
+                }
+
+                if (switchVerified) {
+                    val st = ActiveYouTubeState(
+                        ok = true,
+                        blockedReason = "",
+                        videoId = resolved.videoId,
+                        timestampSec = resolved.startTimestampSec,
+                        browser = browserLabel,
+                        title = resolved.title,
+                        isPlaying = true,
+                        updatedAtMs = System.currentTimeMillis(),
+                        sourceDevice = "android"
+                    )
+                    lastLaunchedState = st
+                    JarvisPipelineDiagnostics.recordYtAndroidPlay()
+                    return YouTubePlayResult(
+                        ok = true,
+                        usedFallbackA11y = false,
+                        packageUsed = pkg,
+                        watchUrl = resolved.watchUrl,
+                        videoId = resolved.videoId,
+                        title = resolved.title,
+                        message = "YouTube pe '${resolved.title.ifBlank { resolved.videoId }}' chala diya hai.",
+                        state = st
+                    )
+                }
+                // Direct watch intent didn't switch away from previous video — fall through to fresh search URI!
             }
         }
 
-        // Fallback: Smart ad-aware Accessibility search-result auto-play
-        val searchUrl = "https://www.youtube.com/results?search_query=${URLEncoder.encode(YouTubeSmartResolver.cleanQuery(cleanQuery), "UTF-8")}"
-        JarvisAccessibilityService.armYouTubeAutoPlay()
-        val searchIntent = Intent(Intent.ACTION_SEARCH).apply {
-            setPackage(YouTubeSmartResolver.PKG_YOUTUBE)
-            putExtra("query", YouTubeSmartResolver.cleanQuery(cleanQuery))
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
+        // Fallback: Fresh YouTube search results URI with CLEAR_TOP + ad/mini-player/previousTitle-aware A11y picker
+        val searchUrl = "https://www.youtube.com/results?search_query=${URLEncoder.encode(normalizedQuery, "UTF-8")}"
+        val searchIntent = buildFreshYouTubeSearchIntent(
+            cleanQuery = normalizedQuery,
+            packageName = if (pkg == YouTubeSmartResolver.PKG_YOUTUBE) YouTubeSmartResolver.PKG_YOUTUBE else pkg
+        )
+        JarvisAccessibilityService.armYouTubeAutoPlay(normalizedQuery, previousTitle, allowReplay)
         val launchedSearch = launcherOverride?.invoke(searchIntent)
             ?: launchIntentSafe(appCtx, searchIntent)
             || launchIntentSafe(
                 appCtx,
-                Intent(Intent.ACTION_VIEW, Uri.parse(searchUrl)).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                buildFreshYouTubeSearchIntent(cleanQuery = normalizedQuery, packageName = null)
             )
 
         if (launchedSearch) {
+            if (launcherOverride == null && JarvisAccessibilityService.isConnected(appCtx)) {
+                val deadlineMs = System.currentTimeMillis() + 3_500L
+                var confirmed = false
+                while (System.currentTimeMillis() < deadlineMs) {
+                    kotlinx.coroutines.delay(350L)
+                    if (JarvisAccessibilityService.isYouTubeAutoPlayConfirmed()) {
+                        confirmed = true
+                        break
+                    }
+                    if (JarvisAccessibilityService.isYouTubeAutoPlayFinished()) {
+                        break
+                    }
+                }
+                if (confirmed) {
+                    JarvisPipelineDiagnostics.recordYtAndroidA11yFallback()
+                    val pickedTitle = JarvisAccessibilityService.getLastYouTubePickedTitle().ifBlank { normalizedQuery }
+                    val st = ActiveYouTubeState(
+                        ok = true,
+                        blockedReason = "",
+                        videoId = "",
+                        timestampSec = 0,
+                        browser = browserLabel,
+                        title = pickedTitle,
+                        isPlaying = true,
+                        updatedAtMs = System.currentTimeMillis(),
+                        sourceDevice = "android"
+                    )
+                    lastLaunchedState = st
+                    return YouTubePlayResult(
+                        ok = true,
+                        usedFallbackA11y = true,
+                        packageUsed = pkg,
+                        watchUrl = searchUrl,
+                        title = pickedTitle,
+                        message = "YouTube pe '$pickedTitle' chala diya hai.",
+                        state = st
+                    )
+                }
+                return YouTubePlayResult(
+                    ok = false,
+                    usedFallbackA11y = true,
+                    packageUsed = pkg,
+                    watchUrl = searchUrl,
+                    error = "SWITCH_NOT_VERIFIED",
+                    message = "YouTube search khola hai par '$cleanQuery' play confirm nahi ho paya — ek baar phir bol do."
+                )
+            }
             JarvisPipelineDiagnostics.recordYtAndroidA11yFallback()
             return YouTubePlayResult(
                 ok = true,

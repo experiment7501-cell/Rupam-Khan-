@@ -176,6 +176,12 @@ class PcmRingBuffer(
         }
     }
 
+    fun clearCarryByte() {
+        lock.withLock {
+            carryByte = null
+        }
+    }
+
     fun clear() {
         lock.withLock {
             readPos = 0
