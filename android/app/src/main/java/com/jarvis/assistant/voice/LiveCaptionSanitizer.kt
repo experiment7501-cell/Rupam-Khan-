@@ -18,6 +18,12 @@ object LiveCaptionSanitizer {
     private val PUNCTUATION_ONLY_REGEX = Regex("""^[\s.,!?…—–\-_~`|"'/\\()\[\]{}<>:;।]+$""")
 
     /**
+     * Returns true when [raw] contains only whitespace, punctuation, or acoustic/stage artifacts
+     * (`<noise>`, `[noise]`, `(inaudible)`, etc.) and should be dropped cleanly.
+     */
+    fun shouldDropNoiseOnlyTranscript(raw: String): Boolean = sanitizeCaptionChunk(raw).isEmpty()
+
+    /**
      * Strips `<noise>`, `[noise]`, `<inaudible>`, `[inaudible]`, and similar acoustic/stage artifacts
      * from a single caption chunk while normalizing spacing around punctuation.
      */
