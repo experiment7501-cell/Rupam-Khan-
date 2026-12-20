@@ -728,6 +728,15 @@ object LivingVaultsSoulBridge {
         return applyCanonicalOneSoulSnapshot(context = context, json = json)
     }
 
+    fun refreshFromDb(context: Context) = synchronized(lock) {
+        evolutionDeltas.clear()
+        deltasHydratedFromDb = false
+        ensureHydratedFromDbLocked(context)
+        if (evolutionDeltas.isEmpty()) {
+            _evoHistoryFlow.value = emptyList()
+        }
+    }
+
     fun resetToDay0() = synchronized(lock) {
         evolutionDeltas.clear()
         deltasHydratedFromDb = false

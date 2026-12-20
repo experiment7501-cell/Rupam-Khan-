@@ -1224,9 +1224,10 @@ fun DeveloperVaultSheet(
                         "Live Parity",
                         "Lang=${lastTurnDiagnostics.liveLanguageSwitchCount} · Neuro=${lastTurnDiagnostics.liveNeuroTurnUpdates} · L7=${lastTurnDiagnostics.layer7OnlineExtractionCalls} · Mem=${lastTurnDiagnostics.liveMemoryLearnedCount} · Vault=${lastTurnDiagnostics.liveVaultSyncCount}"
                     )
+                    val wave6TickDisplay = formatWave6TickLabel(lastTurnDiagnostics.wave6SchedulerLastTickMs)
                     DevTelemetryLine(
                         "Wave 6",
-                        "Tick=${lastTurnDiagnostics.wave6SchedulerLastTickMs}ms · ShieldBlocks=${lastTurnDiagnostics.wave6ShieldBlockCount}"
+                        "$wave6TickDisplay · ShieldBlocks=${lastTurnDiagnostics.wave6ShieldBlockCount}"
                     )
                     DevTelemetryLine(
                         "YouTube Engine",
@@ -1404,8 +1405,9 @@ fun DeveloperVaultSheet(
                                         keySyncStatus = diag.apiKeySyncStatus,
                                         voiceOwner = diag.voiceEndpointOwner,
                                         pcVoiceReady = diag.pcVoiceReady,
-                                        memoryHygieneHealthy = diagnosticErrors.isEmpty(),
-                                        youtubeRouterReady = true
+                                        memoryHygieneHealthy = isMemoryHygieneHealthy(diagnosticErrors),
+                                        youtubeRouterReady = true,
+                                        adaptiveEchoShieldReady = true
                                     )
                                 }
                                 val rows = runner.runAll()
@@ -1997,3 +1999,30 @@ private fun DevTelemetryLine(label: String, value: String) {
         )
     }
 }
+
+internal fun formatWave6TickLabel(rawTickMs: Long, nowMs: Long = System.currentTimeMillis()): String {
+    if (rawTickMs <= 0L) return "Tick=Never"
+    if (rawTickMs < 10_000L) return "Tick=${rawTickMs}ms"
+    val ageSec = ((nowMs - rawTickMs).coerceAtLeast(0L)) / 1000L
+    return when {
+        ageSec < 60L -> "LastTick=${ageSec}s ago"
+        ageSec < 3_600L -> "LastTick=${ageSec / 60L}m ago"
+        else -> "LastTick=${ageSec / 3_600L}h ago"
+    }
+}
+
+internal fun isMemoryHygieneHealthy(
+    errors: List<com.jarvis.assistant.hyperawareness.PipelineDiagnosticError>
+): Boolean {
+    return errors.none { err ->
+        val comp = err.component.lowercase(java.util.Locale.ROOT)
+        comp.contains("memory") ||
+            comp.contains("sqlite") ||
+            comp.contains("vault") ||
+            comp.contains("hygiene") ||
+            comp.contains("autonomousdb") ||
+            comp.contains("backup") ||
+            comp.contains("timeline")
+    }
+}
+

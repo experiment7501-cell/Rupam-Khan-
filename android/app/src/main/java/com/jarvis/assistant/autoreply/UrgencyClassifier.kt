@@ -161,6 +161,16 @@ object UrgencyClassifier {
                 timestamps.add(nowMs)
                 timestamps.size
             }
+            if (urgentPingHistoryBySender.size > 500) {
+                val cutoff = nowMs - EMERGENCY_PING_WINDOW_MS
+                val staleKeys = urgentPingHistoryBySender.entries
+                    .filter { (_, list) -> synchronized(list) { list.all { it < cutoff } } }
+                    .map { it.key }
+                staleKeys.forEach { urgentPingHistoryBySender.remove(it) }
+                if (urgentPingHistoryBySender.size > 500) {
+                    urgentPingHistoryBySender.keys.firstOrNull()?.let { urgentPingHistoryBySender.remove(it) }
+                }
+            }
             if (recentCount >= REPEATED_URGENT_BURST_THRESHOLD) {
                 matched.add("repeated_urgent_pings_${recentCount}x_5m")
                 return UrgencyAssessment(

@@ -166,8 +166,8 @@ class JarvisV65SentinelStudioAuditTest {
             .performScrollToNode(hasTestTag("dev_vault_model_resolver_card"))
         composeRule.waitForIdle()
         composeRule.onNodeWithText("0 Live · 0 Chat", substring = true).assertIsDisplayed()
-        assertEquals("6.5.0", BuildConfig.VERSION_NAME)
-        assertEquals("6.5.0", PcCapabilityRegistry.TARGET_DAEMON_VERSION)
+        assertEquals("7.5.0", BuildConfig.VERSION_NAME)
+        assertEquals("7.5.0", PcCapabilityRegistry.TARGET_DAEMON_VERSION)
         assertEquals(113, PcCapabilityRegistry.allCapabilities.size)
     }
 

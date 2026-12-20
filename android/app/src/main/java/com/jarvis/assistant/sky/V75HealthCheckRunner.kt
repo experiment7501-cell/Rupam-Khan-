@@ -31,7 +31,8 @@ data class HealthCheckProbeSnapshot(
     val voiceOwner: String,
     val pcVoiceReady: Boolean,
     val memoryHygieneHealthy: Boolean,
-    val youtubeRouterReady: Boolean
+    val youtubeRouterReady: Boolean,
+    val adaptiveEchoShieldReady: Boolean = true
 )
 
 /**
@@ -49,13 +50,18 @@ class V75HealthCheckRunner(
                 id = "audio_aec",
                 title = "Mic / AudioTrack / AEC",
                 status = when {
-                    snap.micAudioReady && snap.hardwareAecAttached -> HealthCheckStatus.GREEN
+                    snap.micAudioReady && (snap.hardwareAecAttached || snap.adaptiveEchoShieldReady) ->
+                        HealthCheckStatus.GREEN
                     snap.micAudioReady -> HealthCheckStatus.WARN
                     else -> HealthCheckStatus.FAIL
                 },
                 detail = when {
-                    snap.micAudioReady && snap.hardwareAecAttached -> "24kHz/16kHz ready, HW AEC active"
-                    snap.micAudioReady -> "Audio ready, software echo gate active"
+                    snap.micAudioReady && snap.hardwareAecAttached ->
+                        "24kHz/16kHz ready, HW Call-AEC active"
+                    snap.micAudioReady && snap.adaptiveEchoShieldReady ->
+                        "24kHz/16kHz ready, loud MODE_NORMAL + Adaptive Echo Shield active"
+                    snap.micAudioReady ->
+                        "Audio ready, echo shield degraded"
                     else -> "Microphone permission or AudioTrack unavailable"
                 }
             ),

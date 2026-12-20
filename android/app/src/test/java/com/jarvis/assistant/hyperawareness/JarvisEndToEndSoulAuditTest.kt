@@ -908,7 +908,7 @@ class JarvisEndToEndSoulAuditTest {
         assertFalse(bundledFiles.any { it.startsWith("vault/") })
 
         val daemonSource = PcDaemonBundleExporter.readBundledAssetText(context, "jarvis_pc_daemon.py")
-        assertTrue(daemonSource.contains("DAEMON_VERSION = \"6.5.0\""))
+        assertTrue(daemonSource.contains("DAEMON_VERSION = \"7.5.0\""))
         assertTrue(daemonSource.contains("jarvis-wss-v56"))
         assertTrue(daemonSource.contains("KILL_SWITCH_TRIGGERED"))
         assertFalse(daemonSource.contains("shell=True"))

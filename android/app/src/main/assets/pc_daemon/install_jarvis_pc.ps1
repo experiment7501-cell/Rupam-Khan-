@@ -53,6 +53,7 @@ $DaemonFiles = @(
     "context_sensor.py",
     "smart_clipboard.py",
     "health_guardian.py",
+    "pc_diagnostics.py",
     "requirements.txt",
     "requirements_sky.txt",
     "toggle_jarvis_pc.ps1",

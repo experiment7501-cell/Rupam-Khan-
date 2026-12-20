@@ -15,7 +15,7 @@ import java.util.Locale
 object PcCapabilityRegistry {
 
     const val EXPECTED_TOTAL_CAPABILITIES = 113
-    const val TARGET_DAEMON_VERSION = "6.5.0"
+    const val TARGET_DAEMON_VERSION = "7.5.0"
 
     private fun cap(
         num: Int,

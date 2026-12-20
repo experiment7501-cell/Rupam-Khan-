@@ -78,14 +78,29 @@ class JarvisPureNativePhase1Test {
         val root = JSONObject(json)
         assertEquals(BackupVaultManager.BACKUP_APP_ID, root.getString("app"))
         assertEquals(BackupVaultManager.BACKUP_VERSION, root.getInt("version"))
+        assertTrue(root.getJSONObject("stats").getBoolean("secretsExcluded"))
 
         val parsed = BackupVaultManager.parseBackupJson(json)
         val restoredSettings = parsed.settingsPatch(JarvisSettings())
 
         assertEquals(AssistantLanguage.BENGLISH, restoredSettings.language)
         assertEquals(JarvisThemeMode.DARK, restoredSettings.themeMode)
-        assertEquals("AIzaSyTestPureNativeKey1234567890", restoredSettings.geminiApiKey)
+        assertEquals("", restoredSettings.geminiApiKey)
         assertEquals(0.85f, restoredSettings.hapticsIntensity, 0.01f)
+
+        val jsonWithSecrets = BackupVaultManager.buildBackupJson(
+            settings = originalSettings,
+            memories = memories,
+            guides = guides,
+            chats = chats,
+            contacts = contacts,
+            aliases = aliases,
+            reminders = reminders,
+            includeSecrets = true
+        )
+        assertFalse(JSONObject(jsonWithSecrets).getJSONObject("stats").getBoolean("secretsExcluded"))
+        val restoredWithSecrets = BackupVaultManager.parseBackupJson(jsonWithSecrets).settingsPatch(JarvisSettings())
+        assertEquals("AIzaSyTestPureNativeKey1234567890", restoredWithSecrets.geminiApiKey)
         assertEquals(1, parsed.memories.size)
         assertEquals("User is Alex from Kolkata", parsed.memories.first().fact)
         assertEquals(1, parsed.guides.size)

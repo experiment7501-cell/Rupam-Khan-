@@ -587,6 +587,13 @@ object AdaptiveHabitAndTasteEngine {
     }
 
     fun updateDwellObservation(triggerSignature: String, nowMs: Long): Long {
+        if (dwellTracker.size > 200) {
+            val cutoff = nowMs - (Layer7Thresholds.MAX_DWELL_MS * 2L).coerceAtLeast(60_000L)
+            dwellTracker.entries.removeIf { it.value < cutoff }
+            if (dwellTracker.size > 200) {
+                dwellTracker.keys.firstOrNull()?.let { dwellTracker.remove(it) }
+            }
+        }
         val firstObserved = dwellTracker.computeIfAbsent(triggerSignature) { nowMs }
         return nowMs - firstObserved
     }

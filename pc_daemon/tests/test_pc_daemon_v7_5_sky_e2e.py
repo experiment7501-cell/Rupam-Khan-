@@ -909,7 +909,7 @@ class TestJarvisV75SkyWave1AndContinuity(unittest.TestCase):
 
                 # 4. Verify v6/status preserves locked versions AND returns all 15 heartbeat fields
                 st_resp = await client.send_signed_envelope(cfg["token"], cfg["deviceId"], "rpc_request", {"method": "v6/status"})
-                self.assertEqual(st_resp["daemonVersion"], "6.5.0")
+                self.assertEqual(st_resp["daemonVersion"], "7.5.0")
                 self.assertEqual(st_resp["capabilitiesCount"], 113)
                 self.assertEqual(st_resp["v6ModulesCount"], 7)
 
@@ -3422,7 +3422,7 @@ class TestJarvisV75SkyWave2E2E(unittest.TestCase):
 
                     # 6. Drain push frames and verify v6/status invariants + 94-key combined heartbeat
                     st = await client.send_signed_envelope(cfg["token"], cfg["deviceId"], "rpc_request", {"method": "v6/status"})
-                    self.assertEqual(st["daemonVersion"], "6.5.0")
+                    self.assertEqual(st["daemonVersion"], "7.5.0")
                     self.assertEqual(st["capabilitiesCount"], 113)
                     self.assertEqual(st["v6ModulesCount"], 7)
                     self.assertEqual(len(st["runtimeHeartbeat"]), 15)
@@ -3907,7 +3907,7 @@ class TestJarvisV75SkyWave6FinalE2E(unittest.TestCase):
                     st = await client.send_signed_envelope(
                         cfg["token"], cfg["deviceId"], "rpc_request", {"method": "v6/status"}
                     )
-                    self.assertEqual(st["daemonVersion"], "6.5.0")
+                    self.assertEqual(st["daemonVersion"], "7.5.0")
                     self.assertEqual(st["capabilitiesCount"], 113)
                     self.assertEqual(st["v6ModulesCount"], 7)
                     self.assertEqual(len(st["runtimeHeartbeat"]), 15)

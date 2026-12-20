@@ -2125,6 +2125,13 @@ fun SettingsSheet(
                     }
                 }
 
+                Text(
+                    text = "For security, Gemini API keys and PC pairing tokens are excluded from backups by default.",
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                    color = palette.inkMuted,
+                    modifier = Modifier.testTag("settings_backup_secret_warning")
+                )
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -2635,48 +2642,6 @@ fun SettingsSheet(
                             }
                         }
 
-                        // Wave 6: Optional active-call transfer toggle (default OFF preserves Gate 42 active-call protection)
-                        val wave6UserConfigRepo = remember(context) {
-                            com.jarvis.assistant.autoreply.UserConfigRepository.getInstance(context)
-                        }
-                        val wave6UserConfig by wave6UserConfigRepo.configFlow.collectAsState()
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(palette.tealMid.copy(alpha = 0.08f))
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
-                                .testTag("auto_transfer_active_call_pc_row"),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(end = 10.dp)
-                            ) {
-                                Text(
-                                    text = "Auto-transfer active call to PC on unlock",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = palette.ink
-                                )
-                                Text(
-                                    text = "Transfers only when PC Live Voice is ready (off protects active phone calls)",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = palette.inkSecondary
-                                )
-                            }
-                            androidx.compose.material3.Switch(
-                                checked = wave6UserConfig.autoTransferActiveCallToPcOnUnlock,
-                                onCheckedChange = { enabled ->
-                                    wave6UserConfigRepo.updateAutoTransferActiveCallToPcOnUnlock(enabled)
-                                    com.jarvis.assistant.handoff.OneSoulHandoffRuntime.getInstance(context)
-                                        .setAutoTransferActiveCallToPcOnUnlock(enabled)
-                                },
-                                modifier = Modifier.testTag("auto_transfer_active_call_pc_toggle")
-                            )
-                        }
-
                         lastExportedPcBundle?.let { bundle ->
                             Row(
                                 modifier = Modifier
@@ -2858,6 +2823,48 @@ fun SettingsSheet(
                             )
                         }
                     }
+                }
+
+                // Native elevated Settings card directly below Step 2 (default OFF preserves Gate 42 active-call protection)
+                val wave6UserConfigRepo = remember(context) {
+                    com.jarvis.assistant.autoreply.UserConfigRepository.getInstance(context)
+                }
+                val wave6UserConfig by wave6UserConfigRepo.configFlow.collectAsState()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .claySurface(palette, cornerRadius = 18.dp, elevationDp = 3.dp)
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                        .testTag("auto_transfer_active_call_pc_row"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "Auto-transfer active call to PC on unlock",
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 13.5.sp),
+                            color = palette.ink
+                        )
+                        Text(
+                            text = "Transfers only when PC Live Voice is ready. Off protects active phone calls.",
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                            color = palette.inkMuted
+                        )
+                    }
+                    ClaySwitch(
+                        checked = wave6UserConfig.autoTransferActiveCallToPcOnUnlock,
+                        onCheckedChange = { enabled ->
+                            wave6UserConfigRepo.updateAutoTransferActiveCallToPcOnUnlock(enabled)
+                            com.jarvis.assistant.handoff.OneSoulHandoffRuntime.getInstance(context)
+                                .setAutoTransferActiveCallToPcOnUnlock(enabled)
+                        },
+                        testTag = "auto_transfer_active_call_pc_toggle"
+                    )
                 }
             }
         }

@@ -499,6 +499,92 @@ object GeminiModelResolver {
         _runtimeStateFlow.value = ModelRuntimeState(status = ModelResolverStatus.UNCONFIGURED)
     }
 
+    private fun isPoisonedModelIdForLane(rawModelId: String, isLiveLane: Boolean): Boolean {
+        val lower = rawModelId.removePrefix("models/").trim().lowercase(Locale.ROOT)
+        if (lower.isEmpty()) return false
+        if (isLiveLane) {
+            if (lower.contains(RETIRED_LIVE_PREFIX)) return true
+            return LIVE_EXCLUDED_FRAGMENTS.any { lower.contains(it) }
+        }
+        return NON_TEXT_CHAT_EXCLUDED_FRAGMENTS.any { lower.contains(it) }
+    }
+
+    /**
+     * Wave D In-Place Upgrade Hygiene:
+     * Idempotently clears stale poisoned manual overrides and cached model lists
+     * (`lyria-*`, `antigravity-*`, `nano-banana-*`, `robotics-*`, `transcribe-*`, `translate-*`)
+     * from SharedPreferences without touching user data, chats, memories, or API keys.
+     */
+    fun sanitizePoisonedCachedAndManualModels(context: Context): Int {
+        val appCtx = context.applicationContext
+        lastContextRef = WeakReference(appCtx)
+        var cleared = 0
+        runCatching {
+            val overridePrefs = appCtx.getSharedPreferences(PREFS_OVERRIDES, Context.MODE_PRIVATE)
+            val liveOv = overridePrefs.getString(KEY_MANUAL_LIVE_OVERRIDE, "").orEmpty()
+            val chatOv = overridePrefs.getString(KEY_MANUAL_CHAT_OVERRIDE, "").orEmpty()
+            val editor = overridePrefs.edit()
+            var dirty = false
+            if (isPoisonedModelIdForLane(liveOv, isLiveLane = true)) {
+                editor.remove(KEY_MANUAL_LIVE_OVERRIDE)
+                dirty = true
+                cleared++
+            }
+            if (isPoisonedModelIdForLane(chatOv, isLiveLane = false)) {
+                editor.remove(KEY_MANUAL_CHAT_OVERRIDE)
+                dirty = true
+                cleared++
+            }
+            if (dirty) editor.commit()
+        }
+        runCatching {
+            val cachePrefs = appCtx.getSharedPreferences(PREFS_CATALOG_CACHE, Context.MODE_PRIVATE)
+            val allEntries = cachePrefs.all
+            val editor = cachePrefs.edit()
+            var dirty = false
+            for ((k, v) in allEntries) {
+                if (!k.startsWith(CATALOG_KEY_PREFIX)) continue
+                val raw = (v as? String).orEmpty()
+                if (raw.isBlank()) continue
+                val lower = raw.lowercase(Locale.ROOT)
+                val poisoned = LIVE_EXCLUDED_FRAGMENTS.any { lower.contains(it) } ||
+                    lower.contains("nano-banana") ||
+                    lower.contains("lyria") ||
+                    lower.contains("antigravity") ||
+                    lower.contains(RETIRED_LIVE_PREFIX)
+                if (poisoned) {
+                    editor.remove(k)
+                    dirty = true
+                    cleared++
+                }
+            }
+            if (dirty) {
+                editor.commit()
+                cacheByKeyFingerprint.clear()
+            }
+        }
+        val cur = _stateFlow.value
+        val cleanLive = if (isPoisonedModelIdForLane(cur.manualLiveOverride, isLiveLane = true)) "" else cur.manualLiveOverride
+        val cleanChat = if (isPoisonedModelIdForLane(cur.manualChatOverride, isLiveLane = false)) "" else cur.manualChatOverride
+        val cleanActiveLive = if (isPoisonedModelIdForLane(cur.activeLiveModel, isLiveLane = true)) "" else cur.activeLiveModel
+        val cleanActiveChat = if (isPoisonedModelIdForLane(cur.activeChatModel, isLiveLane = false)) "" else cur.activeChatModel
+        if (cleanLive != cur.manualLiveOverride || cleanChat != cur.manualChatOverride ||
+            cleanActiveLive != cur.activeLiveModel || cleanActiveChat != cur.activeChatModel
+        ) {
+            _stateFlow.value = cur.copy(
+                manualLiveOverride = cleanLive,
+                manualChatOverride = cleanChat,
+                activeLiveModel = cleanActiveLive,
+                activeChatModel = cleanActiveChat
+            )
+            _runtimeStateFlow.value = _runtimeStateFlow.value.copy(
+                manualLiveOverride = cleanLive,
+                manualChatOverride = cleanChat
+            )
+        }
+        return cleared
+    }
+
     fun onApiKeyCleared(context: Context? = null) {
         clearAllOverridesAndCache(context)
         JarvisPipelineDiagnostics.updateLastTurn { cur ->

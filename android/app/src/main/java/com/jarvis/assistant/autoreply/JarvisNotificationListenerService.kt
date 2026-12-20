@@ -3692,7 +3692,14 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         @JvmStatic
         fun requestRebindIfPermitted(context: Context): Boolean {
             val appCtx = context.applicationContext
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                val um = runCatching {
+                    appCtx.getSystemService(Context.USER_SERVICE) as? android.os.UserManager
+                }.getOrNull()
+                if (um != null && !um.isUserUnlocked) return false
+            }
             if (!isPermissionGranted(appCtx)) return false
+            if (isNotificationListenerBound()) return false
             val componentName = ComponentName(appCtx, JarvisNotificationListenerService::class.java)
             rebindRequestCountForTesting++
             rebindInvokerForTesting?.let { invoker ->

@@ -5,7 +5,7 @@ Verifies:
 2. WinError-32 safe atomic persistence via tempfile.mkstemp + os.replace.
 3. Telemetry contract: idleSeconds (float) and audioBusy (bool) in delta sync responses.
 4. Capability count lock: strictly 113 capabilities.
-5. Daemon version lock: strictly "6.5.0".
+5. Daemon version lock: strictly "7.5.0".
 6. Mirror asset parity between pc_daemon/ and android/app/src/main/assets/pc_daemon/ (CRLF-safe).
 7. AST non-stub audit across all PC daemon source files.
 """
@@ -57,9 +57,9 @@ class TestPcDaemonV7OneSoulAndParity(unittest.TestCase):
         shutil.rmtree(self.temp_dir, ignore_errors=True)
 
     def test_01_preserved_constants_and_specs_lock(self) -> None:
-        """Lock 113 capabilities and version 6.5.0 untouched."""
+        """Lock 113 capabilities and version 7.5.0 untouched."""
         self.assertEqual(len(CAPABILITY_SPECS), 113, f"Expected 113 specs, got {len(CAPABILITY_SPECS)}")
-        self.assertEqual(DAEMON_VERSION, "6.5.0", f"Expected DAEMON_VERSION 6.5.0, got {DAEMON_VERSION}")
+        self.assertEqual(DAEMON_VERSION, "7.5.0", f"Expected DAEMON_VERSION 7.5.0, got {DAEMON_VERSION}")
 
     def test_02_atomic_one_soul_persistence_and_zero_winerror32(self) -> None:
         """Verify atomic temp-file replace works with zero WinError 32."""

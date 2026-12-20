@@ -97,6 +97,14 @@ class MainActivity : FragmentActivity() {
         window.decorView.post {
             if (!isDestroyed) {
                 lifecycleScope.launch(Dispatchers.IO) {
+                    runCatching {
+                        com.jarvis.assistant.voice.GeminiModelResolver
+                            .sanitizePoisonedCachedAndManualModels(applicationContext)
+                    }
+                    runCatching {
+                        com.jarvis.assistant.data.JarvisSqliteMaintenanceWorker
+                            .scheduleDaily(applicationContext)
+                    }
                     runCatching { JarvisAutoReplyService.ensureRunning(applicationContext) }
                     runCatching {
                         com.jarvis.assistant.hyperawareness.ProactiveCompanionWorker

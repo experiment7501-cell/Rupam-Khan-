@@ -68,21 +68,36 @@ object JarvisFreshStartWiper {
             runCatching { com.jarvis.assistant.data.BackupVaultManager.clearAllBackups(appCtx) }
             runCatching { com.jarvis.assistant.reminders.ReminderVoiceCacheManager.clearAllCache(appCtx) }
 
-            // 3. Clear ALL companion & persistence SharedPreferences stores (exact verified PREFS_NAMEs)
+            // 3. Clear ALL companion, persistence, settings-sync & legacy API key SharedPreferences stores
             listOf(
                 "jarvis_v45_persistence_prefs",
                 "jarvis_v5_zero_greeting_prefs",
                 "jarvis_v5_deep_reflection_prefs",
                 "jarvis_v5_ambient_world_anchor",
-                "jarvis_v7_inner_world_prefs"
+                "jarvis_v7_inner_world_prefs",
+                "jarvis_native_sync_prefs",
+                "CapWebViewSettings"
             ).forEach { prefName ->
                 runCatching {
                     appCtx.getSharedPreferences(prefName, Context.MODE_PRIVATE).edit().clear().commit()
                 }
             }
 
-            // 4. Reset personalization config cleanly to Day-0 defaults (empty userName, JARVIS, receptivity=70)
+            // 4. Reset personalization config AND saved Gemini API key + PC pairing credentials
             configRepo.resetForFreshDay0Sync()
+            runCatching {
+                kotlinx.coroutines.runBlocking {
+                    com.jarvis.assistant.data.JarvisSettingsStore.getInstance(appCtx).resetToDefaults()
+                }
+            }
+            runCatching {
+                com.jarvis.assistant.pcautomation.ZeroTouchPcTunnel.getInstance(appCtx)
+                    .unpairAndWipe(wipeSkillsAndAudits = true, nowMs = nowMs)
+            }
+            runCatching {
+                com.jarvis.assistant.youtube.YouTubeSmartPreferences.setAutoAdSkipEnabled(appCtx, true)
+                com.jarvis.assistant.voice.NativeAudioEngine.setHardwareCallAecModeEnabled(appCtx, false)
+            }
 
             // 5. Reset ALL in-memory V1-V5 singletons cleanly (zero stale split-brain state)
             UnifiedConversationMemory.clearForTesting()

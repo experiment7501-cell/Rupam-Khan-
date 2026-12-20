@@ -186,6 +186,16 @@ object AutoReplyGuardrailEngine {
             list.removeAll { it < cutoff }
             list.add(nowMs)
         }
+        if (sentTurnTimestampsBySender.size > 500) {
+            val cutoff = nowMs - STATE_TTL_MS
+            val staleKeys = sentTurnTimestampsBySender.entries
+                .filter { (_, tsList) -> synchronized(tsList) { tsList.all { it < cutoff } } }
+                .map { it.key }
+            staleKeys.forEach { sentTurnTimestampsBySender.remove(it) }
+            if (sentTurnTimestampsBySender.size > 500) {
+                sentTurnTimestampsBySender.keys.firstOrNull()?.let { sentTurnTimestampsBySender.remove(it) }
+            }
+        }
     }
 
     @JvmStatic
@@ -313,6 +323,13 @@ object AutoReplyGuardrailEngine {
         }
 
         boundaryDeflectionTimestampsBySender[key] = nowMs
+        if (boundaryDeflectionTimestampsBySender.size > 500) {
+            val cutoff = nowMs - STATE_TTL_MS
+            boundaryDeflectionTimestampsBySender.entries.removeIf { it.value < cutoff }
+            if (boundaryDeflectionTimestampsBySender.size > 500) {
+                boundaryDeflectionTimestampsBySender.keys.firstOrNull()?.let { boundaryDeflectionTimestampsBySender.remove(it) }
+            }
+        }
         val userTitle = config.formattedUserTitle.ifBlank { "Sir" }
         val reply = buildDeterministicBoundaryReply(rawMessage.orEmpty(), userTitle)
         return ProbingBoundaryDecision.SendBoundaryReplyOnce(

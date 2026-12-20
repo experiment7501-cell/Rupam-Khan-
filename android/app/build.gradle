@@ -25,7 +25,7 @@ android {
         def ciAttemptNumber = System.getenv("GITHUB_RUN_ATTEMPT")?.toInteger() ?: 1
         def computedVersionCode = 200000 + (ciBuildNumber * 100) + ciAttemptNumber
         versionCode computedVersionCode
-        versionName "6.5.0"
+        versionName "7.5.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
 

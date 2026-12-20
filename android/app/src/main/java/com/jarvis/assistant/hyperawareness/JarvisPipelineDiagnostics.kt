@@ -139,16 +139,59 @@ data class LastTurnPipelineSnapshot(
  */
 object JarvisPipelineDiagnostics {
 
-    const val MAX_ERROR_RING = 25
+    const val MAX_ERROR_RING = 50
+    private const val NON_FATAL_DEDUP_WINDOW_MS = 10_000L
 
     private val lock = Any()
     private val errorRing = ArrayDeque<PipelineDiagnosticError>(MAX_ERROR_RING + 1)
+    private val recentNonFatalByKey = LinkedHashMap<String, Long>()
+
+    private val SECRET_REDACTION_PATTERNS = listOf(
+        Regex("""AIza[0-9A-Za-z_\-]{12,}""") to "AIza***REDACTED***",
+        Regex("""(?i)(bearer\s+)[A-Za-z0-9\-._~+/]+=*""") to "$1***REDACTED***",
+        Regex("""(?i)((?:api[_-]?key|token|secret|password|auth[_-]?token|pairing[_-]?token)\s*[:=]\s*["']?)[^\s"',;}]+""") to "$1***REDACTED***"
+    )
 
     private val _recentErrors = MutableStateFlow<List<PipelineDiagnosticError>>(emptyList())
     val recentErrors: StateFlow<List<PipelineDiagnosticError>> = _recentErrors.asStateFlow()
 
     private val _lastTurnSnapshot = MutableStateFlow(LastTurnPipelineSnapshot())
     val lastTurnSnapshot: StateFlow<LastTurnPipelineSnapshot> = _lastTurnSnapshot.asStateFlow()
+
+    fun redactSecrets(raw: String): String {
+        var out = raw
+        for ((regex, replacement) in SECRET_REDACTION_PATTERNS) {
+            out = regex.replace(out, replacement)
+        }
+        return out
+    }
+
+    /**
+     * Rate-limited, secret-redacted non-fatal diagnostic recorder for Wave D zero-silent-catch paths.
+     */
+    fun recordNonFatal(
+        component: String,
+        message: String,
+        throwable: Throwable? = null,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        val cleanComponent = component.trim().ifBlank { "Pipeline" }.take(48)
+        val cleanMsg = redactSecrets(message.replace(Regex("\\s+"), " ").trim()).take(160)
+        val exType = throwable?.javaClass?.simpleName.orEmpty()
+        val dedupKey = "$cleanComponent|$exType|$cleanMsg"
+        synchronized(lock) {
+            val prevTs = recentNonFatalByKey[dedupKey]
+            if (prevTs != null && (nowMs - prevTs) in 0L until NON_FATAL_DEDUP_WINDOW_MS) {
+                return
+            }
+            recentNonFatalByKey[dedupKey] = nowMs
+            while (recentNonFatalByKey.size > 128) {
+                val oldestKey = recentNonFatalByKey.keys.firstOrNull() ?: break
+                recentNonFatalByKey.remove(oldestKey)
+            }
+        }
+        recordError(cleanComponent, cleanMsg, throwable, nowMs)
+    }
 
     fun recordError(
         component: String,
@@ -157,12 +200,13 @@ object JarvisPipelineDiagnostics {
         nowMs: Long = System.currentTimeMillis()
     ) {
         val cleanComponent = component.trim().ifBlank { "Pipeline" }.take(48)
-        val cleanMsg = message.replace(Regex("\\s+"), " ").trim().take(220)
+        val cleanMsg = redactSecrets(message.replace(Regex("\\s+"), " ").trim()).take(220)
         val exType = throwable?.javaClass?.simpleName.orEmpty()
-        val detail = if (throwable?.message.isNullOrBlank()) {
+        val rawThrowMsg = throwable?.message?.let { redactSecrets(it).take(120) }.orEmpty()
+        val detail = if (rawThrowMsg.isBlank()) {
             cleanMsg
         } else {
-            "$cleanMsg (${throwable?.message?.take(120)})"
+            "$cleanMsg ($rawThrowMsg)"
         }
         val entry = PipelineDiagnosticError(
             timestampMs = nowMs,

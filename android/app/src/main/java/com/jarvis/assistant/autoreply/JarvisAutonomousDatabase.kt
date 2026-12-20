@@ -6770,13 +6770,129 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         }
         root.put(TABLE_OPINION_EVOLUTION_DELTAS, evoDeltaArr)
 
+        // Wave D: Complete durable Wave A–C soul/companion tables
+        val chaptersArr = JSONArray()
+        getAllFriendshipChapters(limit = 100).forEach { ch ->
+            chaptersArr.put(
+                JSONObject()
+                    .put("chapterNum", ch.chapterNum)
+                    .put("periodLabel", ch.periodLabel)
+                    .put("evolutionSummary", ch.evolutionSummary)
+                    .put("createdAtMillis", ch.createdAtMillis)
+            )
+        }
+        root.put(TABLE_FRIENDSHIP_CHAPTERS, chaptersArr)
+
+        val parkedArr = JSONArray()
+        getActiveParkedThreads(nowMs = 0L, limit = 100).forEach { p ->
+            parkedArr.put(
+                JSONObject()
+                    .put("id", p.id)
+                    .put("topicSummary", p.topicSummary)
+                    .put("parkedAtMillis", p.parkedAtMillis)
+                    .put("expiresAtMillis", p.expiresAtMillis)
+                    .put("resumed", p.resumed)
+            )
+        }
+        root.put(TABLE_PARKED_CONVERSATION_THREADS, parkedArr)
+
+        val opinionsArr = JSONArray()
+        getAllCompanionOpinions(limit = 100).forEach { op ->
+            opinionsArr.put(
+                JSONObject()
+                    .put("topicKey", op.topicKey)
+                    .put("stanceSummary", op.stanceSummary)
+                    .put("convictionScore", op.convictionScore)
+                    .put("lastDebatedAtMillis", op.lastDebatedAtMillis)
+            )
+        }
+        root.put(TABLE_COMPANION_OPINIONS_VAULT, opinionsArr)
+
+        val arcsArr = JSONArray()
+        getActiveStoryArcs(nowMs = 0L, limit = 50).forEach { arc ->
+            arcsArr.put(
+                JSONObject()
+                    .put("id", arc.id)
+                    .put("arcTitle", arc.arcTitle)
+                    .put("status", arc.status.wireValue)
+                    .put("latestUpdate", arc.latestUpdate)
+                    .put("updatedAt", arc.updatedAt)
+            )
+        }
+        root.put(TABLE_ACTIVE_STORY_ARCS, arcsArr)
+
+        val loreArr = JSONArray()
+        getAllLoreItems().forEach { lore ->
+            loreArr.put(
+                JSONObject()
+                    .put("id", lore.id)
+                    .put("loreTitle", lore.loreTitle)
+                    .put("summary", lore.summary)
+                    .put("laughTriggerCount", lore.laughTriggerCount)
+                    .put("lastReferencedAt", lore.lastReferencedAt)
+                    .put("anniversaryEpochDay", lore.anniversaryEpochDay)
+            )
+        }
+        root.put(TABLE_LORE_VAULT, loreArr)
+
+        val slangArr = JSONArray()
+        getApprovedSharedSlang(limit = 50).forEach { sl ->
+            slangArr.put(
+                JSONObject()
+                    .put("phrase", sl.phrase)
+                    .put("usageCount", sl.usageCount)
+                    .put("distinctDays", sl.distinctDays)
+                    .put("lastSeenDayKey", sl.lastSeenDayKey)
+                    .put("lastUsedByJarvisAt", sl.lastUsedByJarvisAt)
+                    .put("approved", sl.approved)
+            )
+        }
+        root.put(TABLE_SHARED_SLANG_VAULT, slangArr)
+
+        val bond = getCompanionBondState()
+        root.put(
+            TABLE_COMPANION_BOND_STATE,
+            JSONObject()
+                .put("bondScore", bond.bondScore)
+                .put("roastTolerance", bond.roastTolerance)
+                .put("currentJarvisMood", bond.currentJarvisMood.wireValue)
+                .put("banterStreak", bond.banterStreak)
+                .put("lastEscalationAtMs", bond.lastEscalationAtMs)
+                .put("stressOverrideUntilMs", bond.stressOverrideUntilMs)
+                .put("silenceCooldownUntilMs", bond.silenceCooldownUntilMs)
+                .put("highestUnlockedStage", bond.highestUnlockedStage)
+                .put("updatedAtMs", bond.updatedAtMs)
+        )
+
+        val aff = getAffectiveState()
+        root.put(
+            TABLE_JARVIS_AFFECTIVE_STATE,
+            JSONObject()
+                .put("valence", aff.valence.toDouble())
+                .put("arousal", aff.arousal.toDouble())
+                .put("attachment", aff.attachment.toDouble())
+                .put("hurtScore", aff.hurtScore.toDouble())
+                .put("afterglowTag", aff.afterglowTag.wireValue)
+                .put("afterglowExpiresAtMillis", aff.afterglowExpiresAtMillis)
+                .put("lastInteractionAtMillis", aff.lastInteractionAtMillis)
+                .put("lastDecayAtMillis", aff.lastDecayAtMillis)
+                .put("dominantDrive", aff.dominantDrive.wireValue)
+                .put("hurtClearedAtMillis", aff.hurtClearedAtMillis)
+                .put("lastHurtIncrementAtMillis", aff.lastHurtIncrementAtMillis)
+                .put("momentumState", aff.momentumState.wireValue)
+                .put("banterComboCount", aff.banterComboCount)
+        )
+
         return root
     }
 
     @Synchronized
     fun importAllV7TablesJson(root: JSONObject): Int {
-        ensureSupplementalPhase3SchemaLocked(writableDatabase)
+        val db = writableDatabase
+        ensureSupplementalPhase3SchemaLocked(db)
         var imported = 0
+        db.beginTransaction()
+        try {
 
         root.optJSONArray(TABLE_ANTI_REPETITION_LEDGER)?.let { arr ->
             for (i in 0 until arr.length()) {
@@ -6972,6 +7088,167 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             }
         }
 
+        root.optJSONArray(TABLE_FRIENDSHIP_CHAPTERS)?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val num = o.optInt("chapterNum", 0)
+                val summary = o.optString("evolutionSummary", "").trim()
+                if (num > 0 && summary.isNotEmpty()) {
+                    upsertFriendshipChapter(
+                        FriendshipChapterRecord(
+                            chapterNum = num,
+                            periodLabel = o.optString("periodLabel", "Chapter $num"),
+                            evolutionSummary = summary,
+                            createdAtMillis = o.optLong("createdAtMillis", System.currentTimeMillis())
+                        )
+                    )
+                    imported++
+                }
+            }
+        }
+
+        root.optJSONArray(TABLE_PARKED_CONVERSATION_THREADS)?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id", "").trim()
+                val topic = o.optString("topicSummary", "").trim()
+                if (id.isNotEmpty() && topic.isNotEmpty()) {
+                    insertParkedConversationThread(
+                        ParkedConversationThreadRecord(
+                            id = id,
+                            topicSummary = topic,
+                            parkedAtMillis = o.optLong("parkedAtMillis", System.currentTimeMillis()),
+                            expiresAtMillis = o.optLong("expiresAtMillis", System.currentTimeMillis() + ParkedConversationThreadRecord.DEFAULT_TTL_MS),
+                            resumed = o.optBoolean("resumed", false)
+                        )
+                    )
+                    imported++
+                }
+            }
+        }
+
+        root.optJSONArray(TABLE_COMPANION_OPINIONS_VAULT)?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val key = o.optString("topicKey", "").trim()
+                val stance = o.optString("stanceSummary", "").trim()
+                if (key.isNotEmpty() && stance.isNotEmpty()) {
+                    upsertCompanionOpinion(
+                        CompanionOpinionRecord(
+                            topicKey = key,
+                            stanceSummary = stance,
+                            convictionScore = o.optInt("convictionScore", 6).coerceIn(1, 10),
+                            lastDebatedAtMillis = o.optLong("lastDebatedAtMillis", 0L)
+                        )
+                    )
+                    imported++
+                }
+            }
+        }
+
+        root.optJSONArray(TABLE_ACTIVE_STORY_ARCS)?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id", "").trim()
+                val title = o.optString("arcTitle", "").trim()
+                if (id.isNotEmpty() && title.isNotEmpty()) {
+                    upsertStoryArc(
+                        ActiveStoryArcRecord(
+                            id = id,
+                            arcTitle = title,
+                            status = StoryArcStatus.fromWire(o.optString("status", "ONGOING")),
+                            latestUpdate = o.optString("latestUpdate", ""),
+                            updatedAt = o.optLong("updatedAt", System.currentTimeMillis())
+                        )
+                    )
+                    imported++
+                }
+            }
+        }
+
+        root.optJSONArray(TABLE_LORE_VAULT)?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id", "").trim()
+                val title = o.optString("loreTitle", "").trim()
+                if (id.isNotEmpty() && title.isNotEmpty()) {
+                    upsertLoreItem(
+                        LoreVaultRecord(
+                            id = id,
+                            loreTitle = title,
+                            summary = o.optString("summary", ""),
+                            laughTriggerCount = o.optInt("laughTriggerCount", 1).coerceAtLeast(1),
+                            lastReferencedAt = o.optLong("lastReferencedAt", 0L),
+                            anniversaryEpochDay = o.optLong("anniversaryEpochDay", 0L)
+                        )
+                    )
+                    imported++
+                }
+            }
+        }
+
+        root.optJSONArray(TABLE_SHARED_SLANG_VAULT)?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val phrase = o.optString("phrase", "").trim()
+                if (phrase.isNotEmpty()) {
+                    upsertSharedSlang(
+                        SharedSlangRecord(
+                            phrase = phrase,
+                            usageCount = o.optInt("usageCount", 1).coerceAtLeast(1),
+                            distinctDays = o.optInt("distinctDays", 1).coerceAtLeast(1),
+                            lastSeenDayKey = o.optString("lastSeenDayKey", ""),
+                            lastUsedByJarvisAt = o.optLong("lastUsedByJarvisAt", 0L),
+                            approved = o.optBoolean("approved", false)
+                        )
+                    )
+                    imported++
+                }
+            }
+        }
+
+        root.optJSONObject(TABLE_COMPANION_BOND_STATE)?.let { b ->
+            upsertCompanionBondState(
+                CompanionBondStateRecord(
+                    bondScore = b.optInt("bondScore", CompanionBondStateRecord.DEFAULT_BOND_SCORE).coerceIn(0, 100),
+                    roastTolerance = b.optInt("roastTolerance", CompanionBondStateRecord.DEFAULT_ROAST_TOLERANCE).coerceIn(0, 100),
+                    currentJarvisMood = JarvisCompanionMood.fromWire(b.optString("currentJarvisMood", "CHILL")),
+                    banterStreak = b.optInt("banterStreak", 0).coerceAtLeast(0),
+                    lastEscalationAtMs = b.optLong("lastEscalationAtMs", 0L),
+                    stressOverrideUntilMs = b.optLong("stressOverrideUntilMs", 0L),
+                    silenceCooldownUntilMs = b.optLong("silenceCooldownUntilMs", 0L),
+                    highestUnlockedStage = b.optInt("highestUnlockedStage", 1).coerceIn(1, 5),
+                    updatedAtMs = b.optLong("updatedAtMs", System.currentTimeMillis())
+                )
+            )
+            imported++
+        }
+
+        root.optJSONObject(TABLE_JARVIS_AFFECTIVE_STATE)?.let { a ->
+            upsertAffectiveState(
+                JarvisAffectiveStateRecord(
+                    valence = a.optDouble("valence", JarvisAffectiveStateRecord.DEFAULT_VALENCE.toDouble()).toFloat().coerceIn(0f, 100f),
+                    arousal = a.optDouble("arousal", JarvisAffectiveStateRecord.DEFAULT_AROUSAL.toDouble()).toFloat().coerceIn(0f, 100f),
+                    attachment = a.optDouble("attachment", JarvisAffectiveStateRecord.DEFAULT_ATTACHMENT.toDouble()).toFloat().coerceIn(0f, 100f),
+                    hurtScore = a.optDouble("hurtScore", JarvisAffectiveStateRecord.DEFAULT_HURT_SCORE.toDouble()).toFloat().coerceIn(0f, JarvisAffectiveStateRecord.MAX_HURT_SCORE),
+                    afterglowTag = AfterglowTag.fromWire(a.optString("afterglowTag", "NONE")),
+                    afterglowExpiresAtMillis = a.optLong("afterglowExpiresAtMillis", 0L),
+                    lastInteractionAtMillis = a.optLong("lastInteractionAtMillis", 0L),
+                    lastDecayAtMillis = a.optLong("lastDecayAtMillis", System.currentTimeMillis()),
+                    dominantDrive = DominantInternalDrive.fromWire(a.optString("dominantDrive", "NONE")),
+                    hurtClearedAtMillis = a.optLong("hurtClearedAtMillis", 0L),
+                    lastHurtIncrementAtMillis = a.optLong("lastHurtIncrementAtMillis", 0L),
+                    momentumState = EmotionalMomentumState.fromWire(a.optString("momentumState", "STEADY")),
+                    banterComboCount = a.optInt("banterComboCount", 0).coerceAtLeast(0)
+                )
+            )
+            imported++
+        }
+
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
         return imported
     }
 
@@ -7020,6 +7297,74 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         SecureRandom().nextBytes(keyBytes)
         prefs.edit().putString("aes256_master_key", Base64.encodeToString(keyBytes, Base64.NO_WRAP)).apply()
         return SecretKeySpec(keyBytes, "AES")
+    }
+
+    data class EphemeralPruneResult(
+        val fingerprintsDeleted: Int = 0,
+        val expiredReflectionsDeleted: Int = 0,
+        val expiredDiscoveriesDeleted: Int = 0,
+        val expiredDaydreamsDeleted: Int = 0,
+        val oldPcAuditRowsDeleted: Int = 0,
+        val oldSyncDedupRowsDeleted: Int = 0,
+        val oldHistoryRowsDeleted: Int = 0
+    ) {
+        val totalDeleted: Int
+            get() = fingerprintsDeleted +
+                expiredReflectionsDeleted +
+                expiredDiscoveriesDeleted +
+                expiredDaydreamsDeleted +
+                oldPcAuditRowsDeleted +
+                oldSyncDedupRowsDeleted +
+                oldHistoryRowsDeleted
+    }
+
+    /**
+     * Wave D 30-day endurance pruning: strictly deletes ONLY expired/ephemeral cache rows
+     * and enforces hard row caps on audit logs. ZERO TTL pruning is ever applied to durable
+     * memories, chats, friendship chapters, parked threads, opinions, story arcs, bond state,
+     * affective state, lore, slang, bets, rituals, tastes, or reminders.
+     */
+    fun runEphemeralMaintenancePruning(nowMs: Long = System.currentTimeMillis()): EphemeralPruneResult {
+        val db = writableDatabase
+        val sevenDaysAgo = nowMs - 7L * 86_400_000L
+        val thirtyDaysAgo = nowMs - 30L * 86_400_000L
+        var fp = 0
+        var refl = 0
+        var disc = 0
+        var dream = 0
+        var audit = 0
+        var dedup = 0
+        var hist = 0
+        db.beginTransaction()
+        try {
+            fp = db.delete(TABLE_MESSAGE_FINGERPRINTS, "updated_at_ms < ?", arrayOf(sevenDaysAgo.toString()))
+            refl = db.delete(TABLE_INNER_WORLD_REFLECTIONS, "expires_at_ms > 0 AND expires_at_ms < ?", arrayOf(nowMs.toString()))
+            disc = db.delete(TABLE_INNER_WORLD_DISCOVERIES, "expires_at_ms > 0 AND expires_at_ms < ?", arrayOf(nowMs.toString()))
+            dream = db.delete(TABLE_DAYDREAM_SPARKS, "expires_at > 0 AND expires_at < ?", arrayOf(nowMs.toString()))
+            dedup = db.delete(TABLE_PC_SYNC_DEDUP_LEDGER, "synced_at_ms < ?", arrayOf(thirtyDaysAgo.toString()))
+            audit = db.delete(
+                TABLE_PC_ACTION_AUDIT_LOG,
+                "audit_id NOT IN (SELECT audit_id FROM $TABLE_PC_ACTION_AUDIT_LOG ORDER BY created_at_ms DESC LIMIT ?)",
+                arrayOf(MAX_PC_AUDIT_ROWS.toString())
+            )
+            hist = db.delete(
+                TABLE_AUTO_REPLY_HISTORY,
+                "id NOT IN (SELECT id FROM $TABLE_AUTO_REPLY_HISTORY ORDER BY timestamp_ms DESC LIMIT ?)",
+                arrayOf(MAX_HISTORY_ROWS.toString())
+            )
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return EphemeralPruneResult(
+            fingerprintsDeleted = fp,
+            expiredReflectionsDeleted = refl,
+            expiredDiscoveriesDeleted = disc,
+            expiredDaydreamsDeleted = dream,
+            oldPcAuditRowsDeleted = audit,
+            oldSyncDedupRowsDeleted = dedup,
+            oldHistoryRowsDeleted = hist
+        )
     }
 
     companion object {

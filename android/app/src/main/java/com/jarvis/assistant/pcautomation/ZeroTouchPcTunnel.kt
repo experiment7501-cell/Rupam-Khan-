@@ -352,11 +352,16 @@ class ZeroTouchPcTunnel private constructor(
                     }
 
                     override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                        JarvisPipelineDiagnostics.recordError(
+                        val httpCode = response?.code ?: 0
+                        JarvisPipelineDiagnostics.recordNonFatal(
                             "ZeroTouchPcTunnel",
-                            "WSS tunnel failure (${t.javaClass.simpleName})",
+                            "WSS tunnel failure (${t.javaClass.simpleName}, http=$httpCode)",
                             t
                         )
+                        if (isTerminalAuthOrPinFailure(t, httpCode)) {
+                            handleTerminalAuthOrPinFailure("http_${httpCode}_${t.javaClass.simpleName}")
+                            return
+                        }
                         handleSocketDisconnected(t.message ?: "connection_failed")
                     }
                 }
@@ -391,7 +396,7 @@ class ZeroTouchPcTunnel private constructor(
                 )
                 if (!validServer) {
                     webSocket?.close(4003, "Invalid or replayed server HMAC")
-                    handleSocketDisconnected("server_hmac_rejected")
+                    handleTerminalAuthOrPinFailure("server_hmac_rejected")
                     return
                 }
                 val clientTs = System.currentTimeMillis() / 1000L
@@ -577,6 +582,49 @@ class ZeroTouchPcTunnel private constructor(
         }
     }
 
+    internal fun isTerminalAuthOrPinFailure(t: Throwable?, httpCode: Int = 0): Boolean {
+        if (httpCode == 401 || httpCode == 403) return true
+        var cur: Throwable? = t
+        var depth = 0
+        while (cur != null && depth < 6) {
+            if (cur is javax.net.ssl.SSLPeerUnverifiedException || cur is java.security.cert.CertificateException) {
+                return true
+            }
+            val msg = cur.message.orEmpty().lowercase()
+            if (msg.contains("certificate pinning") || msg.contains("pin mismatch") || msg.contains("401") || msg.contains("403")) {
+                return true
+            }
+            cur = cur.cause
+            depth++
+        }
+        return false
+    }
+
+    internal fun handleTerminalAuthOrPinFailure(reason: String) {
+        connectingFlag.set(false)
+        handshakeAuthenticated = false
+        periodicSyncJob?.cancel()
+        periodicSyncJob = null
+        reconnectJob?.cancel()
+        reconnectJob = null
+        activeWebSocket = null
+        discoveryEngine.stopActiveDiscoveryBurst()
+        runCatching { onWave5Disconnected?.invoke(reason) }
+
+        val errJson = JSONObject().apply {
+            put("ok", false)
+            put("authFailed", true)
+            put("error", "Authentication / certificate pin mismatch ($reason) — Re-Pair PC in Settings")
+        }
+        pendingRpc.keys().toList().forEach { key ->
+            pendingRpc.remove(key)?.complete(errJson)
+        }
+        _snapshot.value = _snapshot.value.copy(
+            state = PcTunnelConnectionState.OFFLINE,
+            statusDetail = "Authentication / certificate pin mismatch — Re-Pair PC in Settings"
+        )
+    }
+
     internal fun handleSocketDisconnected(reason: String) {
         connectingFlag.set(false)
         handshakeAuthenticated = false
@@ -600,6 +648,10 @@ class ZeroTouchPcTunnel private constructor(
             )
             return
         }
+        if (reason == "server_hmac_rejected" || reason == "closed_4003" || reason == "closed_4001") {
+            handleTerminalAuthOrPinFailure(reason)
+            return
+        }
         scheduleBatterySafeBackoff(reason)
     }
 
@@ -614,10 +666,10 @@ class ZeroTouchPcTunnel private constructor(
     private fun scheduleBatterySafeBackoff(reason: String) {
         val creds = credentials ?: return
         val attempt = backoffAttempt.getAndIncrement()
-        val delayMs = nextBackoffDelayMs(attempt)
+        val baseDelayMs = nextBackoffDelayMs(attempt)
         discoveryEngine.startPassiveUdpKnockListener(creds)
 
-        if (delayMs == null) {
+        if (baseDelayMs == null) {
             // Exhausted active retries: park silently in passive UDP knock listener mode (near 0% drain)
             discoveryEngine.stopActiveDiscoveryBurst()
             _snapshot.value = _snapshot.value.copy(
@@ -627,6 +679,10 @@ class ZeroTouchPcTunnel private constructor(
             )
             return
         }
+        // Wave D: add ±15% jitter to avoid synchronized reconnect storms across Wi-Fi <-> Hotspot flips
+        val jitterBound = (baseDelayMs * 0.15).toLong().coerceAtLeast(1L)
+        val jitterOffset = kotlin.random.Random.nextLong(-jitterBound, jitterBound + 1L)
+        val delayMs = (baseDelayMs + jitterOffset).coerceAtLeast(500L)
 
         _snapshot.value = _snapshot.value.copy(
             state = PcTunnelConnectionState.BACKOFF,
@@ -672,6 +728,13 @@ class ZeroTouchPcTunnel private constructor(
             put("ts", ts)
             put("payload", payloadStr)
             put("hmac", mac)
+        }
+        if (pendingRpc.size >= MAX_PENDING_RPC) {
+            JarvisPipelineDiagnostics.recordNonFatal(
+                "ZeroTouchPcTunnel",
+                "RPC backpressure: pendingRpc reached cap ($MAX_PENDING_RPC)"
+            )
+            return null
         }
         val deferred = CompletableDeferred<JSONObject>()
         pendingRpc[reqId] = deferred
@@ -960,6 +1023,7 @@ class ZeroTouchPcTunnel private constructor(
 
     companion object {
         private const val PERIODIC_CONNECTED_SYNC_MS: Long = 5L * 60_000L
+        private const val MAX_PENDING_RPC: Int = 64
 
         @Volatile
         private var INSTANCE: ZeroTouchPcTunnel? = null

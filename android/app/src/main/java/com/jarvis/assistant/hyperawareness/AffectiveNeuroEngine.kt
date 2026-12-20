@@ -912,6 +912,15 @@ object AffectiveNeuroEngine {
         }
     }
 
+    /** Reloads canonical persisted affective state from SQLite into live StateFlow after restore/upgrade. */
+    fun refreshFromDb(context: Context): JarvisAffectiveStateRecord {
+        return synchronized(syncLock) {
+            val loaded = JarvisAutonomousDatabase.getInstance(context.applicationContext).getAffectiveState()
+            _stateFlow.value = loaded
+            loaded
+        }
+    }
+
     fun clearForTesting() {
         clockOverrideForTesting = null
         synchronized(syncLock) {

@@ -21,7 +21,7 @@ Production Architecture:
 
 from __future__ import annotations
 
-DAEMON_VERSION = "6.5.0"
+DAEMON_VERSION = "7.5.0"
 
 import argparse
 import asyncio
@@ -59,6 +59,7 @@ from handlers import CAPABILITY_SPECS, ExecutionContext, dispatch_capability
 from handlers.base import get_local_lan_ips
 from health_guardian import PcHealthGuardian
 from kill_switch import KillSwitchController, KillSwitchEvent
+from pc_diagnostics import SafeUtf8RotatingFileHandler, cleanup_orphan_temp_files, log_non_fatal
 from ptt_overlay import PttOverlayController
 from sky import (
     AbortToken,
@@ -206,14 +207,16 @@ def configure_daemon_logging(data_dir: Path, verbose: bool = False) -> Path:
     log_path = data_dir / "daemon.log"
 
     if sys.stdout is None:
-        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+        sys.stdout = open(os.devnull, "w", encoding="utf-8", errors="replace")
     if sys.stderr is None:
-        sys.stderr = open(os.devnull, "w", encoding="utf-8")
+        sys.stderr = open(os.devnull, "w", encoding="utf-8", errors="replace")
+
+    cleanup_orphan_temp_files(data_dir)
 
     root = logging.getLogger()
     root.setLevel(logging.DEBUG if verbose else logging.INFO)
 
-    # Cleanly flush, close, and remove existing handlers before creating a new RotatingFileHandler
+    # Cleanly flush, close, and remove existing handlers before creating a new SafeUtf8RotatingFileHandler
     close_daemon_log_handlers(root)
     for h in list(root.handlers):
         try:
@@ -227,11 +230,10 @@ def configure_daemon_logging(data_dir: Path, verbose: bool = False) -> Path:
         root.removeHandler(h)
 
     formatter = logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
-    file_handler = RotatingFileHandler(
+    file_handler = SafeUtf8RotatingFileHandler(
         filename=str(log_path),
         maxBytes=2 * 1024 * 1024,
         backupCount=3,
-        encoding="utf-8",
     )
     file_handler.setFormatter(formatter)
     root.addHandler(file_handler)
@@ -2949,6 +2951,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--reset-pair", action="store_true", help="Regenerate ECDSA cert & 256-bit token")
     parser.add_argument("--print-qr", action="store_true", help="Print pairing URI, certPin, and ASCII QR code")
     parser.add_argument("--dry-run-check", action="store_true", help="Verify 108 handlers & exit 0")
+    parser.add_argument("--mutex-name", type=str, default="", help="Optional single-instance mutex override")
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args(list(argv) if argv is not None else None)
 
@@ -2994,6 +2997,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(json.dumps(output))
         return 0
 
+    guard_kwargs: Dict[str, Any] = {
+        "pid_file": data_dir / "jarvis_daemon.pid.json",
+        "install_dir": SCRIPT_DIR,
+    }
+    if args.mutex_name:
+        guard_kwargs["mutex_name"] = args.mutex_name
+    instance_guard = InstanceGuard(**guard_kwargs)
+    if not instance_guard.acquire():
+        log_non_fatal("InstanceGuard", "JARVIS PC daemon already running; exiting duplicate cleanly.")
+        return 0
+
     server = JarvisPcDaemonServer(config=cfg, wss_port=args.port, udp_port=args.udp_port)
 
     async def _run_forever() -> None:
@@ -3010,6 +3024,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         asyncio.run(_run_forever())
     except KeyboardInterrupt:
         pass
+    finally:
+        instance_guard.release()
     return 0
 
 

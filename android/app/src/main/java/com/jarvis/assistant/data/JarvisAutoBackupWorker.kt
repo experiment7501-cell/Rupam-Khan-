@@ -7,6 +7,7 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -42,6 +43,8 @@ class JarvisAutoBackupWorker(
             } else {
                 Result.retry()
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (_: Exception) {
             Result.retry()
         }

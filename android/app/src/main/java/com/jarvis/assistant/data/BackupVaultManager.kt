@@ -20,7 +20,10 @@ data class BackupPayloadSnapshot(
     val totalItemsImported: Int,
     val sessions: List<ChatSessionRecord> = emptyList(),
     val v7TablesJson: JSONObject? = null,
-    val v7TotalItemsCount: Int = 0
+    val v7TotalItemsCount: Int = 0,
+    val autoTransferActiveCallToPcOnUnlock: Boolean? = null,
+    val youTubeAutoAdSkipEnabled: Boolean? = null,
+    val hardwareCallAecModeEnabled: Boolean? = null
 )
 
 /**
@@ -45,7 +48,11 @@ object BackupVaultManager {
         aliases: List<ContactAliasRecord>,
         reminders: List<ReminderItem>,
         sessions: List<ChatSessionRecord> = emptyList(),
-        autonomousDb: JarvisAutonomousDatabase? = null
+        autonomousDb: JarvisAutonomousDatabase? = null,
+        includeSecrets: Boolean = false,
+        autoTransferActiveCallToPcOnUnlock: Boolean? = null,
+        youTubeAutoAdSkipEnabled: Boolean? = null,
+        hardwareCallAecModeEnabled: Boolean? = null
     ): String {
         val storage = JSONObject()
 
@@ -220,10 +227,39 @@ object BackupVaultManager {
         storage.put("jarvis_auto_screen_vision_v1", settings.autoScreenVisionEnabled.toString())
         storage.put("jarvis_haptics_enabled_v1", settings.hapticsEnabled.toString())
         storage.put("jarvis_haptics_intensity_v1", settings.hapticsIntensity.toString())
-        if (settings.geminiApiKey.isNotBlank()) {
+        // Wave D Secret-Safe Default: exclude Gemini API keys & PC pairing/auth tokens unless explicitly opted in
+        if (includeSecrets && settings.geminiApiKey.isNotBlank()) {
             storage.put("jarvis_custom_gemini_api_key", settings.geminiApiKey)
         }
         storage.put("jarvis_pc_daemon_installer_base_url_v56", settings.pcDaemonInstallerBaseUrl)
+
+        val vaultTogglesObj = JSONObject().apply {
+            if (autoTransferActiveCallToPcOnUnlock != null) {
+                put("autoTransferActiveCallToPcOnUnlock", autoTransferActiveCallToPcOnUnlock)
+            }
+            if (youTubeAutoAdSkipEnabled != null) {
+                put("youTubeAutoAdSkipEnabled", youTubeAutoAdSkipEnabled)
+            }
+            if (hardwareCallAecModeEnabled != null) {
+                put("hardwareCallAecModeEnabled", hardwareCallAecModeEnabled)
+            }
+        }
+        if (vaultTogglesObj.length() > 0) {
+            storage.put("jarvis_wave_d_vault_toggles_v1", vaultTogglesObj.toString())
+        }
+        // Explicitly strip any accidental token/pin secret keys when includeSecrets is false
+        if (!includeSecrets) {
+            listOf(
+                "jarvis_custom_gemini_api_key",
+                "pc_auth_token",
+                "pcAuthToken",
+                "pairingToken",
+                "pairing_token",
+                "certPin",
+                "apiKey",
+                "geminiApiKey"
+            ).forEach { secretKey -> storage.remove(secretKey) }
+        }
 
         val v7ExportObj = runCatching { autonomousDb?.exportAllV7TablesJson() }.getOrNull()
         val v7Count = if (v7ExportObj != null) {
@@ -244,6 +280,7 @@ object BackupVaultManager {
             put("reminders", reminders.size)
             put("v7Items", v7Count)
             put("storageKeys", storage.length())
+            put("secretsExcluded", !includeSecrets)
         }
 
         val root = JSONObject().apply {
@@ -259,7 +296,19 @@ object BackupVaultManager {
     }
 
     fun parseBackupJson(rawJson: String): BackupPayloadSnapshot {
-        val root = JSONObject(rawJson)
+        val trimmed = rawJson.trim()
+        require(trimmed.startsWith("{") && trimmed.endsWith("}")) {
+            "Corrupt backup JSON: expected object payload."
+        }
+        val root = JSONObject(trimmed)
+        val appField = root.optString("app", "")
+        if (appField.isNotBlank() && appField != BACKUP_APP_ID) {
+            throw IllegalArgumentException("Unsupported backup app identifier: $appField")
+        }
+        val versionField = if (root.has("version")) root.optInt("version", -1) else BACKUP_VERSION
+        if (versionField != -1 && versionField < 1) {
+            throw IllegalArgumentException("Unsupported backup schema version: $versionField")
+        }
         val storage = root.optJSONObject("storage") ?: root
 
         val memories = parseMemoriesArray(extractArray(storage, "jarvis_memory_bank_v2"))
@@ -309,6 +358,7 @@ object BackupVaultManager {
             )
         }
 
+        val vaultTogglesJson = extractObject(storage, "jarvis_wave_d_vault_toggles_v1")
         val v7TablesJson = extractObject(storage, "jarvis_v7_autonomous_tables_v1")
         val v7Count = v7TablesJson?.let { countV7JsonEntries(it) } ?: 0
         val count = memories.size + guides.size + chats.size + contacts.size + aliases.size + reminders.size + v7Count
@@ -323,7 +373,13 @@ object BackupVaultManager {
             totalItemsImported = count,
             sessions = sessions,
             v7TablesJson = v7TablesJson,
-            v7TotalItemsCount = v7Count
+            v7TotalItemsCount = v7Count,
+            autoTransferActiveCallToPcOnUnlock = vaultTogglesJson?.takeIf { it.has("autoTransferActiveCallToPcOnUnlock") }
+                ?.optBoolean("autoTransferActiveCallToPcOnUnlock"),
+            youTubeAutoAdSkipEnabled = vaultTogglesJson?.takeIf { it.has("youTubeAutoAdSkipEnabled") }
+                ?.optBoolean("youTubeAutoAdSkipEnabled"),
+            hardwareCallAecModeEnabled = vaultTogglesJson?.takeIf { it.has("hardwareCallAecModeEnabled") }
+                ?.optBoolean("hardwareCallAecModeEnabled")
         )
     }
 
@@ -338,6 +394,16 @@ object BackupVaultManager {
     ): Boolean {
         return try {
             val autoDb = runCatching { JarvisAutonomousDatabase.getInstance(context.applicationContext) }.getOrNull()
+            val autoTransfer = runCatching {
+                com.jarvis.assistant.autoreply.UserConfigRepository.getInstance(context.applicationContext)
+                    .currentConfig.autoTransferActiveCallToPcOnUnlock
+            }.getOrNull()
+            val ytAutoSkip = runCatching {
+                com.jarvis.assistant.youtube.YouTubeSmartPreferences.isAutoAdSkipEnabled(context.applicationContext)
+            }.getOrNull()
+            val hwAec = runCatching {
+                com.jarvis.assistant.voice.NativeAudioEngine.isHardwareCallAecModeEnabled(context.applicationContext)
+            }.getOrNull()
             val json = buildBackupJson(
                 settings = settings,
                 memories = vault.memories.value,
@@ -347,7 +413,10 @@ object BackupVaultManager {
                 aliases = vault.contactAliases.value,
                 reminders = vault.reminders.value,
                 sessions = vault.chatSessions.value,
-                autonomousDb = autoDb
+                autonomousDb = autoDb,
+                autoTransferActiveCallToPcOnUnlock = autoTransfer,
+                youTubeAutoAdSkipEnabled = ytAutoSkip,
+                hardwareCallAecModeEnabled = hwAec
             )
             val internalFile = File(context.filesDir, AUTO_BACKUP_FILENAME)
             internalFile.writeText(json, Charsets.UTF_8)
@@ -418,6 +487,16 @@ object BackupVaultManager {
     ): Boolean {
         return try {
             val autoDb = runCatching { JarvisAutonomousDatabase.getInstance(context.applicationContext) }.getOrNull()
+            val autoTransfer = runCatching {
+                com.jarvis.assistant.autoreply.UserConfigRepository.getInstance(context.applicationContext)
+                    .currentConfig.autoTransferActiveCallToPcOnUnlock
+            }.getOrNull()
+            val ytAutoSkip = runCatching {
+                com.jarvis.assistant.youtube.YouTubeSmartPreferences.isAutoAdSkipEnabled(context.applicationContext)
+            }.getOrNull()
+            val hwAec = runCatching {
+                com.jarvis.assistant.voice.NativeAudioEngine.isHardwareCallAecModeEnabled(context.applicationContext)
+            }.getOrNull()
             val json = buildBackupJson(
                 settings = settings,
                 memories = vault.memories.value,
@@ -427,7 +506,10 @@ object BackupVaultManager {
                 aliases = vault.contactAliases.value,
                 reminders = vault.reminders.value,
                 sessions = vault.chatSessions.value,
-                autonomousDb = autoDb
+                autonomousDb = autoDb,
+                autoTransferActiveCallToPcOnUnlock = autoTransfer,
+                youTubeAutoAdSkipEnabled = ytAutoSkip,
+                hardwareCallAecModeEnabled = hwAec
             )
             context.contentResolver.openOutputStream(uri)?.use { out ->
                 out.write(json.toByteArray(Charsets.UTF_8))
@@ -462,8 +544,10 @@ object BackupVaultManager {
         vault: JarvisVaultDatabase,
         autonomousDb: JarvisAutonomousDatabase? = null
     ): Int {
+        // Strict validation BEFORE touching any SQLite table or live StateFlow
         val snapshot = parseBackupJson(rawJson)
-        settingsStore.updateAndPersist(snapshot.settingsPatch)
+        val appCtx = runCatching { vault.applicationContextForBackup() }.getOrNull()
+
         vault.mergeBulkSnapshot(
             memories = snapshot.memories,
             guides = snapshot.guides,
@@ -476,8 +560,43 @@ object BackupVaultManager {
         val v7Obj = snapshot.v7TablesJson
         if (v7Obj != null) {
             val resolvedAutoDb = autonomousDb
-                ?: runCatching { JarvisAutonomousDatabase.getInstance(vault.applicationContextForBackup()) }.getOrNull()
+                ?: appCtx?.let { runCatching { JarvisAutonomousDatabase.getInstance(it) }.getOrNull() }
             resolvedAutoDb?.importAllV7TablesJson(v7Obj)
+        }
+        settingsStore.updateAndPersist(snapshot.settingsPatch)
+
+        // Immediately rehydrate ALL live RAM StateFlows, Vault toggles & pending OS reminder alarms
+        if (appCtx != null) {
+            snapshot.autoTransferActiveCallToPcOnUnlock?.let { enabled ->
+                runCatching {
+                    com.jarvis.assistant.autoreply.UserConfigRepository.getInstance(appCtx)
+                        .updateAutoTransferActiveCallToPcOnUnlock(enabled)
+                    com.jarvis.assistant.handoff.OneSoulHandoffRuntime.getInstance(appCtx)
+                        .setAutoTransferActiveCallToPcOnUnlock(enabled)
+                }
+            }
+            snapshot.youTubeAutoAdSkipEnabled?.let { enabled ->
+                runCatching {
+                    com.jarvis.assistant.youtube.YouTubeSmartPreferences.setAutoAdSkipEnabled(appCtx, enabled)
+                }
+            }
+            snapshot.hardwareCallAecModeEnabled?.let { enabled ->
+                runCatching {
+                    com.jarvis.assistant.voice.NativeAudioEngine.setHardwareCallAecModeEnabled(appCtx, enabled)
+                }
+            }
+            runCatching { com.jarvis.assistant.hyperawareness.BondEscalationEngine.refreshFromDb(appCtx) }
+            runCatching { com.jarvis.assistant.hyperawareness.AffectiveNeuroEngine.refreshFromDb(appCtx) }
+            runCatching { com.jarvis.assistant.hyperawareness.LivingVaultsSoulBridge.refreshFromDb(appCtx) }
+            if (snapshot.reminders.isNotEmpty()) {
+                runCatching {
+                    com.jarvis.assistant.reminders.ReminderAlarmScheduler.rescheduleAllActiveReminders(
+                        context = appCtx,
+                        nowMs = System.currentTimeMillis(),
+                        recalculateTimeZone = false
+                    )
+                }
+            }
         }
         return snapshot.totalItemsImported
     }
@@ -576,10 +695,19 @@ object BackupVaultManager {
             JarvisAutonomousDatabase.TABLE_FRIENDLY_BETS,
             JarvisAutonomousDatabase.TABLE_LEARNED_RITUALS,
             JarvisAutonomousDatabase.TABLE_LIVING_TASTE_GRAPH,
-            JarvisAutonomousDatabase.TABLE_PATTERN_OBSERVATIONS
+            JarvisAutonomousDatabase.TABLE_PATTERN_OBSERVATIONS,
+            JarvisAutonomousDatabase.TABLE_OPINION_EVOLUTION_DELTAS,
+            JarvisAutonomousDatabase.TABLE_FRIENDSHIP_CHAPTERS,
+            JarvisAutonomousDatabase.TABLE_PARKED_CONVERSATION_THREADS,
+            JarvisAutonomousDatabase.TABLE_COMPANION_OPINIONS_VAULT,
+            JarvisAutonomousDatabase.TABLE_ACTIVE_STORY_ARCS,
+            JarvisAutonomousDatabase.TABLE_LORE_VAULT,
+            JarvisAutonomousDatabase.TABLE_SHARED_SLANG_VAULT
         ).forEach { key ->
             total += v7Obj.optJSONArray(key)?.length() ?: 0
         }
+        if (v7Obj.optJSONObject(JarvisAutonomousDatabase.TABLE_COMPANION_BOND_STATE) != null) total++
+        if (v7Obj.optJSONObject(JarvisAutonomousDatabase.TABLE_JARVIS_AFFECTIVE_STATE) != null) total++
         return total
     }
 
