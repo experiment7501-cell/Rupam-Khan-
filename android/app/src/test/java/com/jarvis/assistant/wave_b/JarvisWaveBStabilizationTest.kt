@@ -140,7 +140,7 @@ class JarvisWaveBStabilizationTest {
         EmotionalArcDirector.planTurnArc(userText = "ok", affectiveState = baseline)
         assertTrue(
             "Trivial greetings must not open flickering arcs",
-            EmotionalArcDirector.getActiveArcSnapshot().isEmpty()
+            EmotionalArcDirector.getActiveArcsSnapshot().isEmpty()
         )
 
         // Multi-turn substantive shifts open distinct arcs capped at 3
@@ -152,7 +152,7 @@ class JarvisWaveBStabilizationTest {
             userText = "I feel really sad and exhausted still",
             affectiveState = baseline.copy(valence = 22f, arousal = 28f, hurtScore = 10f)
         )
-        val arcsAfterEmpathy = EmotionalArcDirector.getActiveArcSnapshot()
+        val arcsAfterEmpathy = EmotionalArcDirector.getActiveArcsSnapshot()
         assertEquals(1, arcsAfterEmpathy.size)
         assertEquals("EMPATHY_SUPPORT", arcsAfterEmpathy.first().label)
         assertTrue(arcsAfterEmpathy.first().turnsSustained >= 2)
@@ -170,7 +170,7 @@ class JarvisWaveBStabilizationTest {
             userText = "Now I am stressed about tomorrow's deadline",
             affectiveState = baseline.copy(valence = 20f, arousal = 55f, hurtScore = 0f)
         )
-        assertTrue(EmotionalArcDirector.getActiveArcSnapshot().size <= 3)
+        assertTrue(EmotionalArcDirector.getActiveArcsSnapshot().size <= 3)
         assertTrue(EmotionalArcDirector.getActiveArcLabels().isNotEmpty())
 
         val syncJson = LivingVaultsSoulBridge.exportOneSoulSyncJson(context)

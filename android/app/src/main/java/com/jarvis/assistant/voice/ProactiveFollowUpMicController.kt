@@ -279,9 +279,11 @@ object ProactiveFollowUpMicController {
         onExpireOrCancelCallback = onExpireOrCancel
 
         val preemption = ensurePreemptionMonitor(appCtx)
-        preemption.start { reason ->
-            cancelAndReturnToStandby(appCtx, reason = "preempted:$reason")
-        }
+        preemption.start(
+            onPreempted = { reason ->
+                cancelAndReturnToStandby(appCtx, reason = "preempted:$reason")
+            }
+        )
 
         val overlayVisible = if (showOverlay) {
             ProactivePulseOverlayManager.show(

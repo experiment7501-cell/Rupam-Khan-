@@ -472,7 +472,7 @@ object ProactivePresenceEngine {
         val hasVerifiedActivity = baseHumanPhrase.isNotBlank() &&
             !baseHumanPhrase.contains("unknown", ignoreCase = true) &&
             evalCtx.contextTrigger != CompanionContextTrigger.EXTENDED_SILENCE &&
-            evalCtx.contextTrigger != CompanionContextTrigger.SCREEN_UNLOCK_IDLE
+            evalCtx.contextTrigger != CompanionContextTrigger.LIVE_5S_DEVICE_TEST
         val verifiedActivityTag = if (hasVerifiedActivity) "VERIFIED_SIGNAL" else "UNKNOWN"
         val antiHallucinationGuard =
             " [TRUTH_GROUNDING: VERIFIED_CURRENT_ACTIVITY=$verifiedActivityTag, LIVE_VISION_ACTIVE=$liveVisionActive. " +
