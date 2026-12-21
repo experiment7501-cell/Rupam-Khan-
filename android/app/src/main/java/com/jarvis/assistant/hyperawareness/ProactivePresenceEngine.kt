@@ -852,7 +852,6 @@ object ProactivePresenceEngine {
         QuietCoWorkingMode.clearForTesting()
         AmbientVibeOrchestrator.clearForTesting()
         SlangAndLoreEngine.clearForTesting()
-        AutonomousDaydreamWorker.clearForTesting()
         BackgroundSurvivalLocks.clearForTesting()
     }
 }

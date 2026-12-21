@@ -741,7 +741,18 @@ object InnerWorldEngine {
                     ProactivePresenceEngine.clearHttp429Backoff()
                     val root = runCatching { JSONObject(body) }.getOrNull() ?: return@use
                     val candidate = root.optJSONArray("candidates")?.optJSONObject(0)
-                    val extracted = ProactiveCompanionGeminiClient.extractTextFromGenerateContentBody(body)
+                    val parts = candidate?.optJSONObject("content")?.optJSONArray("parts")
+                    val extracted = parts?.let { arr ->
+                        buildString {
+                            for (i in 0 until arr.length()) {
+                                val t = arr.optJSONObject(i)?.optString("text").orEmpty()
+                                if (t.isNotBlank()) {
+                                    if (isNotEmpty()) append('\n')
+                                    append(t)
+                                }
+                            }
+                        }.trim().ifBlank { null }
+                    }
                     if (!extracted.isNullOrBlank()) {
                         return extracted to candidate
                     }

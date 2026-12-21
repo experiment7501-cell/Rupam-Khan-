@@ -275,10 +275,6 @@ class MainActivity : FragmentActivity() {
                             .scheduleDaily(applicationContext)
                     }
                     runCatching { JarvisAutoReplyService.ensureRunning(applicationContext) }
-                    runCatching {
-                        com.jarvis.assistant.hyperawareness.ProactiveCompanionWorker
-                            .schedulePeriodicHeartbeat(applicationContext)
-                    }
                 }
             }
         }

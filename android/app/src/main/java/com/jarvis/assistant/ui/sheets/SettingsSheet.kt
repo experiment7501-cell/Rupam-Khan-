@@ -447,7 +447,6 @@ fun SettingsSheet(
                                     mode = mode,
                                     fallbackLanguage = nextLegacyLang
                                 )
-                                com.jarvis.assistant.hyperawareness.ReactiveTimeMoodEngine.refreshNow()
                                 onUpdateSettings {
                                     it.copy(
                                         languageMode = mode,

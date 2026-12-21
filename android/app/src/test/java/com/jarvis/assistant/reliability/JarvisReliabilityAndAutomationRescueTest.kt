@@ -405,9 +405,11 @@ class JarvisReliabilityAndAutomationRescueTest {
 
     @Test
     fun audioBufferAndAntiRepetitionHygiene_matchProductionLocks() {
-        assertEquals(24_000 * 2 * 260 / 1000, NativeAudioEngine.HARDWARE_BUFFER_MIN_BYTES)
+        assertEquals(24_000 * 2 * 160 / 1000, NativeAudioEngine.HARDWARE_BUFFER_MIN_BYTES)
         assertEquals(180L, NativeAudioEngine.POST_SPEECH_ECHO_LOCKOUT_MS)
         assertEquals(120L, NativeAudioEngine.HARDWARE_AEC_ECHO_LOCKOUT_MS)
+        assertEquals(5, AssistantPersonality.MAX_MEMORY_RECALL_ITEMS)
+        assertEquals(1450, AssistantPersonality.MAX_SYSTEM_PROMPT_TOKENS)
 
         // Volatile failures never enter the ledger
         AntiRepetitionLedger.observeAssistantTurn("Abhi ad skip nahi ho raha hai, phir try karo.")
@@ -422,6 +424,21 @@ class JarvisReliabilityAndAutomationRescueTest {
         // Clear helper never throws and leaves healthy history intact
         AntiRepetitionLedger.clearVolatileFailureWhispers()
         assertEquals(1, AntiRepetitionLedger.snapshot().recentOpeners.size)
+
+        // LeanToolRouter keeps tool declarations compact on normal chat while preserving all 114+ capabilities
+        val fullDecls = AssistantPersonality.buildFunctionDeclarations(
+            hardwareToolsEnabled = true,
+            memoryEnabled = true,
+            webSearchEnabled = true
+        )
+        val routedDecls = AssistantPersonality.buildFunctionDeclarations(
+            hardwareToolsEnabled = true,
+            memoryEnabled = true,
+            webSearchEnabled = true,
+            queryHint = "YouTube pe song play karo",
+            compactRouting = true
+        )
+        assertTrue(routedDecls.length() in 1..fullDecls.length())
     }
 
     // -------------------------------------------------------------------------

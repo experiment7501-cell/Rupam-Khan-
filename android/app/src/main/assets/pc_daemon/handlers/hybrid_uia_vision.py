@@ -63,7 +63,10 @@ def _find_uia_node_in_list(nodes: Any, needle_lower: str) -> Any:
 
 
 def handle_uia_inspect_accessibility_tree(ctx: ExecutionContext, args: Dict[str, Any]) -> ExecutionResult:
-    title, flagged = sanitize_untrusted_text(ctx.get_foreground_window_title())
+    cache = getattr(ctx, "active_window_cache", None)
+    cached_snap = cache.get() if cache is not None else None
+    raw_title = (getattr(cached_snap, "window_title", "") or "") or ctx.get_foreground_window_title()
+    title, flagged = sanitize_untrusted_text(raw_title)
     windows = ctx.list_windows_os()
     controls: List[Dict[str, Any]] = []
     uia_engine = getattr(ctx, "uia_engine", None)
@@ -141,8 +144,9 @@ def handle_uia_click_element_by_name(ctx: ExecutionContext, args: Dict[str, Any]
             if target_node is None:
                 return ExecutionResult(
                     ok=False,
-                    message=f"UIA element '{label}' was not found in the active window.",
+                    message=f"UIA element '{label}' was not found in the active window — use cropped active-window fallback.",
                     error="UIA_NOT_FOUND",
+                    data={"label": label, "fallbackMode": "ACTIVE_WINDOW_CROP", "maxRetries": 2},
                 )
             res = uia_engine.execute_semantic_action(
                 target_hwnd=target_hwnd,

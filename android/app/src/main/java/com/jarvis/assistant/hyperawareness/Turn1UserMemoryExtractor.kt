@@ -4,20 +4,11 @@ import android.content.Context
 import com.jarvis.assistant.data.JarvisSettings
 import com.jarvis.assistant.data.JarvisVaultDatabase
 import com.jarvis.assistant.data.MemoryCategory
-import com.jarvis.assistant.voice.GeminiModelResolver
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONArray
-import org.json.JSONObject
 import java.util.Locale
-import java.util.concurrent.TimeUnit
 
 data class ExtractedUserFact(
     val key: String,
@@ -43,17 +34,10 @@ data class ExtractedUserFact(
 object Turn1UserMemoryExtractor {
 
     private val writeMutex = Mutex()
-    private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
-    private const val DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com"
-
-    private val httpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(8, TimeUnit.SECONDS)
-            .writeTimeout(5, TimeUnit.SECONDS)
-            .callTimeout(10, TimeUnit.SECONDS)
-            .build()
-    }
+    private val FILLER_OR_ERROR_REGEX = Regex(
+        "\\b(?:http\\s*[45]\\d\\d|timeout|quota|error|exception|failed|pc_offline|needs_user_tap|what\\s+is|who\\s+is|why\\s+|how\\s+|kya\\s+|kyun\\s+|kaise\\s+)\\b",
+        RegexOption.IGNORE_CASE
+    )
 
     private val SECRET_PATTERNS = listOf(
         Regex("\\bAIza[0-9A-Za-z_\\-]{20,}\\b"),
@@ -132,7 +116,9 @@ object Turn1UserMemoryExtractor {
      */
     fun extractDeterministicFacts(rawUserText: String): List<ExtractedUserFact> {
         val clean = scrubSensitiveContent(rawUserText) ?: return emptyList()
-        if (clean.length < 5 || isTransientCommand(clean)) return emptyList()
+        if (clean.length < 5 || isTransientCommand(clean) || clean.endsWith("?") || FILLER_OR_ERROR_REGEX.containsMatchIn(clean)) {
+            return emptyList()
+        }
         val results = mutableListOf<ExtractedUserFact>()
 
         for (rx in NAME_PATTERNS) {
@@ -239,8 +225,11 @@ object Turn1UserMemoryExtractor {
             for (fact in facts) {
                 val safeContent = scrubSensitiveContent(fact.content) ?: continue
                 val existing = runCatching { vault.getAllMemories() }.getOrDefault(emptyList())
+                val normNew = safeContent.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9\\s]"), "").trim()
                 val priorMatch = existing.firstOrNull { mem ->
+                    val normOld = mem.fact.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9\\s]"), "").trim()
                     mem.id == "turn1_${fact.key}" ||
+                        normOld == normNew ||
                         (fact.key == "user_name" && mem.fact.startsWith("User's name is ", ignoreCase = true)) ||
                         (fact.key == "user_city" && mem.fact.startsWith("User lives in", ignoreCase = true)) ||
                         (fact.key == "user_work_study" && mem.fact.startsWith("User works/studies:", ignoreCase = true))
@@ -253,7 +242,7 @@ object Turn1UserMemoryExtractor {
                     fact = safeContent,
                     category = fact.category,
                     id = id,
-                    confidence = if (fact.source == "llm") 0.90f else 0.88f,
+                    confidence = 0.88f,
                     importance = if (fact.key == "user_name" || fact.key == "user_city") 5 else 4
                 )
                 savedCount++
@@ -263,112 +252,6 @@ object Turn1UserMemoryExtractor {
             onMemoryUpdated?.invoke()
         }
         savedCount
-    }
-
-    private suspend fun extractViaGeminiModels(
-        appCtx: Context,
-        cleanText: String,
-        rawApiKey: String
-    ): List<ExtractedUserFact> {
-        val cleanKey = JarvisSettings.sanitizeGeminiApiKey(rawApiKey)
-        if (!JarvisSettings.isValidGeminiApiKeyFormat(cleanKey)) return emptyList()
-
-        // Try Background Utility model first to protect Chat quota, then fall back to Chat model
-        val bgModels = runCatching { GeminiModelResolver.resolveBackgroundModels(appCtx, cleanKey) }.getOrDefault(emptyList())
-        val chatModels = runCatching { GeminiModelResolver.resolveChatModels(appCtx, cleanKey) }.getOrDefault(emptyList())
-        val candidates = (bgModels.take(1) + chatModels.take(1)).distinct()
-        if (candidates.isEmpty()) return emptyList()
-
-        val prompt = """
-            Extract ONLY high-confidence explicit personal facts stated by the user (name, city/hometown, work/study, explicit likes/dislikes).
-            Ignore transient commands, questions, jokes, OTPs, passwords, PINs, card numbers, or API keys.
-            Return ONLY JSON array: [{"key":"user_name|user_city|user_work_study|user_like_slug|user_dislike_slug","content":"concise English fact","category":"PREFERENCE|HABIT|GOAL"}]
-            Return [] if no explicit personal fact exists.
-            User message: $cleanText
-        """.trimIndent()
-
-        val body = JSONObject().apply {
-            put(
-                "contents",
-                JSONArray().put(
-                    JSONObject().apply {
-                        put("role", "user")
-                        put("parts", JSONArray().put(JSONObject().put("text", prompt)))
-                    }
-                )
-            )
-            put(
-                "generationConfig",
-                JSONObject().apply {
-                    put("temperature", 0.1)
-                    put("maxOutputTokens", 180)
-                    put("responseMimeType", "application/json")
-                }
-            )
-        }.toString()
-
-        val client = GeminiModelResolver.httpClientOverrideForTesting ?: httpClient
-        val base = (GeminiModelResolver.baseUrlOverrideForTesting ?: DEFAULT_GEMINI_BASE_URL).trimEnd('/')
-
-        for (modelId in candidates) {
-            val cleanModel = modelId.removePrefix("models/").trim()
-            if (cleanModel.isEmpty()) continue
-            val req = Request.Builder()
-                .url("$base/v1beta/models/$cleanModel:generateContent")
-                .header("x-goog-api-key", cleanKey)
-                .post(body.toRequestBody(JSON_MEDIA))
-                .build()
-            val respText = try {
-                client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) {
-                        if (resp.code == 429 || resp.code == 403 || resp.code == 404) return@use null
-                        return@use null
-                    }
-                    resp.body?.string()
-                }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (_: Exception) {
-                null
-            } ?: continue
-
-            val parsed = parseModelFactsJson(respText)
-            if (parsed.isNotEmpty()) return parsed
-            // Valid empty array response means no personal fact was present; skip burning fallback quota
-            if (respText.contains("[]")) return emptyList()
-        }
-        return emptyList()
-    }
-
-    private fun parseModelFactsJson(envelopeJson: String): List<ExtractedUserFact> {
-        val text = runCatching {
-            val root = JSONObject(envelopeJson)
-            root.optJSONArray("candidates")
-                ?.optJSONObject(0)
-                ?.optJSONObject("content")
-                ?.optJSONArray("parts")
-                ?.optJSONObject(0)
-                ?.optString("text", "")
-                .orEmpty()
-                .trim()
-        }.getOrDefault("")
-        if (text.isEmpty() || text == "[]") return emptyList()
-        val arr = runCatching { JSONArray(text) }.getOrNull() ?: return emptyList()
-        val out = mutableListOf<ExtractedUserFact>()
-        for (i in 0 until arr.length()) {
-            val obj = arr.optJSONObject(i) ?: continue
-            val key = obj.optString("key", "").trim().lowercase(Locale.ROOT)
-            val content = scrubSensitiveContent(obj.optString("content", "")) ?: continue
-            if (key.isBlank() || content.length < 4) continue
-            val cat = when (obj.optString("category", "PREFERENCES").uppercase(Locale.ROOT)) {
-                "HABIT", "HABITS_ROUTINES" -> MemoryCategory.HABITS_ROUTINES
-                "USER_PROFILE", "PROFILE", "WORK", "GOAL" -> MemoryCategory.USER_PROFILE
-                "FACT", "FACTS" -> MemoryCategory.FACTS
-                else -> MemoryCategory.PREFERENCES
-            }
-            out.add(ExtractedUserFact(key = key, content = content, category = cat, source = "llm"))
-        }
-        return out.distinctBy { it.key }
     }
 
     private fun slugify(raw: String): String {

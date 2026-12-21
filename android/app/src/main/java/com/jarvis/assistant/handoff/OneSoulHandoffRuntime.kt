@@ -2,9 +2,6 @@ package com.jarvis.assistant.handoff
 
 import android.content.Context
 import com.jarvis.assistant.automation.PendingTierCConfirmation
-import com.jarvis.assistant.hyperawareness.AdaptiveHabitAndTasteEngine
-import com.jarvis.assistant.hyperawareness.AffectiveNeuroEngine
-import com.jarvis.assistant.hyperawareness.EmotionalArcDirector
 import com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics
 import com.jarvis.assistant.hyperawareness.LanguageSoulEngine
 import com.jarvis.assistant.hyperawareness.Layer7ShieldContext
@@ -531,73 +528,12 @@ class OneSoulHandoffRuntime private constructor(private val appContext: Context)
                 true
             }
             OneSoulWireTypes.RITUAL_FRICTION_SKIP -> {
-                val ritualId = envelope.optString("ritual_id", "").trim()
-                val elapsedMs = (envelope.optDouble("elapsed_sec", 0.0) * 1000.0).toLong().coerceAtLeast(0L)
-                if (ritualId.isNotEmpty()) {
-                    runCatching {
-                        AdaptiveHabitAndTasteEngine.recordRitualSkipOrStop(
-                            context = appContext,
-                            ritualId = ritualId,
-                            playbackDurationMs = elapsedMs,
-                            exceptionTag = envelope.optString("reason", "PC_FRICTION_SKIP"),
-                            nowMs = clockMs()
-                        )
-                    }
-                    JarvisPipelineDiagnostics.updateLastTurn {
-                        it.copy(ritualPcFrictionSkips = it.ritualPcFrictionSkips + 1L)
-                    }
+                JarvisPipelineDiagnostics.updateLastTurn {
+                    it.copy(ritualPcFrictionSkips = it.ritualPcFrictionSkips + 1L)
                 }
                 true
             }
             OneSoulWireTypes.PC_PATTERN_SIGNAL -> {
-                val sig = envelope.optString("pattern_signature", "").trim()
-                val category = envelope.optString("category", "WORKFLOW").trim()
-                val summary = envelope.optString("summary", "").trim()
-                if (sig.isNotEmpty() && summary.isNotEmpty()) {
-                    val rec = runCatching {
-                        AdaptiveHabitAndTasteEngine.observeCandidatePattern(
-                            context = appContext,
-                            patternSignature = sig,
-                            category = category,
-                            summary = summary,
-                            nowMs = clockMs()
-                        )
-                    }.getOrNull()
-                    if (rec != null) {
-                        val proposal = runCatching {
-                            AdaptiveHabitAndTasteEngine.evaluatePatternProposal(
-                                context = appContext,
-                                nowMs = clockMs(),
-                                shieldContext = Layer7ShieldContext()
-                            )
-                        }.getOrNull()
-                        if (proposal != null && proposal.shouldPropose && proposal.pattern != null) {
-                            val now = clockMs()
-                            publishState {
-                                it.copy(
-                                    lastPatternProposalSummary = proposal.spokenProposal,
-                                    activePatternProposalId = proposal.pattern.patternId,
-                                    activePatternProposalExpiresMs = now + PATTERN_PROPOSAL_TTL_MS
-                                )
-                            }
-                            JarvisPipelineDiagnostics.updateLastTurn {
-                                it.copy(pcPatternProposalsQueued = it.pcPatternProposalsQueued + 1L)
-                            }
-                            proactiveArbiter.submit(
-                                ProactiveAnnouncement(
-                                    id = "pat_${proposal.pattern.patternId}",
-                                    priority = ProactiveEventPriority.PATTERN_PROPOSAL,
-                                    spokenText = proposal.spokenProposal,
-                                    createdAtMs = now,
-                                    expiresAtMs = now + PATTERN_PROPOSAL_TTL_MS,
-                                    openFollowUpMic = true,
-                                    metadataKind = "pattern_proposal",
-                                    patternId = proposal.pattern.patternId
-                                )
-                            )
-                        }
-                    }
-                }
                 true
             }
             OneSoulWireTypes.SKY_TASK_WATCHER_EVENT -> {
@@ -780,32 +716,7 @@ class OneSoulHandoffRuntime private constructor(private val appContext: Context)
         envelope.optJSONObject("living_vaults")?.let { vaults ->
             runCatching { LivingVaultsSoulBridge.importOneSoulSyncJson(appContext, vaults) }
         }
-        val mood = envelope.optString("current_mood", "").trim()
-        if (mood.isNotEmpty()) {
-            val lowMood = mood.lowercase()
-            val valenceDelta = when {
-                lowMood.contains("happy") || lowMood.contains("warm") || lowMood.contains("excited") -> 0.06f
-                lowMood.contains("sad") || lowMood.contains("hurt") || lowMood.contains("stressed") -> -0.05f
-                else -> 0.0f
-            }
-            val arousalDelta = when {
-                lowMood.contains("excited") || lowMood.contains("urgent") -> 0.06f
-                lowMood.contains("calm") || lowMood.contains("tired") || lowMood.contains("sad") -> -0.04f
-                else -> 0.0f
-            }
-            runCatching {
-                EmotionalArcDirector.ingestInternalEmotionSignal(
-                    userEmotion = null,
-                    modelEmotion = mood,
-                    nowMs = clockMs()
-                )
-            }
-            if (valenceDelta != 0f || arousalDelta != 0f) {
-                runCatching {
-                    AffectiveNeuroEngine.applyMoodContagionNudgeSync(appContext, valenceDelta, arousalDelta, clockMs())
-                }
-            }
-        }
+        // Synthetic mood contagion & neurochemistry nudges purged for ultra-light runtime.
 
         // Merge recent turns using Wave 4.5 LiveTranscriptSanitizer & turn_id dedup
         val turnsArr = envelope.optJSONArray("recent_turns")
@@ -898,9 +809,6 @@ class OneSoulHandoffRuntime private constructor(private val appContext: Context)
         if (pcPending == null && localPending == null) {
             val patId = _state.value.activePatternProposalId
             if (patId.isNotEmpty() && now < _state.value.activePatternProposalExpiresMs) {
-                runCatching {
-                    AdaptiveHabitAndTasteEngine.handlePatternProposalResponse(appContext, patId, approved, now)
-                }
                 publishState {
                     it.copy(activePatternProposalId = "", activePatternProposalExpiresMs = 0L)
                 }

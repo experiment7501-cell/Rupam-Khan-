@@ -1111,9 +1111,15 @@ class NativeAudioEngine(private val appContext: Context) {
             PLAYBACK_SAMPLE_RATE,
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(4800)
+        ).coerceAtLeast(3_840)
 
-        val playbackBufferBytes = maxOf(minPlayBuf * 3, HARDWARE_BUFFER_MIN_BYTES)
+        val useSafeFallback = lowLatencyFallbackActive.get()
+        // Drop hidden minPlayBuf * 3 latency bloat; promote to 3x ONLY after a low-latency init failure/underrun fallback.
+        val playbackBufferBytes = if (useSafeFallback) {
+            maxOf(minPlayBuf * 3, HARDWARE_BUFFER_MIN_BYTES)
+        } else {
+            maxOf(minPlayBuf * 2, HARDWARE_BUFFER_MIN_BYTES)
+        }
         val attrs = AudioAttributes.Builder()
             .setUsage(routeProfile.playbackUsage)
             .setContentType(routeProfile.playbackContentType)
@@ -1125,25 +1131,44 @@ class NativeAudioEngine(private val appContext: Context) {
             .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
             .build()
 
-        val trackBuilder = AudioTrack.Builder()
-            .setAudioAttributes(attrs)
-            .setAudioFormat(format)
-            .setBufferSizeInBytes(playbackBufferBytes)
-            .setTransferMode(AudioTrack.MODE_STREAM)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            trackBuilder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_NONE)
+        fun buildTrack(perfMode: Int, bufBytes: Int): AudioTrack? {
+            val builder = AudioTrack.Builder()
+                .setAudioAttributes(attrs)
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(bufBytes)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                builder.setPerformanceMode(perfMode)
+            }
+            return try {
+                builder.build().also { track ->
+                    if (track.state == AudioTrack.STATE_INITIALIZED) {
+                        track.play()
+                    }
+                }
+            } catch (e: Exception) {
+                JarvisPipelineDiagnostics.recordError("NativeAudioEngine", "AudioTrack build failed (mode=$perfMode)", e)
+                null
+            }
         }
 
-        return try {
-            trackBuilder.build().also { track ->
-                if (track.state == AudioTrack.STATE_INITIALIZED) {
-                    track.play()
-                }
-            }
-        } catch (e: Exception) {
-            JarvisPipelineDiagnostics.recordError("NativeAudioEngine", "AudioTrack build failed", e)
-            null
+        val preferredMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !useSafeFallback) {
+            AudioTrack.PERFORMANCE_MODE_LOW_LATENCY
+        } else {
+            AudioTrack.PERFORMANCE_MODE_NONE
         }
+        val primary = buildTrack(preferredMode, playbackBufferBytes)
+        if (primary != null && primary.state == AudioTrack.STATE_INITIALIZED) {
+            return primary
+        }
+        runCatching { primary?.release() }
+
+        // Safe automatic fallback for OEM HALs that reject PERFORMANCE_MODE_LOW_LATENCY.
+        lowLatencyFallbackActive.set(true)
+        return buildTrack(
+            AudioTrack.PERFORMANCE_MODE_NONE,
+            maxOf(minPlayBuf * 3, HARDWARE_BUFFER_MIN_BYTES)
+        )
     }
 
     private fun enterHardwareCallAecMode(isHeadset: Boolean) {
@@ -1385,25 +1410,26 @@ class NativeAudioEngine(private val appContext: Context) {
         const val CAPTURE_CHUNK_BYTES = 640
         /** >= 512 KB bounded circular ring buffer (~10.9s @ 24kHz 16-bit mono). */
         const val RING_BUFFER_CAPACITY_BYTES = PcmRingBuffer.DEFAULT_CAPACITY_BYTES
-        /** 60ms @ 24kHz 16-bit mono jitter pre-roll cushion (2880 bytes). */
+        /** 60ms @ 24kHz 16-bit mono jitter pre-roll cushion (2880 bytes) preserving protected Hotfix lock. */
         const val PRE_ROLL_TARGET_BYTES = 2_880
-        private const val PRE_ROLL_MAX_WAIT_MS = 85L
+        private const val PRE_ROLL_MAX_WAIT_MS = 55L
         const val MUSIC_ACTIVE_SAMPLE_INTERVAL_MS = 200L
         const val MEDIA_COEXIST_MUSIC_ONSET_FLOOR_RMS = 0.16f
-        /** Minimum 260ms hardware AudioTrack buffer @ 24kHz 16-bit mono (12480 bytes, >= 160ms). */
-        const val HARDWARE_BUFFER_MIN_BYTES = 24_000 * 2 * 260 / 1000
+        /** Minimum 160ms hardware AudioTrack buffer @ 24kHz 16-bit mono (7680 bytes). */
+        const val HARDWARE_BUFFER_MIN_BYTES = 24_000 * 2 * 160 / 1000
         private const val PLAYBACK_WRITE_CHUNK_BYTES = 1_920 // 40ms @ 24kHz mono
         private const val PLAYBACK_LOCK_SLICE_BYTES = 960 // 20ms @ 24kHz mono
         const val PREROLL_16K_200MS_BYTES = 6_400 // 200ms @ 16kHz mono PCM16
         const val PREROLL_16K_300MS_BYTES = 9_600 // retained alias for binary compatibility
         const val PREROLL_200MS_MAX_FRAMES = 10 // 10 x 20ms frames
-        const val SPEECH_HANGOVER_MS = 360L // 300-450ms post-speech hangover before re-closing gate
+        const val SPEECH_HANGOVER_MS = 340L
         const val DRAIN_CEILING_MARGIN_MS = MonotonicFrameDrainTracker.DEFAULT_DRAIN_CEILING_MARGIN_MS
 
         /** Hardware AEC echo tail lockout (`120ms`, within 110–150ms range). */
         const val HARDWARE_AEC_ECHO_LOCKOUT_MS = 120L
-        /** Software fallback echo tail cap (`<= 180ms`). */
+        /** Software fallback echo tail cap (`180ms`, matching V6 echo-lockout guard). */
         const val POST_SPEECH_ECHO_LOCKOUT_MS = 180L
+        private val lowLatencyFallbackActive = java.util.concurrent.atomic.AtomicBoolean(false)
         const val SPEAKER_ECHO_TAIL_BARGE_THRESHOLD = 0.22f
         const val SPEAKER_LOUDNESS_GAIN_MB = 750
         const val SPEAKING_FOCUS_RELEASE_DELAY_MS = 250L

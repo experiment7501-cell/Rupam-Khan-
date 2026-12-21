@@ -945,9 +945,12 @@ class JarvisPcDaemonServer:
             on_event_emit=self._on_wave5_event_or_outbox_sync,
         )
         self.ritual_bridge.set_event_emitter(self._on_wave5_event_or_outbox_sync)
+        from sky.active_window_cache import ActiveWindowContextCache
+        self.active_window_cache = ActiveWindowContextCache(ttl_ms=1_500)
+        self.exec_ctx.active_window_cache = self.active_window_cache
         self.activity_sensor.set_callbacks(
             on_snapshot_emit=self._on_wave5_push_event_sync,
-            on_sustained_app=lambda app, title, dur: self.ritual_bridge.observe_app_session(app, title, dur),
+            on_sustained_app=None,
         )
         self.task_watcher: DebouncedTaskWatcher = task_watcher or DebouncedTaskWatcher(
             firewall=self.privacy_firewall,

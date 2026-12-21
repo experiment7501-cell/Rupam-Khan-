@@ -263,31 +263,14 @@ class JarvisFullAppForensicAuditTest {
 
     @Test
     fun audit05_humanFeelingTranslatorAndBackchannelSafetyGate_remainIntactAndBounded() {
-        val metaWhisper = UnifiedJarvisSoulProvider.HumanFeelingTranslator.buildCompactMidCallLiveWhisper(
-            bioClockPhase = BioClockPhase.LATE_NIGHT_SOFT,
-            dominantDrive = DominantInternalDrive.WARM_COMPANION,
-            vocalCue = "[sigh] soft unhurried breath *warm*",
-            metaProjectCue = "This is our own app — talk proudly as your real self.",
-            opinionHint = "I genuinely prefer rainy chai over loud parties.",
-            parkedThreadHint = "how the physics test went"
+        val soulPrompt = UnifiedJarvisSoulProvider.buildUnifiedSoulPromptSection(
+            UnifiedSoulStatePayload(
+                userName = "Rupam",
+                surface = JarvisBrainSurface.LIVE_VOICE
+            )
         )
-        assertTrue(metaWhisper.isNotBlank())
-        assertFalse("Stage bracket tags must never leak", metaWhisper.contains("["))
-        assertFalse("Asterisk stage tags must never leak", metaWhisper.contains("*"))
-        assertTrue(
-            "Mid-call whisper must stay strictly <= 25 words (was ${metaWhisper.split(' ').size})",
-            metaWhisper.split(" ").size <= 25
-        )
-        assertTrue(metaWhisper.contains("Self-project", ignoreCase = true))
-
-        val parkedWhisper = UnifiedJarvisSoulProvider.HumanFeelingTranslator.buildCompactMidCallLiveWhisper(
-            bioClockPhase = BioClockPhase.SHARP_DAY,
-            dominantDrive = DominantInternalDrive.NONE,
-            vocalCue = "warm natural smile",
-            parkedThreadHint = "your evening gym plan"
-        )
-        assertTrue(parkedWhisper.contains("evening gym plan", ignoreCase = true))
-        assertTrue(parkedWhisper.split(" ").size <= 25)
+        assertTrue(soulPrompt.contains("ANTI-YES-MAN"))
+        assertFalse(soulPrompt.contains("How may I assist you", ignoreCase = true))
 
         // Verify Live Active-Listening Backchannel Safety Gate (#24)
         NativeVocalMicroExpressionDirector.clearForTesting()

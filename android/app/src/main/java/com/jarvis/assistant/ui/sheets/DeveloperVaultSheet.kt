@@ -456,15 +456,7 @@ fun DeveloperVaultSheet(
             }
         }
 
-        item(key = "dev_vault_dry_run_card") {
-            Phase4DeviceDryRunSimulatorCard(
-                simResults = phase4SimResults,
-                live5sCountdownSec = live5sTestCountdownSec,
-                onRunAllScenarios = onRunAllPhase4DryRunScenarios,
-                onRunScenario = onRunPhase4DryRunScenario,
-                onTriggerLive5sCompanionTest = onTriggerLive5sCompanionTest
-            )
-        }
+        // Purged synthetic Phase4 dry-run simulator card.
 
         // =====================================================================
         // V5.5 PC AUTOMATION AUDIT TRAIL & KILL-SWITCH LAB
@@ -1217,12 +1209,8 @@ fun DeveloperVaultSheet(
                         "Flush=${lastTurnDiagnostics.turnEpochFlushCount} · StaleDrop=${lastTurnDiagnostics.stalePcmDroppedCount} · SelfBlocked=${lastTurnDiagnostics.selfBargeInBlockedCount} · Duck=${if (lastTurnDiagnostics.speechGatedDuckActive) "ON" else "OFF"}"
                     )
                     DevTelemetryLine(
-                        "Whispers",
-                        "Delivered=${lastTurnDiagnostics.whisperDeliveredCount} · Rejected=${lastTurnDiagnostics.whisperRejectedCount}"
-                    )
-                    DevTelemetryLine(
                         "Live Parity",
-                        "Lang=${lastTurnDiagnostics.liveLanguageSwitchCount} · Neuro=${lastTurnDiagnostics.liveNeuroTurnUpdates} · L7=${lastTurnDiagnostics.layer7OnlineExtractionCalls} · Mem=${lastTurnDiagnostics.liveMemoryLearnedCount} · Vault=${lastTurnDiagnostics.liveVaultSyncCount}"
+                        "Lang=${lastTurnDiagnostics.liveLanguageSwitchCount} · L7=${lastTurnDiagnostics.layer7OnlineExtractionCalls} · Mem=${lastTurnDiagnostics.liveMemoryLearnedCount} · Vault=${lastTurnDiagnostics.liveVaultSyncCount}"
                     )
                     val wave6TickDisplay = formatWave6TickLabel(lastTurnDiagnostics.wave6SchedulerLastTickMs)
                     DevTelemetryLine(
@@ -1458,35 +1446,7 @@ fun DeveloperVaultSheet(
             }
         }
 
-        item(key = "dev_vault_bond_card") {
-            Phase4DeviceBondStatusCard(
-                bondState = bondState,
-                socialReceptivityScore = config.socialReceptivityScore,
-                onResetBond = onResetCompanionBond
-            )
-        }
-
-        item(key = "dev_vault_v3_neuro_card") {
-            Phase4DeviceV3NeurochemistryCard(
-                affectiveState = affectiveState,
-                acousticMood = acousticMood,
-                bioClockPhase = com.jarvis.assistant.hyperawareness.JarvisBioClock.currentPhase(),
-                unresolvedImprintCount = unresolvedImprintCount,
-                onResetEmotionState = onResetEmotionState
-            )
-        }
-
-        item(key = "dev_vault_v45_summary_card") {
-            Phase4DeviceV45SentientSummaryCard(summary = v45Summary)
-        }
-
-        item(key = "dev_vault_arbitrator_card") {
-            Phase4DeviceArbitratorTelemetryCard(
-                arbitratorState = arbitratorState,
-                voiceAwareness = voiceAwareness,
-                hardwareStatus = acousticHardwareStatus
-            )
-        }
+        // Purged synthetic Bond, Neurochemistry, V4.5 Sentient, and Arbitrator telemetry cards.
 
         item(key = "comm_sensor_fusion_device_card") {
             Column(
@@ -1516,72 +1476,8 @@ fun DeveloperVaultSheet(
             }
         }
 
-        item(key = "comm_proactive_alarm_device_card") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .claySurface(palette, cornerRadius = 22.dp, elevationDp = 3.dp)
-                    .padding(14.dp)
-                    .testTag("comm_proactive_alarm_device_card"),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Icons.Filled.Security, null, tint = palette.terracottaAccentText, modifier = Modifier.size(18.dp))
-                    Text(
-                        text = "Proactive Voice Alarm & Doze Engine",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = palette.ink
-                    )
-                }
-                Text(
-                    text = "Exact alarm scheduling active · Reliable on-time delivery even in deep sleep",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.inkMuted
-                )
-            }
-        }
-
-        // =====================================================================
-        // (a) ENGINE SHIELDS
-        // =====================================================================
-        item(key = "dev_vault_shields_label") {
-            ClaySectionLabel(text = "ENGINE SHIELDS")
-        }
-
-        item(key = "dev_vault_live_hyperawareness_card") {
-            Phase4RulesHyperAwarenessCard(
-                config = config,
-                onToggleHyperAwareness = { enabled ->
-                    onUpdatePhase4Settings(null, null, null, enabled, null, null)
-                },
-                onToggleThinkingPause = { enabled ->
-                    onUpdatePhase4Settings(null, null, null, null, enabled, null)
-                },
-                onToggleAntiSelfEcho = { enabled ->
-                    onUpdatePhase4Settings(null, null, null, null, null, enabled)
-                }
-            )
-        }
-
-        item(key = "dev_vault_companion_brain_card") {
-            Phase4RulesCompanionBrainCard(
-                config = config,
-                episodicMemoryCount = episodicMemoryCount,
-                onSelectCompanionMode = { mode ->
-                    onUpdatePhase4Settings(mode, null, null, null, null, null)
-                },
-                onTogglePublicSpeakerGuard = { enabled ->
-                    onUpdatePhase4Settings(null, enabled, null, null, null, null)
-                },
-                onSelectIdleWindowMinutes = { mins ->
-                    onUpdatePhase4Settings(null, null, mins, null, null, null)
-                },
-                onOpenUnifiedEpisodicMemoryBank = onOpenUnifiedEpisodicMemoryBank
-            )
-        }
+        // Purged proactive alarm, hyperawareness & companion brain synthetic cards.
+        // ENGINE SHIELDS section continues directly with core operational settings.
 
         item(key = "comm_debounce_pacing_card") {
             Column(

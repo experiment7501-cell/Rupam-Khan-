@@ -1,7 +1,6 @@
 package com.jarvis.assistant.voice
 
 import androidx.annotation.Keep
-import com.jarvis.assistant.hyperawareness.AffectiveNeuroEngine
 import java.util.Locale
 import kotlin.math.abs
 
@@ -75,7 +74,7 @@ object VoiceActivityProjectionEngine {
         partialTranscript: String,
         silenceDurationMs: Long,
         utteranceDurationMs: Long,
-        hurtScore: Float = AffectiveNeuroEngine.currentState.hurtScore,
+        hurtScore: Float = 0f,
         acousticStressDetected: Boolean = false
     ): VapTurnDecision {
         val clean = partialTranscript.trim()

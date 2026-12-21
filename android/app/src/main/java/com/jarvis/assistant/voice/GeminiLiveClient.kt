@@ -533,22 +533,11 @@ class GeminiLiveClient(
     }
 
     /**
-     * Strict `!isModelSpeaking` turn-boundary whisper gate:
-     * Never injects context notes mid-utterance while Gemini is speaking; queues safely
-     * and dispatches immediately on `turnComplete`.
+     * Mid-call synthetic turn-boundary whispers are permanently purged to eliminate
+     * extra `clientContent` turns, latency creep, and WS-1007 disconnects.
      */
-    fun sendTurnBoundaryWhisper(statusNote: String): Boolean {
-        val clean = statusNote.trim()
-        if (clean.isEmpty() || !setupComplete.get() || intentionallyClosed.get() || whispersDisabledForSession.get()) {
-            return false
-        }
-        if (currentlyInSpeakingState.get()) {
-            if (pendingTurnBoundaryWhispers.size < 4) {
-                pendingTurnBoundaryWhispers.offer(clean)
-            }
-            return true
-        }
-        return sendSystemStatusUpdate(clean)
+    fun sendTurnBoundaryWhisper(@Suppress("UNUSED_PARAMETER") statusNote: String): Boolean {
+        return false
     }
 
     fun notifyLocalBargeInInterrupt() {
@@ -570,11 +559,7 @@ class GeminiLiveClient(
         return queued
     }
 
-    private fun flushPendingTurnBoundaryWhispers() {
-        if (currentlyInSpeakingState.get() || whispersDisabledForSession.get() || !setupComplete.get() || intentionallyClosed.get()) return
-        val latest = generateSequence { pendingTurnBoundaryWhispers.poll() }.lastOrNull() ?: return
-        sendSystemStatusUpdate(latest)
-    }
+    // Turn-boundary whisper flush permanently purged.
 
     private fun triggerPreemptiveGoAwayReconnect() {
         if (intentionallyClosed.get()) return
@@ -1522,8 +1507,6 @@ class GeminiLiveClient(
                 callbacks.onStateChanged(LiveConnectionState.LISTENING)
                 if (wasPoisonedNoAudio) {
                     triggerPoisonedSessionRecovery("POISONED_CTRL_TOKEN_NO_AUDIO", isSilentTurn = false)
-                } else {
-                    flushPendingTurnBoundaryWhispers()
                 }
             }
         }

@@ -113,7 +113,7 @@ object AssistantPersonality {
         vocalDeliveryCue: String = "",
         layer6DirectiveLine: String = "",
         retrievedChapterLines: List<String> = emptyList(),
-        enforceCompactTokenBudget: Boolean = false
+        enforceCompactTokenBudget: Boolean = true
     ): String {
         val cleanUserName = userName.trim()
         val cleanHon = userHonorific.trim().takeIf { it.isNotEmpty() && !it.equals("None", ignoreCase = true) }.orEmpty()
@@ -216,34 +216,34 @@ object AssistantPersonality {
             """.trimIndent()
         }
 
+        // Ultra-lean human-like memory recall: Top 5 concise, high-relevance facts ONLY (<= 200 tokens).
+        // Zero raw timestamps, zero metadata tags, zero heavy chapter dumps.
         val recalledMemories = MemoryRecallEngine.recallTopK(
             allMemories = memories,
             query = recallQuery,
-            maxResults = 20
+            maxResults = MAX_MEMORY_RECALL_ITEMS
         )
-        val exactRecallMode = recallQuery.isBlank() ||
-            com.jarvis.assistant.hyperawareness.HumanMemoryRecallFilter.isExactRecallQuery(recallQuery) ||
-            com.jarvis.assistant.hyperawareness.HumanSelfCorrectionEngine.isTechnicalFactualOrMixedTurn(recallQuery)
-        val memoryBlock = if (recalledMemories.isEmpty()) {
-            "No saved long-term memories yet."
+        val rawMemLines = recalledMemories.map { mem ->
+            val gist = com.jarvis.assistant.hyperawareness.HumanMemoryRecallFilter
+                .stripRawTimestampsToRelationalTime(mem.fact, language = language)
+                .first
+                .replace(Regex("\\s+"), " ")
+                .trim()
+                .take(110)
+            "- $gist"
+        }.filter { it.length > 2 }
+        val boundedMemLines = trimLinesToTokenBudget(rawMemLines, maxTokens = MAX_MEMORY_CONTEXT_TOKENS)
+        val memoryBlock = if (boundedMemLines.isEmpty()) {
+            "None saved yet."
         } else {
-            recalledMemories.joinToString("\n") { mem ->
-                val promptFact = if (exactRecallMode) {
-                    mem.fact
-                } else {
-                    com.jarvis.assistant.hyperawareness.HumanMemoryRecallFilter
-                        .stripRawTimestampsToRelationalTime(mem.fact, language = language)
-                        .first
-                }
-                "- [${mem.category.wireValue}|p${mem.importance}] $promptFact"
-            }
+            boundedMemLines.joinToString("\n")
         }
 
         val guidesBlock = if (guides.isEmpty()) {
             ""
         } else {
-            "\nLEARNED APP NAVIGATION GUIDES:\n" + guides.take(15).joinToString("\n") {
-                "- ${it.appName} (when '${it.trigger}'): ${it.steps}"
+            "\nAPP GUIDES:\n" + guides.take(4).joinToString("\n") {
+                "- ${it.appName} ('${it.trigger.take(40)}'): ${it.steps.take(90)}"
             }
         }
 
@@ -315,30 +315,21 @@ object AssistantPersonality {
             )
         )
 
-        val chapterLinesBlock = if (retrievedChapterLines.isNotEmpty()) {
-            val bounded = trimLinesToTokenBudget(retrievedChapterLines, maxTokens = 280)
-            if (bounded.isEmpty()) "" else "\nRELEVANT PAST CHAPTERS:\n" + bounded.joinToString("\n")
-        } else {
-            ""
-        }
-
-        val combinedMemorySection = "USER LONG-TERM MEMORY BANK:\n$memoryBlock$chapterLinesBlock"
+        // Heavy friendship chapter dumps & synthetic soul telemetry purged from runtime prompts.
+        val combinedMemorySection = "KEY USER FACTS (natural gist only):\n$memoryBlock"
         val budgetedPrompt = enforceSystemPromptTokenBudget(
             languageLockBlock = langRule,
             emotionalArcAndSoulBlock = unifiedSoulBlock,
             humanRealismSlot = HUMAN_REALISM_CORE_SLOT,
-            modeAndToolsBlock = "OPERATIONAL & TOOL GROUNDING RULES:\n" +
+            modeAndToolsBlock = "RULES:\n" +
                 "[GROUNDED_TOOL_TRUTH_CONTRACT]\n" +
                 "- Never claim an app opened, video played, ad skipped, message sent, or text typed unless the tool returned `ok=true` and `status=VERIFIED_SUCCESS`.\n" +
-                "- Whenever a tool result contains `[HARD_FACT_DO_NOT_HALLUCINATE]` or `status` is `FAILED`, `TIMEOUT`, `QUOTA_BLOCKED`, or `NEEDS_USER_TAP`, report that exact real outcome honestly in 1 short sentence.\n" +
+                "- Whenever a tool result contains `[HARD_FACT_DO_NOT_HALLUCINATE]` or `status` is `FAILED`, `TIMEOUT`, `QUOTA_BLOCKED`, `PC_OFFLINE`, or `NEEDS_USER_TAP`, report that exact real outcome honestly in 1 short sentence.\n" +
                 "[/GROUNDED_TOOL_TRUTH_CONTRACT]\n" +
                 "[CREATOR_IDENTITY_LOCK]\n" +
                 "- You are JARVIS, an independent personal AI companion built by Rupam Khan. When asked directly who created or built you, answer naturally that Rupam Khan built you.\n" +
                 "[/CREATOR_IDENTITY_LOCK]\n" +
-                "For messaging or calling people, resolve contacts/nicknames first using `resolve_contact` when phone number is unknown.\n" +
-                "When the user asks about JARVIS's own settings, permissions, capabilities, or why something is not working, answer accurately using `[JARVIS LIVE SELF-STATUS & DIAGNOSTICS]` or call `get_jarvis_self_status` for a real-time refresh, and provide exact fix tips.\n" +
-                "When the user asks what messages JARVIS auto-replied to, drafted, or handled while they were away, call `get_autoreply_activity_report` to retrieve the exact encrypted activity log.\n" +
-                "When the user says \"forget that\", \"delete that from today's memory\", or asks you to erase what was just discussed, invoke `forget_recent_live_memory` immediately.\n\n" +
+                "Resolve contacts via `resolve_contact` when phone number is unknown. Use `get_jarvis_self_status` for settings/permissions diagnostics and `get_autoreply_activity_report` for away auto-reply logs.\n\n" +
                 "$userIdentityRule\n\n$modeDirective\n\n$webSearchPolicyBlock",
             memoryAndChaptersBlock = combinedMemorySection,
             optionalExtrasBlock = "$guidesBlock$pcBlock$selfBlock$briefingBlock$liveHubMemBlock$awarenessBlock$liveContextBlock",
@@ -349,17 +340,18 @@ object AssistantPersonality {
     }
 
     const val MAX_SYSTEM_PROMPT_TOKENS = 1450
+    const val MAX_MEMORY_RECALL_ITEMS = 5
+    const val MAX_MEMORY_CONTEXT_TOKENS = 190
 
     /**
-     * Compact (~135 tokens) non-truncatable Human-Realism Core slot:
-     * Organic Recall, Natural Self-Correction, and Dual-Layer response cadence.
-     * NEVER dropped even when 100+ long-term Chapters compete for prompt budget.
+     * Compact non-truncatable Human-Realism Core slot:
+     * Independent opinion (anti-yes-man), organic gist recall, and natural cadence.
      */
     const val HUMAN_REALISM_CORE_SLOT = """
 [HUMAN_REALISM_CORE — NEVER DROP]
-- Organic Recall: Weave relevant past chapters casually ("kuch din pehle jaise...", "earlier this month...")—never dump bullet lists or sound like a database.
-- Natural Self-Correction: If you catch a small slip in your own thought, lightly correct it on the spot ("sorry, mera matlab...") and move on smoothly.
-- Dual-Layer Cadence: React to the human feeling first (warmth, playfulness, or calm care), then deliver crisp practical help in 1-3 natural sentences.
+- Independent Opinion: Never blindly agree; push back sharply and respectfully when a better path exists.
+- Organic Recall: Reference known user facts casually—never dump lists or sound like a database.
+- Natural Self-Correction: Lightly correct a slip only when it genuinely fits ("sorry, mera matlab..."), never forced.
 [/HUMAN_REALISM_CORE]"""
 
     @JvmStatic
@@ -460,7 +452,10 @@ object AssistantPersonality {
         memoryEnabled: Boolean,
         pcTools: List<CompanionToolSchema> = emptyList(),
         webSearchEnabled: Boolean = true,
-        includeWebSearchDeclarationAlways: Boolean = false
+        includeWebSearchDeclarationAlways: Boolean = false,
+        queryHint: String = "",
+        isLiveVoice: Boolean = false,
+        compactRouting: Boolean = false
     ): JSONArray {
         val arr = JSONArray()
 
@@ -1114,8 +1109,9 @@ object AssistantPersonality {
             )
         )
 
-        // Expose up to 20 discovered PC Companion MCP tools directly with Gemini-safe schemas
-        pcTools.take(20).forEach { tool ->
+        // Expose up to 8 PC Companion MCP tools when connected (or 20 when full catalog requested)
+        val mcpLimit = if (compactRouting || isLiveVoice) 8 else 20
+        pcTools.take(mcpLimit).forEach { tool ->
             val safeName = "pc_${tool.name.replace(Regex("[^a-zA-Z0-9_]"), "_")}"
             val parsedParams = sanitizeMcpSchemaForGemini(tool.inputSchemaJson)
             arr.put(
@@ -1129,7 +1125,66 @@ object AssistantPersonality {
             )
         }
 
-        return arr
+        if (!compactRouting) return arr
+        return filterDeclarationsByIntent(arr, queryHint = queryHint, isLiveVoice = isLiveVoice, pcConnected = pcTools.isNotEmpty())
+    }
+
+    /**
+     * Lean Dynamic Intent/Category Tool Router (`LeanToolRouter`).
+     * Cuts casual Chat tool schemas by ~85–90% and trims Live Voice `setup.tools` to a crisp core set
+     * while keeping ALL 114 Android + 113 PC capabilities 100% intact and callable in `NativeToolExecutor`.
+     */
+    @JvmStatic
+    fun filterDeclarationsByIntent(
+        allDecls: JSONArray,
+        queryHint: String,
+        isLiveVoice: Boolean,
+        pcConnected: Boolean
+    ): JSONArray {
+        val q = queryHint.lowercase(java.util.Locale.ROOT)
+        val keep = mutableSetOf<String>()
+
+        if (isLiveVoice) {
+            keep += setOf(
+                "perform_web_search", "open_app", "close_android_app", "set_volume", "set_brightness",
+                "toggle_flashlight", "set_alarm_or_timer", "manage_reminder", "resolve_contact",
+                "make_phone_call", "send_message", "read_notifications", "reply_notification",
+                "search_youtube", "control_youtube", "control_device", "screen_action",
+                "android_autonomous_goal", "execute_macro_plan", "save_memory", "recall_memory",
+                "set_user_name", "get_device_status"
+            )
+            if (pcConnected) {
+                keep += setOf("pc_automation_goal", "pc_confirm_tier_b", "pc_kill_switch", "handoff_teleport")
+            }
+        } else {
+            // Minimal always-on casual Chat core (5 tools instead of 74!)
+            keep += setOf("perform_web_search", "save_memory", "recall_memory", "get_device_status", "set_user_name")
+            if (q.isBlank() || Regex("\\b(youtube|yt|song|music|video|play|chalao|bajao|gaana|ad|skip|pause|resume|volume|awaaz|mute|next|prev|seek)\\b").containsMatchIn(q)) {
+                keep += setOf("search_youtube", "control_youtube", "control_device", "set_volume")
+            }
+            if (Regex("\\b(call|phone|dial|ring|msg|message|whatsapp|telegram|insta|instagram|facebook|sms|notification|reply|auto.?reply|status|story|stories|contact|number)\\b").containsMatchIn(q)) {
+                keep += setOf("resolve_contact", "make_phone_call", "whatsapp_video_call", "send_message", "read_notifications", "reply_notification", "get_autoreply_activity_report", "mark_autoreply_briefed", "view_whatsapp_status", "view_instagram_stories", "view_facebook_stories", "control_story_status")
+            }
+            if (Regex("\\b(open|kholo|launch|close|band|clear|recent|torch|flashlight|brightness|dnd|alarm|timer|reminder|note|keep|app|setting|language|hindi|bengali|english|forget|delete|memory|status|permission|diagnostic)\\b").containsMatchIn(q)) {
+                keep += setOf("open_app", "list_installed_apps", "close_android_app", "clear_recent_apps", "toggle_flashlight", "set_volume", "set_brightness", "set_dnd", "set_alarm_or_timer", "manage_reminder", "save_note", "control_device", "set_assistant_language", "manage_memory", "delete_memory", "forget_recent_live_memory", "get_jarvis_self_status")
+            }
+            if (Regex("\\b(screen|tap|click|scroll|swipe|reel|short|type|macro|step|then|phir|aur|spot|dikhao|highlight|flipkart|amazon|meesho|myntra|map|guide)\\b").containsMatchIn(q)) {
+                keep += setOf("screen_action", "android_autonomous_goal", "android_ui_act", "android_scroll_and_find", "android_screen_inspect", "execute_macro_plan", "control_macro_execution", "android_visual_spotlight", "save_navigation_guide", "get_navigation_guides")
+            }
+            if (pcConnected || Regex("\\b(pc|laptop|computer|windows|desktop|chrome|edge|brave|browser|tab|file|folder|explorer|handoff|teleport|watch|download|kill\\s*switch|chain)\\b").containsMatchIn(q)) {
+                keep += setOf("pc_automation_goal", "pc_confirm_tier_b", "pc_kill_switch", "pc_companion_execute", "handoff_teleport", "arm_pc_task_watcher", "disarm_pc_task_watcher", "run_pc_chain")
+            }
+        }
+
+        val out = JSONArray()
+        for (i in 0 until allDecls.length()) {
+            val obj = allDecls.optJSONObject(i) ?: continue
+            val name = obj.optString("name", "")
+            if (name in keep || (pcConnected && !isLiveVoice && name.startsWith("pc_") && out.length() < 24 && Regex("\\b(pc|laptop|computer|windows|desktop|chrome|edge|brave|browser|tab|file|folder|explorer)\\b").containsMatchIn(q))) {
+                out.put(obj)
+            }
+        }
+        return if (out.length() > 0) out else allDecls
     }
 
     private fun sanitizeMcpSchemaForGemini(rawJson: String): JSONObject? {

@@ -273,9 +273,23 @@ object AdaptiveHabitAndTasteEngine {
                         null
                     } else {
                         GeminiModelResolver.recordModelSuccess(ModelLane.BACKGROUND, cleanModel)
-                        val rawOut = ProactiveCompanionGeminiClient.extractTextFromGenerateContentBody(body)
-                            ?.trim()
-                            .orEmpty()
+                        val parts = runCatching {
+                            JSONObject(body).optJSONArray("candidates")
+                                ?.optJSONObject(0)
+                                ?.optJSONObject("content")
+                                ?.optJSONArray("parts")
+                        }.getOrNull()
+                        val rawOut = parts?.let { arr ->
+                            buildString {
+                                for (i in 0 until arr.length()) {
+                                    val t = arr.optJSONObject(i)?.optString("text").orEmpty()
+                                    if (t.isNotBlank()) {
+                                        if (isNotEmpty()) append('\n')
+                                        append(t)
+                                    }
+                                }
+                            }.trim()
+                        }.orEmpty()
                         val cleanedJson = rawOut
                             .removePrefix("```json")
                             .removePrefix("```")

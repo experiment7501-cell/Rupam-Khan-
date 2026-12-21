@@ -34,7 +34,6 @@ import com.jarvis.assistant.hyperawareness.HumanSelfCorrectionEngine
 import com.jarvis.assistant.hyperawareness.InnerWorldDiscoveryRecord
 import com.jarvis.assistant.hyperawareness.InnerWorldEngine
 import com.jarvis.assistant.hyperawareness.InnerWorldReflectionRecord
-import com.jarvis.assistant.hyperawareness.InnerWorldWorker
 import com.jarvis.assistant.hyperawareness.JarvisAffectiveStateRecord
 import com.jarvis.assistant.hyperawareness.JarvisBioClock
 import com.jarvis.assistant.hyperawareness.JarvisFreshStartWiper
@@ -855,14 +854,6 @@ class JarvisV7HyperHumanVoiceAuditTest {
         } finally {
             server.shutdown()
         }
-
-        // WorkManager constraints + uninitialized WorkManager safety + Worker Result.success()
-        val constraints = InnerWorldWorker.buildConstraints()
-        assertEquals(NetworkType.CONNECTED, constraints.requiredNetworkType)
-        assertTrue(constraints.requiresBatteryNotLow())
-        assertFalse(InnerWorldWorker.schedule(context))
-        val worker = TestListenableWorkerBuilder.from(context, InnerWorldWorker::class.java).build()
-        assertEquals(ListenableWorker.Result.success(), worker.doWork())
 
         // Day-0 fresh wipe clears v21 InnerWorld tables & prefs completely
         val wipe = JarvisFreshStartWiper.executeCompleteFreshStartWipe(context, nowMs = t0 + 2_000L)

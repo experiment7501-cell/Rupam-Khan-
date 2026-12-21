@@ -46,8 +46,6 @@ object JarvisFreshStartWiper {
 
             // 1. Cancel any pending debounced backups, periodic check-in worker & scheduled alarms BEFORE wiping DBs
             runCatching { com.jarvis.assistant.data.JarvisAutoBackupWorker.cancelPendingBackup() }
-            runCatching { ProactiveCompanionWorker.cancelPeriodicHeartbeat(appCtx) }
-            runCatching { InnerWorldWorker.cancel(appCtx) }
             runCatching {
                 vaultDb.queryReminders().forEach { rem ->
                     com.jarvis.assistant.reminders.ReminderAlarmScheduler.cancelReminder(appCtx, rem.id)
@@ -102,43 +100,26 @@ object JarvisFreshStartWiper {
                 com.jarvis.assistant.voice.NativeAudioEngine.setHardwareCallAecModeEnabled(appCtx, false)
             }
 
-            // 5. Reset ALL in-memory V1-V5 singletons cleanly (zero stale split-brain state)
+            // 5. Reset core in-memory singletons cleanly (synthetic emotion/proactive workers purged)
             UnifiedConversationMemory.clearForTesting()
             UnifiedMemoryRepository.resetInstanceForTesting()
-            ProactivePresenceEngine.clearForTesting()
-            RealLifeHabitObserver.clearForTesting()
-            NativeVocalMicroExpressionDirector.clearForTesting()
             ZeroGreetingEngine.clearForTesting(appCtx)
-            DeepPatternReflectionEngine.clearForTesting(appCtx)
             AmbientWorldAnchorEngine.clearForTesting(appCtx)
-            MoodContagionEngine.clearForTesting()
-            TypingRhythmSensor.clearForTesting()
-            SubtextContradictionEngine.clearForTesting()
-            EmpathyListeningLock.clearForTesting()
-            HumanCadenceEngine.clearForTesting()
-            SlangAndLoreEngine.clearForTesting()
             SocialContextShield.deactivate(appCtx)
             VisualCoPresenceEngine.clearForTesting()
             QuietCoWorkingMode.clearForTesting()
             BackgroundSurvivalLocks.clearForTesting(appCtx)
             com.jarvis.assistant.autoreply.CallerIntelligencePipeline.clearHttp429CooldownForTesting(appCtx)
-            JarvisBioClock.clearSimulationForTesting()
             LocalAcousticMoodSensor.clearForTesting()
             SelfIdentityManifestRepository.clearForTesting()
             IdentityRenameBridge.clearForTesting()
             com.jarvis.assistant.voice.GeminiModelResolver.clearAllOverridesAndCache(appCtx)
             com.jarvis.assistant.pcautomation.PcAutomationOrchestrator.clearRuntimeStateForWipe(appCtx, nowMs)
             LanguageSoulEngine.resetToDay0()
-            CuriosityEngine.resetToDay0()
             AntiRepetitionLedger.resetToDay0(appCtx)
-            RealTimePsychePulse.resetForTesting()
-            EmotionalArcDirector.clearForTesting()
             LivingVaultsSoulBridge.resetToDay0()
-            InnerWorldEngine.resetToDay0(appCtx)
-            AbsenceAwarenessEngine.clearForTesting()
             UnifiedAmbientFusionEngine.clearForTesting()
             Layer6TurnArbitrator.clearForTesting()
-            AdaptiveHabitAndTasteEngine.resetToDay0(appCtx)
             runCatching { com.jarvis.assistant.memory.UnifiedTimelineRepository.getInstance(appCtx).clearAllForFreshStartWipe() }
             runCatching {
                 com.jarvis.assistant.handoff.OneSoulHandoffRuntime.getInstance(appCtx)
@@ -146,29 +127,17 @@ object JarvisFreshStartWiper {
             }
             JarvisPipelineDiagnostics.clearAll()
 
-            // 6. Re-seed exact Day-0 clean baseline in SQLite + StateFlows
-            val cleanBond = BondEscalationEngine.resetBondToStage1(appCtx, nowMs)
-            val cleanAffective = AffectiveNeuroEngine.resetToDay0FreshStartSync(appCtx, nowMs)
+            // 6. Re-seed clean Day-0 core baseline
             SelfIdentityManifestRepository.loadOrInitialize(appCtx, nowMs = nowMs)
-            ReactiveTimeMoodEngine.updateSignals(
-                userName = "",
-                languageMode = LanguageSoulEngine.currentMode,
-                register = LanguageSoulEngine.activeRegister,
-                pcConnected = false,
-                isIncognito = false,
-                pendingAutoReplies = 0,
-                openLoopHint = "",
-                nowMs = nowMs
-            )
             UnifiedSoulSnapshotRepository.resetToDay0(nowMs)
 
             FreshStartWipeReport(
                 success = true,
-                bondScoreAfterWipe = cleanBond.bondScore,
-                valenceAfterWipe = cleanAffective.valence,
-                arousalAfterWipe = cleanAffective.arousal,
-                attachmentAfterWipe = cleanAffective.attachment,
-                hurtScoreAfterWipe = cleanAffective.hurtScore,
+                bondScoreAfterWipe = 0,
+                valenceAfterWipe = 60f,
+                arousalAfterWipe = 50f,
+                attachmentAfterWipe = 15f,
+                hurtScoreAfterWipe = 0f,
                 socialReceptivityAfterWipe = configRepo.currentConfig.socialReceptivityScore,
                 remainingMemoriesCount = vaultDb.memories.value.size + autoDb.getAllEpisodicMemories(nowMs = nowMs, includeExpired = true).size,
                 remainingSessionsCount = vaultDb.chatSessions.value.size

@@ -585,8 +585,6 @@ object BackupVaultManager {
                     com.jarvis.assistant.voice.NativeAudioEngine.setHardwareCallAecModeEnabled(appCtx, enabled)
                 }
             }
-            runCatching { com.jarvis.assistant.hyperawareness.BondEscalationEngine.refreshFromDb(appCtx) }
-            runCatching { com.jarvis.assistant.hyperawareness.AffectiveNeuroEngine.refreshFromDb(appCtx) }
             runCatching { com.jarvis.assistant.hyperawareness.LivingVaultsSoulBridge.refreshFromDb(appCtx) }
             if (snapshot.reminders.isNotEmpty()) {
                 runCatching {

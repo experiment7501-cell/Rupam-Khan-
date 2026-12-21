@@ -11,9 +11,7 @@ import android.net.NetworkCapabilities
 import android.os.Build
 import android.util.Base64
 import android.util.Log
-import com.jarvis.assistant.hyperawareness.BondEscalationEngine
 import com.jarvis.assistant.hyperawareness.DirectedSpeechGate
-import com.jarvis.assistant.hyperawareness.PlayfulTtsModulator
 import com.jarvis.assistant.hyperawareness.ProsodyChunk
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -106,8 +104,8 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
     ): Boolean {
         return playWavBytesInApp(
             wavBytes = wavBytes,
-            pitch = PlayfulTtsModulator.clampPlaybackParam(pitch),
-            rate = PlayfulTtsModulator.clampPlaybackParam(rate),
+            pitch = pitch.coerceIn(0.6f, 1.6f),
+            rate = rate.coerceIn(0.6f, 1.6f),
             keepSpeakingActiveAfterChunk = true
         )
     }
@@ -138,21 +136,6 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
         languageCode: String,
         @Suppress("UNUSED_PARAMETER") forInAppAssistant: Boolean = true
     ): Boolean {
-        if (PlayfulTtsModulator.containsProsodyTags(text)) {
-            val bondStage = runCatching {
-                BondEscalationEngine.getCurrentState(appContext).effectiveStageAt(System.currentTimeMillis())
-            }.getOrDefault(com.jarvis.assistant.hyperawareness.BondStage.STAGE_1_CHILL_DOST)
-            val result = runBlocking {
-                PlayfulTtsModulator.speakViaPipeline(
-                    context = appContext,
-                    rawText = text,
-                    languageCode = languageCode,
-                    bondStage = bondStage
-                )
-            }
-            return result.played
-        }
-
         val cleanText = normalizeTextForSpeech(text, maxChars = 650)
         if (cleanText.isEmpty()) return false
 
@@ -292,8 +275,8 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             } catch (_: Exception) {
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && (pitch != 1.0f || rate != 1.0f)) {
-                val safePitch = PlayfulTtsModulator.clampPlaybackParam(pitch)
-                val safeRate = PlayfulTtsModulator.clampPlaybackParam(rate)
+                val safePitch = pitch.coerceIn(0.6f, 1.6f)
+                val safeRate = rate.coerceIn(0.6f, 1.6f)
                 try {
                     val params = PlaybackParams()
                         .setPitch(safePitch)

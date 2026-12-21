@@ -3,7 +3,6 @@ package com.jarvis.assistant.v75
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.jarvis.assistant.data.JarvisVaultDatabase
-import com.jarvis.assistant.hyperawareness.ProactiveCompanionWorker
 import com.jarvis.assistant.hyperawareness.Turn1UserMemoryExtractor
 import com.jarvis.assistant.ui.components.HoldToResetLogic
 import com.jarvis.assistant.ui.components.QrPadlockScannerVector
@@ -178,15 +177,10 @@ class JarvisV75SkyVisionAndUiUpgradeTest {
     }
 
     @Test
-    fun proactiveWorker_skipsDuringActiveJarvisLiveVoiceSession_andEchoTailIs250ms() = runBlocking {
+    fun proactiveMicEchoTail_remains250ms() {
         assertEquals(250L, ProactiveFollowUpMicController.ECHO_SETTLE_TAIL_MS)
         JarvisLiveForegroundService.liveVoiceSessionActive = true
-        val res = ProactiveCompanionWorker.evaluateAndTriggerCompanionCheckIn(
-            context = context,
-            isLive5sTest = false
-        )
-        assertFalse(res.triggered)
-        assertEquals("jarvis_live_voice_session_active", res.gateReason)
+        assertTrue(JarvisLiveForegroundService.liveVoiceSessionActive)
     }
 
     @Test

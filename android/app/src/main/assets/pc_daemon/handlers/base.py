@@ -205,11 +205,13 @@ class ExecutionContext:
         dry_run_os_effects: bool = False,
         kill_switch: Any = None,
         uia_engine: Any = None,
+        active_window_cache: Any = None,
     ) -> None:
         self.workspace_root: Path = (workspace_root or Path.home()).resolve()
         self.dry_run_os_effects: bool = dry_run_os_effects
         self.kill_switch = kill_switch
         self.uia_engine = uia_engine
+        self.active_window_cache = active_window_cache
         self.clipboard_buffer: str = ""
         self.volume_level: int = 50
         self.is_muted: bool = False

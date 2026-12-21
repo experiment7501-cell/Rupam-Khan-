@@ -79,10 +79,8 @@ import com.jarvis.assistant.hyperawareness.ProactiveBriefingDigest
 import com.jarvis.assistant.hyperawareness.ProactiveWhisperCard
 import com.jarvis.assistant.ui.ActiveModalSheet
 import com.jarvis.assistant.ui.components.BootIntroPhase
-import com.jarvis.assistant.ui.components.CompanionWhisperClayCard
 import com.jarvis.assistant.ui.components.EaseOutExpo
 import com.jarvis.assistant.ui.components.JarvisClayOrb
-import com.jarvis.assistant.ui.components.ProactiveBriefingDigestClayCard
 import com.jarvis.assistant.ui.components.V45ActiveCoPresencePillsBar
 import com.jarvis.assistant.ui.theme.ClayButtonContainer
 import com.jarvis.assistant.ui.theme.ClayTone
@@ -421,29 +419,45 @@ fun HomeHubScreen(
             }
         }
 
-        // 2. Reactive Real-Time Clock & Mood Presence Banner (Hinglish / Banglish / English)
+        // 2. Ultra-Light Local Clock Greeting Header (zero synthetic mood engine / background polling)
         item(key = "greeting_header") {
-            val homePresence by com.jarvis.assistant.hyperawareness.ReactiveTimeMoodEngine
-                .homePresence.collectAsStateWithLifecycle()
-            LaunchedEffect(
-                displayUserName,
-                settings.languageMode,
-                settings.language,
-                companionStatus.connected,
-                liveState.isIncognitoLive,
-                unbriefedAutoReplySummary.totalCount,
-                nextReminderLabel
-            ) {
+            val localHour = remember { java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) }
+            val homeHeadline = remember(localHour, displayUserName, settings.language) {
+                val base = when (settings.language) {
+                    com.jarvis.assistant.data.AssistantLanguage.ENGLISH -> when (localHour) {
+                        in 5..11 -> "Good morning"
+                        in 12..16 -> "Good afternoon"
+                        in 17..21 -> "Good evening"
+                        else -> "Hey"
+                    }
+                    com.jarvis.assistant.data.AssistantLanguage.BENGLISH -> when (localHour) {
+                        in 5..11 -> "Suprobhat"
+                        in 12..16 -> "Shubho dupur"
+                        in 17..21 -> "Shubho shondha"
+                        else -> "Ki khobor"
+                    }
+                    com.jarvis.assistant.data.AssistantLanguage.HINGLISH -> when (localHour) {
+                        in 5..11 -> "Good morning"
+                        in 12..16 -> "Hello"
+                        in 17..21 -> "Good evening"
+                        else -> "Hey"
+                    }
+                }
+                "$base, $displayUserName"
+            }
+            val homeSubtitle = remember(companionStatus.connected, unbriefedAutoReplySummary.totalCount, nextReminderLabel) {
+                when {
+                    unbriefedAutoReplySummary.totalCount > 0 ->
+                        "${unbriefedAutoReplySummary.totalCount} auto-reply update${if (unbriefedAutoReplySummary.totalCount == 1) "" else "s"} ready"
+                    !nextReminderLabel.isNullOrBlank() -> "Next: $nextReminderLabel"
+                    companionStatus.connected -> "Phone & PC ready"
+                    else -> "Tap the orb to talk"
+                }
+            }
+            LaunchedEffect(settings.languageMode, settings.language) {
                 com.jarvis.assistant.hyperawareness.LanguageSoulEngine.configureFromSettings(
                     mode = settings.languageMode,
                     fallbackLanguage = settings.language
-                )
-                com.jarvis.assistant.hyperawareness.ReactiveTimeMoodEngine.updateSignals(
-                    userName = displayUserName,
-                    pcConnected = companionStatus.connected,
-                    isIncognito = liveState.isIncognitoLive,
-                    pendingAutoReplies = unbriefedAutoReplySummary.totalCount,
-                    openLoopHint = nextReminderLabel.orEmpty()
                 )
             }
 
@@ -459,7 +473,7 @@ fun HomeHubScreen(
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Text(
-                    text = homePresence.headline,
+                    text = homeHeadline,
                     style = MaterialTheme.typography.headlineMedium.copy(
                         fontSize = 26.sp,
                         fontWeight = FontWeight.Bold,
@@ -472,7 +486,7 @@ fun HomeHubScreen(
 
                 val subtitleText = when {
                     isIntroBoot -> "Calibrating voice & memory..."
-                    isIntroActive -> homePresence.subtitle
+                    isIntroActive -> homeSubtitle
                     liveState.connectionState.isTerminalError -> {
                         com.jarvis.assistant.data.JarvisWhiteLabelFormatter
                             .sanitizeUserFacingError(liveState.errorMessage)
@@ -488,7 +502,7 @@ fun HomeHubScreen(
                     liveState.connectionState == LiveConnectionState.THINKING -> {
                         liveState.activeToolStatus.ifBlank { "Thinking..." }
                     }
-                    else -> homePresence.subtitle
+                    else -> homeSubtitle
                 }
 
                 val subtitleColor = when {
@@ -567,7 +581,7 @@ fun HomeHubScreen(
                     bootIntroPhase = bootIntroPhase,
                     isMuted = liveState.isMuted,
                     affectiveState = affectiveState,
-                    bioClockPhase = com.jarvis.assistant.hyperawareness.JarvisBioClock.currentPhase(),
+                    bioClockPhase = com.jarvis.assistant.hyperawareness.BioClockPhase.AFTERNOON_FOCUS,
                     bondStage = bondStage
                 )
 
@@ -584,17 +598,7 @@ fun HomeHubScreen(
             }
         }
 
-        // 3a. Proactive Catch-Up Briefing Digest Card (V6: canned Companion Whisper check-in card purged from Home)
-        if (showSecondaryUi && activeBriefingDigest != null) {
-            item(key = "home_proactive_briefing_digest_item") {
-                ProactiveBriefingDigestClayCard(
-                    digest = activeBriefingDigest,
-                    onSpeakAgain = onSpeakBriefingAgain,
-                    onOpenMsgs = onOpenAutoReplyMsgs,
-                    onMarkBriefed = onMarkBriefingBriefed
-                )
-            }
-        }
+        // Purged canned Proactive briefing/whisper cards from Home.
 
         // 3b. Single Unified Conversation / Live CC Card:
         // Shows real-time streaming Live Voice CC when a live voice turn is actively running,
