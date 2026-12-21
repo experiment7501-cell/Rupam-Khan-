@@ -137,6 +137,8 @@ import com.jarvis.assistant.voice.NativeAudioEngine
 import com.jarvis.assistant.voice.OnlineConnectivityMonitor
 import com.jarvis.assistant.voice.ReturnContextBuilder
 import com.jarvis.assistant.voice.SituationalGreetingEngine
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -632,16 +634,32 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             explicitUserMessageId = explicitUserMessageId
         )
         if (cleanUser.isNotBlank() && !_liveState.value.isIncognitoLive && settings.value.memoryEnabled) {
-            val keySnap = settings.value.geminiApiKey
-            viewModelScope.launch(Dispatchers.IO) {
+            launchTurn1MemoryExtraction(userText = cleanUser, sourceLabel = "turn1_live")
+        }
+    }
+
+    private val turn1MemoryExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.w("JarvisMainVM", "Turn-1 memory coroutine error guarded: ${throwable.message}")
+    }
+
+    private fun launchTurn1MemoryExtraction(userText: String, sourceLabel: String) {
+        val clean = userText.trim()
+        if (clean.isEmpty()) return
+        val keySnap = settings.value.geminiApiKey
+        viewModelScope.launch(Dispatchers.IO + turn1MemoryExceptionHandler) {
+            try {
                 com.jarvis.assistant.hyperawareness.Turn1UserMemoryExtractor.extractAndPersistTurn1Facts(
                     context = appContext,
                     vault = vault,
-                    userText = cleanUser,
+                    userText = clean,
                     apiKey = keySnap,
-                    sourceLabel = "turn1_live",
+                    sourceLabel = sourceLabel,
                     onMemoryUpdated = { runCatching { vault.queryMemories() } }
                 )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                Log.w("JarvisMainVM", "Turn-1 memory extraction guarded ($sourceLabel): ${t.message}")
             }
         }
     }
@@ -3141,17 +3159,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         if (effectivePrompt.isNotBlank()) {
             handleV65ConversationalIntentAsync(effectivePrompt)
             if (settings.value.memoryEnabled) {
-                val keySnap = settings.value.geminiApiKey
-                viewModelScope.launch(Dispatchers.IO) {
-                    com.jarvis.assistant.hyperawareness.Turn1UserMemoryExtractor.extractAndPersistTurn1Facts(
-                        context = appContext,
-                        vault = vault,
-                        userText = effectivePrompt,
-                        apiKey = keySnap,
-                        sourceLabel = "turn1_chat",
-                        onMemoryUpdated = { runCatching { vault.queryMemories() } }
-                    )
-                }
+                launchTurn1MemoryExtraction(userText = effectivePrompt, sourceLabel = "turn1_chat")
             }
         }
         val currentSettings = settings.value

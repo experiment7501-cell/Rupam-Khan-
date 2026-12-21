@@ -73,16 +73,16 @@ object Turn1UserMemoryExtractor {
         Regex("(?:actually\\s+)?my\\s+name\\s+is\\s+([A-Za-z][A-Za-z\\s]{1,30}?)(?:[.,!?;]|\\s+(?:and|from|live|in|aur|main|mein)\\b|$)", RegexOption.IGNORE_CASE),
         Regex("(?:actually\\s+)?i\\s*am\\s+([A-Z][a-z]+(?:\\s+[A-Z][a-z]+)?)(?:[.,!?;]|\\s+(?:from|and|living|working)\\b|$)"),
         Regex("(?:actually\\s+)?(?:mera\\s+naam|my\\s+naam)\\s+([A-Za-z][A-Za-z\\s]{1,30}?)\\s*(?:hai|he|h|hain|[.,!?;]|$)", RegexOption.IGNORE_CASE),
-        Regex("(?:मेरा\\s+नाम)\\s+([\\p{Devanagari}\\s]{2,28}?)\\s*(?:है|हैं|[।.,!?]|$)"),
-        Regex("(?:আমার\\s+নাম|amar\\s+naam)\\s+([\\p{Bengali}A-Za-z\\s]{2,28}?)(?:[।.,!?]|\\s+(?:এবং|ar|aar|ami)\\b|$)", RegexOption.IGNORE_CASE)
+        Regex("(?:मेरा\\s+नाम)\\s+([\\u0900-\\u097F\\s]{2,28}?)\\s*(?:है|हैं|[।.,!?]|$)"),
+        Regex("(?:আমার\\s+নাম|amar\\s+naam)\\s+([\\u0980-\\u09FFA-Za-z\\s]{2,28}?)(?:[।.,!?]|\\s+(?:এবং|ar|aar|ami)\\b|$)", RegexOption.IGNORE_CASE)
     )
 
     private val CITY_PATTERNS = listOf(
         Regex("(?:actually\\s+)?i\\s+(?:live|stay)\\s+in\\s+([A-Za-z][A-Za-z\\s]{1,28}?)(?:[.,!?;]|\\s+(?:and|but|aur)\\b|$)", RegexOption.IGNORE_CASE),
         Regex("(?:actually\\s+)?i\\s*am\\s+from\\s+([A-Za-z][A-Za-z\\s]{1,28}?)(?:[.,!?;]|\\s+(?:and|but|aur)\\b|$)", RegexOption.IGNORE_CASE),
         Regex("(?:main|mein|mai)\\s+([A-Za-z][A-Za-z\\s]{1,24}?)\\s+(?:se\\s+hoon|se\\s+hu|mein\\s+rehta\\s+hoon|mein\\s+rehti\\s+hoon|me\\s+rehta\\s+hu|me\\s+rehti\\s+hu)", RegexOption.IGNORE_CASE),
-        Regex("(?:मैं)\\s+([\\p{Devanagari}\\s]{2,24}?)\\s+(?:से\\s+हूँ|में\\s+रहता\\s+हूँ|में\\s+रहती\\s+हूँ)"),
-        Regex("(?:ami|আমি)\\s+([\\p{Bengali}A-Za-z\\s]{2,24}?)\\s+(?:te\\s+thaki|theke|তে\\s+থাকি|থেকে)", RegexOption.IGNORE_CASE)
+        Regex("(?:मैं)\\s+([\\u0900-\\u097F\\s]{2,24}?)\\s+(?:से\\s+हूँ|में\\s+रहता\\s+हूँ|में\\s+रहती\\s+हूँ)"),
+        Regex("(?:ami|আমি)\\s+([\\u0980-\\u09FFA-Za-z\\s]{2,24}?)\\s+(?:te\\s+thaki|theke|তে\\s+থাকি|থেকে)", RegexOption.IGNORE_CASE)
     )
 
     private val WORK_PATTERNS = listOf(
@@ -94,8 +94,8 @@ object Turn1UserMemoryExtractor {
     private val LIKE_PATTERNS = listOf(
         Regex("(?:actually\\s+)?i\\s+(?:really\\s+)?(?:like|love)\\s+([A-Za-z0-9][A-Za-z0-9\\s'&\\-]{2,40}?)(?:[.,!?;]|\\s+(?:and|but|aur)\\b|$)", RegexOption.IGNORE_CASE),
         Regex("(?:mujhe|mujhko)\\s+([A-Za-z0-9\\s]{2,36}?)\\s+(?:pasand\\s+hai|bahut\\s+pasand\\s+hai|accha\\s+lagta\\s+hai|acchi\\s+lagti\\s+hai)", RegexOption.IGNORE_CASE),
-        Regex("(?:मुझे)\\s+([\\p{Devanagari}A-Za-z0-9\\s]{2,36}?)\\s+(?:पसंद\\s+है|अच्छा\\s+लगता\\s+है|अच्छी\\s+लगती\\s+है)"),
-        Regex("(?:amar|আমার)\\s+([\\p{Bengali}A-Za-z0-9\\s]{2,36}?)\\s+(?:bhalo\\s+lage|pochondo|ভালো\\s+লাগে|পছন্দ)", RegexOption.IGNORE_CASE)
+        Regex("(?:मुझे)\\s+([\\u0900-\\u097FA-Za-z0-9\\s]{2,36}?)\\s+(?:पसंद\\s+है|अच्छा\\s+लगता\\s+है|अच्छी\\s+लगती\\s+है)"),
+        Regex("(?:amar|আমার)\\s+([\\u0980-\\u09FFA-Za-z0-9\\s]{2,36}?)\\s+(?:bhalo\\s+lage|pochondo|ভালো\\s+লাগে|পছন্দ)", RegexOption.IGNORE_CASE)
     )
 
     private val DISLIKE_PATTERNS = listOf(

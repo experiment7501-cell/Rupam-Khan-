@@ -170,6 +170,11 @@ class JarvisV75SkyVisionAndUiUpgradeTest {
 
         val bnFacts = Turn1UserMemoryExtractor.extractDeterministicFacts("amar naam Sourav, ami Kolkata te thaki")
         assertTrue(bnFacts.any { it.key == "user_name" && it.content.contains("Sourav") })
+        val hiDevanagariFacts = Turn1UserMemoryExtractor.extractDeterministicFacts("मेरा नाम रूपम है")
+        assertTrue(hiDevanagariFacts.any { it.key == "user_name" && it.content.contains("रूपम") })
+        val bnUnicodeFacts = Turn1UserMemoryExtractor.extractDeterministicFacts("আমার নাম সৌরভ, আমি কলকাতা থেকে")
+        assertTrue(bnUnicodeFacts.any { it.key == "user_name" && it.content.contains("সৌরভ") })
+        assertTrue(bnUnicodeFacts.any { it.key == "user_city" && it.content.contains("কলকাতা") })
     }
 
     @Test
