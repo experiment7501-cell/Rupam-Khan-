@@ -168,41 +168,67 @@ object YouTubeSmartController {
         return txtLow.contains("miniplayer") || txtLow.contains("mini player")
     }
 
+    private val INDIC_TRANSLIT_MAP: Map<String, String> = mapOf(
+        // Decomposed base + nukta (2 UTF-16 code units -> must use String keys)
+        "क़" to "k", "ख़" to "kh", "ग़" to "g", "ज़" to "j", "ड़" to "d", "ढ़" to "dh", "फ़" to "f",
+        "ড়" to "d", "ঢ়" to "dh", "য়" to "y",
+        // Precomposed Unicode nukta code points (NFC)
+        "\u0958" to "k", "\u0959" to "kh", "\u095A" to "g", "\u095B" to "j",
+        "\u095C" to "d", "\u095D" to "dh", "\u095E" to "f", "\u095F" to "y",
+        "\u09DC" to "d", "\u09DD" to "dh", "\u09DF" to "y",
+        // Combining nukta code points if attached to another consonant
+        "\u093C" to "", "\u09BC" to "",
+        // Devanagari vowels & matras
+        "अ" to "a", "आ" to "a", "ा" to "a", "इ" to "i", "ि" to "i", "ई" to "i", "ी" to "i",
+        "उ" to "u", "ु" to "u", "ऊ" to "u", "ू" to "u", "ए" to "e", "े" to "e", "ऐ" to "ai", "ै" to "ai",
+        "ओ" to "o", "ो" to "o", "औ" to "au", "ौ" to "au", "ऋ" to "ri", "ृ" to "ri",
+        "ं" to "n", "ँ" to "n", "ः" to "h", "्" to "",
+        // Devanagari consonants
+        "क" to "k", "ख" to "kh", "ग" to "g", "घ" to "gh", "ङ" to "n",
+        "च" to "ch", "छ" to "chh", "ज" to "j", "झ" to "jh", "ञ" to "n",
+        "ट" to "t", "ठ" to "th", "ड" to "d", "ढ" to "dh", "ण" to "n",
+        "त" to "t", "थ" to "th", "द" to "d", "ध" to "dh", "न" to "n",
+        "प" to "p", "फ" to "f", "ब" to "b", "भ" to "bh", "म" to "m",
+        "य" to "y", "र" to "r", "ल" to "l", "व" to "v",
+        "श" to "sh", "ष" to "sh", "स" to "s", "ह" to "h",
+        // Bengali vowels & matras
+        "অ" to "o", "আ" to "a", "া" to "a", "ই" to "i", "ি" to "i", "ঈ" to "i", "ী" to "i",
+        "উ" to "u", "ু" to "u", "ঊ" to "u", "ূ" to "u", "এ" to "e", "ে" to "e", "ঐ" to "oi", "ৈ" to "oi",
+        "ও" to "o", "ো" to "o", "ঔ" to "ou", "ৌ" to "ou", "ঋ" to "ri", "ৃ" to "ri",
+        "ং" to "n", "ঁ" to "n", "ঃ" to "h", "্" to "",
+        // Bengali consonants
+        "ক" to "k", "খ" to "kh", "গ" to "g", "ঘ" to "gh", "ঙ" to "n",
+        "চ" to "ch", "ছ" to "chh", "জ" to "j", "ঝ" to "jh", "ঞ" to "n",
+        "ট" to "t", "ঠ" to "th", "ড" to "d", "ঢ" to "dh", "ণ" to "n",
+        "ত" to "t", "থ" to "th", "দ" to "d", "ধ" to "dh", "ন" to "n", "ৎ" to "t",
+        "প" to "p", "ফ" to "ph", "ব" to "b", "ভ" to "bh", "ম" to "m",
+        "য" to "y", "র" to "r", "ল" to "l",
+        "শ" to "sh", "ষ" to "sh", "স" to "s", "হ" to "h"
+    )
+
     @JvmStatic
     fun transliterateIndicToLatin(raw: String): String {
         if (!hasNonLatinIndicScript(raw)) return raw
         val sb = StringBuilder(raw.length * 2)
-        for (ch in raw) {
-            val mapped = when (ch) {
-                // Devanagari vowels & matras
-                'अ' -> "a"; 'आ', 'ा' -> "a"; 'इ', 'ि' -> "i"; 'ई', 'ी' -> "i"
-                'उ', 'ु' -> "u"; 'ऊ', 'ू' -> "u"; 'ए', 'े' -> "e"; 'ऐ', 'ै' -> "ai"
-                'ओ', 'ो' -> "o"; 'औ', 'ौ' -> "au"; 'ऋ', 'ृ' -> "ri"
-                'ं', 'ँ' -> "n"; 'ः' -> "h"; '्' -> ""
-                // Devanagari consonants
-                'क', 'क़' -> "k"; 'ख', 'ख़' -> "kh"; 'ग', 'ग़' -> "g"; 'घ' -> "gh"; 'ङ' -> "n"
-                'च' -> "ch"; 'छ' -> "chh"; 'ज', 'ज़' -> "j"; 'झ' -> "jh"; 'ञ' -> "n"
-                'ट' -> "t"; 'ठ' -> "th"; 'ड', 'ड़' -> "d"; 'ढ', 'ढ़' -> "dh"; 'ण' -> "n"
-                'त' -> "t"; 'थ' -> "th"; 'द' -> "d"; 'ध' -> "dh"; 'न' -> "n"
-                'प' -> "p"; 'फ', 'फ़' -> "f"; 'ब' -> "b"; 'भ' -> "bh"; 'म' -> "m"
-                'य' -> "y"; 'र' -> "r"; 'ल' -> "l"; 'व' -> "v"
-                'श', 'ष' -> "sh"; 'स' -> "s"; 'ह' -> "h"
-                // Bengali vowels & matras
-                'অ' -> "o"; 'আ', 'া' -> "a"; 'ই', 'ি' -> "i"; 'ঈ', 'ী' -> "i"
-                'উ', 'ু' -> "u"; 'ঊ', 'ূ' -> "u"; 'এ', 'ে' -> "e"; 'ঐ', 'ৈ' -> "oi"
-                'ও', 'ো' -> "o"; 'ঔ', 'ৌ' -> "ou"; 'ঋ', 'ৃ' -> "ri"
-                'ং', 'ঁ' -> "n"; 'ঃ' -> "h"; '্' -> ""
-                // Bengali consonants
-                'ক' -> "k"; 'খ' -> "kh"; 'গ' -> "g"; 'ঘ' -> "gh"; 'ঙ' -> "n"
-                'চ' -> "ch"; 'ছ' -> "chh"; 'জ' -> "j"; 'ঝ' -> "jh"; 'ঞ' -> "n"
-                'ট' -> "t"; 'ঠ' -> "th"; 'ড', 'ড়' -> "d"; 'ঢ', 'ঢ়' -> "dh"; 'ণ' -> "n"
-                'ত' -> "t"; 'থ' -> "th"; 'দ' -> "d"; 'ধ' -> "dh"; 'ন' -> "n"; 'ৎ' -> "t"
-                'প' -> "p"; 'ফ' -> "ph"; 'ব' -> "b"; 'ভ' -> "bh"; 'ম' -> "m"
-                'য', 'য়' -> "y"; 'র' -> "r"; 'ল' -> "l"
-                'শ', 'ষ' -> "sh"; 'স' -> "s"; 'হ' -> "h"
-                else -> ch.toString()
+        var i = 0
+        while (i < raw.length) {
+            if (i + 1 < raw.length) {
+                val twoChar = raw.substring(i, i + 2)
+                val mappedTwo = INDIC_TRANSLIT_MAP[twoChar]
+                if (mappedTwo != null) {
+                    sb.append(mappedTwo)
+                    i += 2
+                    continue
+                }
             }
-            sb.append(mapped)
+            val oneChar = raw.substring(i, i + 1)
+            val mappedOne = INDIC_TRANSLIT_MAP[oneChar]
+            if (mappedOne != null) {
+                sb.append(mappedOne)
+            } else {
+                sb.append(raw[i])
+            }
+            i++
         }
         return sb.toString()
     }

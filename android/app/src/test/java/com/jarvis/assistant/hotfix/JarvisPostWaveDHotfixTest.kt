@@ -321,6 +321,13 @@ class JarvisPostWaveDHotfixTest {
                 allowReplay = false
             )
         )
+        // Devanagari & Bengali nukta combinations (both NFD decomposed and NFC precomposed) transliterate cleanly
+        assertEquals("film", YouTubeSmartController.transliterateIndicToLatin("फ़िल्म"))
+        assertEquals("film", YouTubeSmartController.transliterateIndicToLatin("\u095E\u093F\u0932\u094D\u092E"))
+        assertEquals("kismt", YouTubeSmartController.transliterateIndicToLatin("क़िस्मत"))
+        assertEquals("hy", YouTubeSmartController.transliterateIndicToLatin("হয়"))
+        assertEquals("hy", YouTubeSmartController.transliterateIndicToLatin("\u09B9\u09DF"))
+
         // Devanagari query transliterating to matching Latin token gets direct token match
         assertEquals(
             YouTubeCardMatchKind.ELIGIBLE_TOKEN_MATCH,
