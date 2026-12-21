@@ -149,6 +149,35 @@ class JarvisReliabilityAndAutomationRescueTest {
             ModelHealthStatus.TIER_UNAVAILABLE,
             ModelHealthAndQuotaTracker.getHealth(ModelLane.CHAT, "gemini-2.0-flash", now + 1000L).status
         )
+
+        // When ListModels / candidates expose ONLY Flash models from DEAD_CHAT_REST_EXACT_IDS
+        // (and/or a bad manual override), preserve discovered healthy Flash models (never fake argon).
+        val soleFlash = GeminiModelResolver.selectTurnChatCandidates(
+            rawCandidates = listOf("gemini-2.5-flash", "gemini-4-argon"),
+            manualOverride = "bad-manual-override",
+            nowMs = now + 1500L
+        )
+        assertEquals(listOf("bad-manual-override", "gemini-2.5-flash"), soleFlash)
+        assertFalse(soleFlash.contains("gemini-4-argon"))
+
+        // Manual retry clears ONLY transient COOLDOWN_429 for CHAT, preserving TIER_UNAVAILABLE & 404
+        GeminiModelResolver.recordModelFailure(ModelLane.CHAT, "gemini-2.5-flash", 429, "Rate limit", nowMs = now + 2000L)
+        GeminiModelResolver.recordModelFailure(ModelLane.CHAT, "bad-manual-override", 404, "Not found", nowMs = now + 2000L)
+        GeminiModelResolver.markChatTransientCooldown(30_000L, nowMs = now + 2000L)
+        GeminiModelResolver.clearTransientChatCooldownsForManualRetry(nowMs = now + 2500L)
+        assertEquals(
+            ModelHealthStatus.HEALTHY,
+            ModelHealthAndQuotaTracker.getHealth(ModelLane.CHAT, "gemini-2.5-flash", now + 2500L).status
+        )
+        assertEquals(
+            ModelHealthStatus.TIER_UNAVAILABLE,
+            ModelHealthAndQuotaTracker.getHealth(ModelLane.CHAT, "gemini-2.0-flash", now + 2500L).status
+        )
+        assertEquals(
+            ModelHealthStatus.UNAVAILABLE_404,
+            ModelHealthAndQuotaTracker.getHealth(ModelLane.CHAT, "bad-manual-override", now + 2500L).status
+        )
+        assertFalse(GeminiModelResolver.isChatQuotaBlockedNow(now + 2500L))
     }
 
     @Test

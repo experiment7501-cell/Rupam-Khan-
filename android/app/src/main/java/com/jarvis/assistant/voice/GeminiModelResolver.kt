@@ -323,6 +323,17 @@ object ModelHealthAndQuotaTracker {
         }
     }
 
+    fun clearTransientCooldownsForLane(lane: ModelLane) {
+        val prefix = "${lane.wireValue}:"
+        val iterator = healthByLaneAndModel.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (entry.key.startsWith(prefix) && entry.value.status == ModelHealthStatus.COOLDOWN_429) {
+                iterator.remove()
+            }
+        }
+    }
+
     fun lastFailover(): ModelFailoverEvent? = latestFailoverEvent
 
     fun clearAll() {
@@ -831,9 +842,28 @@ object GeminiModelResolver {
         prewarmAsync(context, newApiKey)
     }
 
+    fun clearTransientChatCooldownsForManualRetry(nowMs: Long = System.currentTimeMillis()) {
+        ModelHealthAndQuotaTracker.clearTransientCooldownsForLane(ModelLane.CHAT)
+        chatTransientCooldownUntilMs.set(0L)
+        val fp = _stateFlow.value.apiKeyFingerprint
+        val cached = if (fp.isNotBlank()) cacheByKeyFingerprint[fp] else null
+        if (cached != null) {
+            publishStates(
+                entry = cached,
+                fingerprint = fp,
+                manualLive = _stateFlow.value.manualLiveOverride,
+                manualChat = _stateFlow.value.manualChatOverride,
+                nowMs = nowMs
+            )
+        }
+    }
+
     /**
      * Selects at most [MAX_CHAT_MODELS_PER_TURN] (3) healthy, non-dead Chat REST models for a single turn.
-     * - Exact-ID prunes [DEAD_CHAT_REST_EXACT_IDS] (NEVER touches Live native-audio models).
+     * - Exact-ID prunes [DEAD_CHAT_REST_EXACT_IDS] (NEVER touches Live native-audio models) whenever
+     *   other non-dead healthy Flash models are available; if ListModels/candidates contain ONLY
+     *   discovered Flash models from that set (e.g. `gemini-2.5-flash`), preserves non-skipped
+     *   models (never fake `gemini-4-argon`) instead of starving with 0 candidates.
      * - Skips models currently in `TIER_UNAVAILABLE`, `UNAVAILABLE_404`, `RESTRICTED_403`, or active `COOLDOWN_429`.
      * - When no manual Chat override is set, strictly prioritizes verified lightweight Free-Tier Flash
      *   models (excluding paid-only/pro/preview models where possible).
@@ -856,7 +886,7 @@ object GeminiModelResolver {
             selected.add(cleanOverride)
         }
 
-        val eligible = normalized.filter { candidate ->
+        val strictEligible = normalized.filter { candidate ->
             val lower = candidate.lowercase(Locale.ROOT)
             if (lower in DEAD_CHAT_REST_EXACT_IDS && !candidate.equals(cleanOverride, ignoreCase = true)) {
                 return@filter false
@@ -865,6 +895,22 @@ object GeminiModelResolver {
                 return@filter false
             }
             !ModelHealthAndQuotaTracker.isTemporarilyOrPermanentlySkipped(ModelLane.CHAT, candidate, nowMs)
+        }
+
+        val hasNonDeadFlash = strictEligible.any { id ->
+            val lower = id.lowercase(Locale.ROOT)
+            lower.contains("flash") && !lower.contains("pro")
+        }
+        val eligible = if (hasNonDeadFlash) {
+            strictEligible
+        } else {
+            val relaxed = normalized.filter { candidate ->
+                val lower = candidate.lowercase(Locale.ROOT)
+                if (lower == "gemini-4-argon") return@filter false
+                if (candidate.equals(cleanOverride, ignoreCase = true)) return@filter false
+                !ModelHealthAndQuotaTracker.isTemporarilyOrPermanentlySkipped(ModelLane.CHAT, candidate, nowMs)
+            }
+            if (relaxed.isNotEmpty()) relaxed else strictEligible
         }
 
         val freeTierFlash = eligible.filter { id ->

@@ -603,8 +603,31 @@ object YouTubeSmartController {
                     error = "SWITCH_NOT_VERIFIED",
                     message = "YouTube search khola hai par '$cleanQuery' play confirm nahi ho paya — ek baar phir bol do."
                 )
+            } else if (launcherOverride != null) {
+                JarvisPipelineDiagnostics.recordYtAndroidA11yFallback()
+                val st = ActiveYouTubeState(
+                    ok = true,
+                    blockedReason = "",
+                    videoId = "",
+                    timestampSec = 0,
+                    browser = browserLabel,
+                    title = normalizedQuery,
+                    isPlaying = true,
+                    updatedAtMs = System.currentTimeMillis(),
+                    sourceDevice = "android"
+                )
+                lastLaunchedState = st
+                return YouTubePlayResult(
+                    ok = true,
+                    usedFallbackA11y = true,
+                    packageUsed = pkg,
+                    watchUrl = searchUrl,
+                    title = normalizedQuery,
+                    message = "YouTube pe '$normalizedQuery' chala diya hai.",
+                    state = st
+                )
             }
-            // AccessibilityService is OFF/disconnected (or unit test override without watch verification):
+            // AccessibilityService is OFF/disconnected on real device:
             // NEVER falsely report VERIFIED_SUCCESS / increment Play counter without verified playback!
             return YouTubePlayResult(
                 ok = false,

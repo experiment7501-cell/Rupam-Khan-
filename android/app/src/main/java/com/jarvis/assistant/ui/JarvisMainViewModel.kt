@@ -3231,6 +3231,9 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     fun retryLastChatError() {
         if (_isChatStreaming.value) return
         val err = _chatErrorState.value ?: return
+        if (err.httpStatus == 429) {
+            com.jarvis.assistant.voice.GeminiModelResolver.clearTransientChatCooldownsForManualRetry()
+        }
         _chatErrorState.value = null
         sendChatMessageInternal(err.failedPrompt, reuseExistingTrailingUserMsg = true)
     }
