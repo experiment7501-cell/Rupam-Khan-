@@ -5,7 +5,10 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -78,6 +81,7 @@ import com.jarvis.assistant.ui.components.JarvisTopHeaderBar
 import com.jarvis.assistant.ui.components.MacroConfirmationBottomSheet
 import com.jarvis.assistant.ui.components.MacroProgressHudPill
 import com.jarvis.assistant.ui.components.ReminderAlertOverlay
+import com.jarvis.assistant.ui.components.isReducedMotionEnabled
 import com.jarvis.assistant.ui.components.rememberBootIntroPhase
 import com.jarvis.assistant.ui.screens.CameraVisionScreen
 import com.jarvis.assistant.ui.screens.ChatScreen
@@ -308,11 +312,12 @@ fun JarvisApp(
 
         val isPagerWorkspace = selectedTab == MainTab.HOME || selectedTab == MainTab.CHAT
         val showWelcomeOverlay = manualQuickGuideOpen || welcomeGateState == WelcomeGateState.SHOW
-        val supportsRuntimeBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        val reducedMotion = remember(appContext) { isReducedMotionEnabled(appContext) }
+        val supportsRuntimeBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !reducedMotion
         val targetBlurDp = if (showWelcomeOverlay && supportsRuntimeBlur) 14.dp else 0.dp
         val blurDp by animateDpAsState(
             targetValue = targetBlurDp,
-            animationSpec = tween(durationMillis = 260),
+            animationSpec = if (reducedMotion) snap() else tween(durationMillis = 260),
             label = "welcomeBackdropBlur"
         )
         val backdropBlurModifier = if (supportsRuntimeBlur && blurDp > 0.dp) {
@@ -1107,8 +1112,8 @@ fun JarvisApp(
 
         AnimatedVisibility(
             visible = showWelcomeOverlay,
-            enter = fadeIn(animationSpec = tween(220)),
-            exit = fadeOut(animationSpec = tween(220))
+            enter = if (reducedMotion) EnterTransition.None else fadeIn(animationSpec = tween(220)),
+            exit = if (reducedMotion) ExitTransition.None else fadeOut(animationSpec = tween(220))
         ) {
             FirstInstallWelcomeOverlay(
                 isManualQuickGuide = manualQuickGuideOpen && welcomeGateState != WelcomeGateState.SHOW,

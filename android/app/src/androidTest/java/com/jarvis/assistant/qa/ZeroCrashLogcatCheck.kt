@@ -13,6 +13,8 @@ import androidx.test.rule.GrantPermissionRule
 import com.jarvis.assistant.MainActivity
 import com.jarvis.assistant.ui.ActiveModalSheet
 import com.jarvis.assistant.ui.JarvisMainViewModel
+import com.jarvis.assistant.ui.onboarding.FirstInstallWelcomeGate
+import com.jarvis.assistant.ui.onboarding.WelcomeGateState
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -36,9 +38,26 @@ class ZeroCrashLogcatCheck {
     @get:Rule
     val rules: RuleChain = RuleChain.outerRule(permissionRule).around(composeRule)
 
-    private fun waitForTag(tag: String, timeoutMs: Long = 15_000L) {
+    private fun waitForTag(tag: String, timeoutMs: Long = 25_000L) {
         composeRule.waitUntil(timeoutMillis = timeoutMs) {
             composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    private fun ensureWelcomeDismissedIfShown(timeoutMs: Long = 25_000L) {
+        composeRule.waitUntil(timeoutMillis = timeoutMs) {
+            FirstInstallWelcomeGate.state.value != WelcomeGateState.CHECKING
+        }
+        if (FirstInstallWelcomeGate.state.value == WelcomeGateState.SHOW ||
+            composeRule.onAllNodesWithTag("first_install_welcome_overlay").fetchSemanticsNodes().isNotEmpty()
+        ) {
+            waitForTag("welcome_explore_app_button", timeoutMs)
+            composeRule.onNodeWithTag("welcome_explore_app_button").assertIsDisplayed().performClick()
+            composeRule.waitUntil(timeoutMillis = timeoutMs) {
+                FirstInstallWelcomeGate.state.value == WelcomeGateState.DISMISSED &&
+                    composeRule.onAllNodesWithTag("first_install_welcome_overlay").fetchSemanticsNodes().isEmpty()
+            }
+            composeRule.waitForIdle()
         }
     }
 
@@ -52,6 +71,7 @@ class ZeroCrashLogcatCheck {
         }
 
         try {
+            ensureWelcomeDismissedIfShown()
             waitForTag("dock_tab_home")
             composeRule.waitForIdle()
             val vm = ViewModelProvider(composeRule.activity)[JarvisMainViewModel::class.java]

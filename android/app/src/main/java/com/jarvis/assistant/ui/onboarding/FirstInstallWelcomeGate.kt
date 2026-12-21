@@ -120,7 +120,6 @@ object FirstInstallWelcomeGate {
             _state.value = WelcomeGateState.DISMISSED
             return WelcomeGateState.DISMISSED
         }
-        var resolved = WelcomeGateState.SHOW
         try {
             val hasUserFootprint = withContext(Dispatchers.IO) {
                 withTimeoutOrNull(FOOTPRINT_CHECK_TIMEOUT_MS) {
@@ -137,20 +136,27 @@ object FirstInstallWelcomeGate {
                     }
                 } ?: false
             }
-            resolved = if (hasUserFootprint) {
+            val resolved = if (_state.value != WelcomeGateState.CHECKING) {
+                _state.value
+            } else if (hasUserFootprint) {
                 markWelcomeSeen(appCtx)
                 WelcomeGateState.DISMISSED
             } else {
                 WelcomeGateState.SHOW
             }
+            if (_state.value == WelcomeGateState.CHECKING) {
+                _state.value = resolved
+            }
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Throwable) {
             // Fail open to SHOW rather than hanging forever in CHECKING.
-            resolved = WelcomeGateState.SHOW
+            if (_state.value == WelcomeGateState.CHECKING) {
+                _state.value = WelcomeGateState.SHOW
+            }
         } finally {
             if (_state.value == WelcomeGateState.CHECKING) {
-                _state.value = resolved
+                _state.value = WelcomeGateState.SHOW
             }
         }
         return _state.value

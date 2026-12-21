@@ -19,6 +19,8 @@ import com.jarvis.assistant.MainActivity
 import com.jarvis.assistant.data.MainTab
 import com.jarvis.assistant.ui.ActiveModalSheet
 import com.jarvis.assistant.ui.JarvisMainViewModel
+import com.jarvis.assistant.ui.onboarding.FirstInstallWelcomeGate
+import com.jarvis.assistant.ui.onboarding.WelcomeGateState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -41,9 +43,26 @@ class AppLaunchAndNavigationSmokeTest {
     @get:Rule
     val rules: RuleChain = RuleChain.outerRule(permissionRule).around(composeRule)
 
-    private fun waitForTag(tag: String, timeoutMs: Long = 15_000L) {
+    private fun waitForTag(tag: String, timeoutMs: Long = 25_000L) {
         composeRule.waitUntil(timeoutMillis = timeoutMs) {
             composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    private fun ensureWelcomeDismissedIfShown(timeoutMs: Long = 25_000L) {
+        composeRule.waitUntil(timeoutMillis = timeoutMs) {
+            FirstInstallWelcomeGate.state.value != WelcomeGateState.CHECKING
+        }
+        if (FirstInstallWelcomeGate.state.value == WelcomeGateState.SHOW ||
+            composeRule.onAllNodesWithTag("first_install_welcome_overlay").fetchSemanticsNodes().isNotEmpty()
+        ) {
+            waitForTag("welcome_explore_app_button", timeoutMs)
+            composeRule.onNodeWithTag("welcome_explore_app_button").assertIsDisplayed().performClick()
+            composeRule.waitUntil(timeoutMillis = timeoutMs) {
+                FirstInstallWelcomeGate.state.value == WelcomeGateState.DISMISSED &&
+                    composeRule.onAllNodesWithTag("first_install_welcome_overlay").fetchSemanticsNodes().isEmpty()
+            }
+            composeRule.waitForIdle()
         }
     }
 
@@ -51,6 +70,9 @@ class AppLaunchAndNavigationSmokeTest {
     fun coldLaunchNavigationSettingsAndActivityRecreation_succeedWithoutCrashes() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         assertEquals("com.jarvis.assistant", ctx.packageName)
+
+        // Ensure First-Install Welcome Note settles and is dismissed before Home Hub navigation
+        ensureWelcomeDismissedIfShown()
 
         // Wait for cold-launch choreography and primary dock to settle
         waitForTag("dock_tab_home")
@@ -110,6 +132,7 @@ class AppLaunchAndNavigationSmokeTest {
         composeRule.activityRule.scenario.recreate()
         waitForTag("dock_tab_home")
         composeRule.waitForIdle()
+        assertEquals(WelcomeGateState.DISMISSED, FirstInstallWelcomeGate.state.value)
         composeRule.onNodeWithText("JARVIS").assertIsDisplayed()
         composeRule.onNodeWithTag("dock_tab_home").assertIsDisplayed()
         val vmAfter = ViewModelProvider(composeRule.activity)[JarvisMainViewModel::class.java]
