@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="328" height="62" viewBox="0 0 328 62" role="img" aria-label="Release Notes and Builds">
+  <defs>
+    <linearGradient id="pillDark" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1E2A2B"/>
+      <stop offset="100%" stop-color="#131B1C"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="5" width="324" height="54" rx="18" fill="#0B1011"/>
+  <rect x="2" y="2" width="324" height="54" rx="18" fill="url(#pillDark)" stroke="#334E4B" stroke-width="1.5"/>
+  <rect x="4" y="4" width="320" height="50" rx="16" fill="none" stroke="#FAF7F2" stroke-opacity="0.06" stroke-width="1"/>
+  <!-- Tag Icon -->
+  <path d="M27 29.5v-8a2.5 2.5 0 0 1 2.5-2.5h8l10.5 10.5a2.4 2.4 0 0 1 0 3.4l-6.6 6.6a2.4 2.4 0 0 1-3.4 0L27 29.5z" fill="none" stroke="#E8A464" stroke-width="2.2" stroke-linejoin="round"/>
+  <circle cx="33.5" cy="25.5" r="2.2" fill="#E8A464"/>
+  <text x="64" y="34.5" fill="#FAF7F2" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="17" font-weight="700">Release Notes &amp; Builds</text>
+  <path d="M297 23l6 6-6 6" fill="none" stroke="#7DC4BE" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

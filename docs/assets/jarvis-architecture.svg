@@ -1,0 +1,159 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="920" viewBox="0 0 1200 920" role="img" aria-label="JARVIS AI Assistant V7.5 System Architecture and Zero-Trust Privacy Flow">
+  <defs>
+    <linearGradient id="archBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#111718"/>
+      <stop offset="50%" stop-color="#162021"/>
+      <stop offset="100%" stop-color="#0D1314"/>
+    </linearGradient>
+    <linearGradient id="cardSurface" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1F2D2E"/>
+      <stop offset="100%" stop-color="#162122"/>
+    </linearGradient>
+    <linearGradient id="tealHeroCard" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1D6661"/>
+      <stop offset="100%" stop-color="#11403D"/>
+    </linearGradient>
+    <linearGradient id="shieldCard" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#33211E"/>
+      <stop offset="100%" stop-color="#211715"/>
+    </linearGradient>
+    <linearGradient id="memoryBar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#1B2829"/>
+      <stop offset="50%" stop-color="#213534"/>
+      <stop offset="100%" stop-color="#1B2829"/>
+    </linearGradient>
+    <radialGradient id="topGlow" cx="50%" cy="0%" r="55%">
+      <stop offset="0%" stop-color="#21706B" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#111718" stop-opacity="0"/>
+    </radialGradient>
+    <marker id="arrowTeal" viewBox="0 0 12 12" refX="6" refY="9" markerWidth="10" markerHeight="10" orient="auto">
+      <path d="M1.5 2L6 9.5L10.5 2" fill="none" stroke="#6BCAC3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="arrowAmber" viewBox="0 0 12 12" refX="6" refY="9" markerWidth="10" markerHeight="10" orient="auto">
+      <path d="M1.5 2L6 9.5L10.5 2" fill="none" stroke="#E8A464" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+
+  <!-- Outer Dark-Obsidian Frame with Dark-Mode Separation Border -->
+  <rect x="8" y="8" width="1184" height="904" rx="34" fill="url(#archBg)"/>
+  <rect x="8" y="8" width="1184" height="904" rx="34" fill="url(#topGlow)"/>
+  <rect x="8" y="8" width="1184" height="904" rx="34" fill="none" stroke="#2D4644" stroke-width="1.6"/>
+  <rect x="10" y="10" width="1180" height="900" rx="32" fill="none" stroke="#FAF7F2" stroke-opacity="0.06" stroke-width="1"/>
+
+  <!-- Header -->
+  <text x="600" y="58" text-anchor="middle" fill="#FAF7F2" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="28" font-weight="800" letter-spacing="-0.4">JARVIS V7.5 — System Architecture &amp; Privacy Flow</text>
+  <text x="600" y="88" text-anchor="middle" fill="#B5C8C6" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="16.5" font-weight="500">Multimodal Inputs · On-Device Arbitration · Dynamic Gemini Engine · Dual Android &amp; Windows Execution</text>
+  <line x1="60" y1="108" x2="1140" y2="108" stroke="#2C4240" stroke-width="1.2"/>
+
+  <!-- TIER 1: INPUT & PERCEPTION -->
+  <g>
+    <rect x="48" y="128" width="1104" height="114" rx="22" fill="url(#cardSurface)" stroke="#314C49" stroke-width="1.4"/>
+    <text x="74" y="160" fill="#7CE2DC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="16" font-weight="800" letter-spacing="1.2">1 · INPUT &amp; PERCEPTION LAYER</text>
+
+    <g font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="16" font-weight="700" text-anchor="middle">
+      <rect x="74" y="176" width="194" height="48" rx="14" fill="#131C1D" stroke="#35514E" stroke-width="1.2"/>
+      <circle cx="101" cy="200" r="5" fill="#E8A464"/>
+      <text x="180" y="206" fill="#FAF7F2">Wake-Word</text>
+
+      <rect x="288" y="176" width="204" height="48" rx="14" fill="#131C1D" stroke="#35514E" stroke-width="1.2"/>
+      <circle cx="315" cy="200" r="5" fill="#DE6444"/>
+      <text x="399" y="206" fill="#FAF7F2">24kHz Live Mic</text>
+
+      <rect x="512" y="176" width="184" height="48" rx="14" fill="#131C1D" stroke="#35514E" stroke-width="1.2"/>
+      <circle cx="539" cy="200" r="5" fill="#7CE2DC"/>
+      <text x="613" y="206" fill="#FAF7F2">Text Chat</text>
+
+      <rect x="716" y="176" width="196" height="48" rx="14" fill="#131C1D" stroke="#35514E" stroke-width="1.2"/>
+      <circle cx="743" cy="200" r="5" fill="#E8A464"/>
+      <text x="823" y="206" fill="#FAF7F2">Live Camera</text>
+
+      <rect x="932" y="176" width="194" height="48" rx="14" fill="#131C1D" stroke="#35514E" stroke-width="1.2"/>
+      <circle cx="959" cy="200" r="5" fill="#6BCAC3"/>
+      <text x="1038" y="206" fill="#FAF7F2">Screen Share</text>
+    </g>
+  </g>
+
+  <!-- Connector 1 -> 2 -->
+  <line x1="600" y1="242" x2="600" y2="280" stroke="#6BCAC3" stroke-width="2.6" marker-end="url(#arrowTeal)"/>
+
+  <!-- TIER 2: ARBITRATION & PRIVACY SHIELD -->
+  <g>
+    <text x="74" y="302" fill="#E8A464" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="16" font-weight="800" letter-spacing="1.2">2 · ON-DEVICE ARBITRATION &amp; ZERO-TRUST PRIVACY SHIELD</text>
+
+    <!-- Left Card: VisionFrameArbitrator -->
+    <rect x="48" y="314" width="538" height="114" rx="22" fill="url(#cardSurface)" stroke="#355652" stroke-width="1.4"/>
+    <circle cx="88" cy="355" r="18" fill="#185A56" stroke="#7CE2DC" stroke-opacity="0.45" stroke-width="1.3"/>
+    <path d="M80 355c4.5-6 11.5-6 16 0-4.5 6-11.5 6-16 0z" fill="none" stroke="#FAF7F2" stroke-width="2"/>
+    <circle cx="88" cy="355" r="2.6" fill="#FAF7F2"/>
+    <text x="120" y="357" fill="#FAF7F2" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="21" font-weight="800">VisionFrameArbitrator</text>
+    <text x="76" y="390" fill="#C4D4D3" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="500">1 / 0.2 FPS Passive Share · 2 FPS Automation Burst</text>
+    <text x="76" y="413" fill="#8CD2CC" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14.5" font-weight="600">&lt;300ms Fast Reels/Shorts Scroll · Zero Collision</text>
+
+    <!-- Right Card: Offline Privacy Shield -->
+    <rect x="614" y="314" width="538" height="114" rx="22" fill="url(#shieldCard)" stroke="#6B3D34" stroke-width="1.4"/>
+    <circle cx="654" cy="355" r="18" fill="#B8432A" stroke="#F4B28E" stroke-opacity="0.45" stroke-width="1.3"/>
+    <path d="M654 344l9 4v6c0 5-3.8 8.8-9 10.6-5.2-1.8-9-5.6-9-10.6v-6l9-4z" fill="none" stroke="#FAF7F2" stroke-width="2" stroke-linejoin="round"/>
+    <text x="686" y="357" fill="#FAF7F2" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="21" font-weight="800">Offline Privacy Shield</text>
+    <text x="642" y="390" fill="#E6D2CC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="500">On-Device ML Kit OCR + FLAG_SECURE Detection</text>
+    <text x="642" y="413" fill="#F2AE93" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14.5" font-weight="600">0 FPS Blackout on OTP, UPI PIN, Banking &amp; Keys</text>
+  </g>
+
+  <!-- Connector 2 -> 3 -->
+  <line x1="317" y1="428" x2="317" y2="462" stroke="#6BCAC3" stroke-width="2.4"/>
+  <line x1="883" y1="428" x2="883" y2="462" stroke="#E8A464" stroke-width="2.4"/>
+  <line x1="317" y1="462" x2="883" y2="462" stroke="#4D7E7A" stroke-width="2.2"/>
+  <line x1="600" y1="462" x2="600" y2="480" stroke="#6BCAC3" stroke-width="2.6" marker-end="url(#arrowTeal)"/>
+
+  <!-- TIER 3: DYNAMIC GEMINI ENGINE -->
+  <g>
+    <rect x="48" y="486" width="1104" height="128" rx="24" fill="url(#tealHeroCard)" stroke="#5FBAB4" stroke-opacity="0.72" stroke-width="1.6"/>
+    <text x="76" y="520" fill="#C4ECE9" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="16" font-weight="800" letter-spacing="1.2">3 · DYNAMIC MULTIMODAL INTELLIGENCE (BYOK LOCAL API KEY)</text>
+    <text x="76" y="550" fill="#FAF7F2" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="22" font-weight="800">Zero-Hardcode ListModels Discovery &amp; Resilient Auto-Fallback</text>
+
+    <g font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="700" text-anchor="middle">
+      <rect x="76" y="564" width="246" height="36" rx="12" fill="#0E3835" stroke="#7CE2DC" stroke-opacity="0.55" stroke-width="1.2"/>
+      <text x="199" y="587.5" fill="#FAF7F2">gemini-4-helium · Chat</text>
+
+      <rect x="338" y="564" width="214" height="36" rx="12" fill="#0E3835" stroke="#E8A464" stroke-opacity="0.6" stroke-width="1.2"/>
+      <text x="445" y="587.5" fill="#FAF7F2">Think Deeper Mode</text>
+
+      <rect x="568" y="564" width="236" height="36" rx="12" fill="#0E3835" stroke="#7CE2DC" stroke-opacity="0.45" stroke-width="1.2"/>
+      <text x="686" y="587.5" fill="#FAF7F2">flash-lite · Background</text>
+
+      <rect x="820" y="564" width="304" height="36" rx="12" fill="#0E3835" stroke="#F4B28E" stroke-opacity="0.6" stroke-width="1.2"/>
+      <text x="972" y="587.5" fill="#FAF7F2">v1alpha 24kHz Affective Live</text>
+    </g>
+  </g>
+
+  <!-- Connectors 3 -> 4A & 4B -->
+  <line x1="340" y1="614" x2="340" y2="652" stroke="#6BCAC3" stroke-width="2.6" marker-end="url(#arrowTeal)"/>
+  <line x1="860" y1="614" x2="860" y2="652" stroke="#E8A464" stroke-width="2.6" marker-end="url(#arrowAmber)"/>
+
+  <!-- TIER 4: DUAL EXECUTION -->
+  <g>
+    <!-- 4A Android -->
+    <rect x="48" y="658" width="538" height="122" rx="22" fill="url(#cardSurface)" stroke="#395A56" stroke-width="1.4"/>
+    <text x="76" y="690" fill="#7CE2DC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="800" letter-spacing="1.0">4A · ANDROID EXECUTION ENGINE</text>
+    <text x="76" y="720" fill="#FAF7F2" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="20" font-weight="800">Accessibility · Hardware · Auto-Reply</text>
+    <text x="76" y="748" fill="#C4D4D3" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="500">WhatsApp · Instagram · Telegram · Alarms · Calls</text>
+    <text x="76" y="768" fill="#8CD2CC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="600">Media Co-Existence Listening + YouTube Ad-Skip</text>
+
+    <!-- 4B Windows PC -->
+    <rect x="614" y="658" width="538" height="122" rx="22" fill="url(#cardSurface)" stroke="#5C4936" stroke-width="1.4"/>
+    <text x="642" y="690" fill="#E8A464" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="800" letter-spacing="1.0">4B · WINDOWS PC COMPANION (pc_daemon V7.5)</text>
+    <text x="642" y="720" fill="#FAF7F2" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="20" font-weight="800">Direct E2EE Wi-Fi / Hotspot Bridge</text>
+    <text x="642" y="748" fill="#D4CBC2" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="500">113 Capabilities · Encrypted QR Pairing · One-Soul</text>
+    <text x="642" y="768" fill="#F0B982" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="600">Adaptive 1–2 FPS DXGI HiDPI · Lock / UAC Honest</text>
+  </g>
+
+  <!-- Connectors 4 -> 5 -->
+  <line x1="340" y1="780" x2="340" y2="808" stroke="#6BCAC3" stroke-width="2.4" marker-end="url(#arrowTeal)"/>
+  <line x1="860" y1="780" x2="860" y2="808" stroke="#E8A464" stroke-width="2.4" marker-end="url(#arrowAmber)"/>
+
+  <!-- TIER 5: LIVING SOUL & ENCRYPTED LOCAL MEMORY -->
+  <g>
+    <rect x="48" y="814" width="1104" height="78" rx="20" fill="url(#memoryBar)" stroke="#385754" stroke-width="1.4"/>
+    <text x="600" y="844" text-anchor="middle" fill="#7CE2DC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="800" letter-spacing="1.1">5 · LIVING SOUL &amp; ENCRYPTED LOCAL MEMORY (ON-DEVICE ONLY)</text>
+    <text x="600" y="874" text-anchor="middle" fill="#FAF7F2" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="16" font-weight="600">Turn-1 Fact Extractor   ·   SQLite v23 Chapters &amp; Lore   ·   4-Axis Affective Engine   ·   EncryptedSharedPreferences</text>
+  </g>
+</svg>

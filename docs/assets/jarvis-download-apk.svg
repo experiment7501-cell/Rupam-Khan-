@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="98" viewBox="0 0 680 98" role="img" aria-label="Download JARVIS V7.5 for Android — Official Signed APK">
+  <defs>
+    <linearGradient id="clayTealBtn" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#247872"/>
+      <stop offset="55%" stop-color="#185A56"/>
+      <stop offset="100%" stop-color="#0E3B38"/>
+    </linearGradient>
+    <linearGradient id="btnHighlight" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="50%" stop-color="#A8E6E1" stop-opacity="0.48"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="badgeDisk" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#113E3B"/>
+      <stop offset="100%" stop-color="#0A2826"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Sculpted Bottom Clay Lip -->
+  <rect x="4" y="8" width="672" height="86" rx="26" fill="#082422"/>
+  <!-- Primary 3D Clay Button Surface -->
+  <rect x="4" y="3" width="672" height="86" rx="26" fill="url(#clayTealBtn)" stroke="#4EA8A2" stroke-opacity="0.72" stroke-width="1.6"/>
+  <rect x="7" y="6" width="666" height="80" rx="23" fill="none" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1"/>
+  <line x1="68" y1="4.5" x2="612" y2="4.5" stroke="url(#btnHighlight)" stroke-width="1.8"/>
+
+  <!-- Left Download Emblem Disk -->
+  <circle cx="58" cy="46" r="28" fill="url(#badgeDisk)" stroke="#6BCAC3" stroke-opacity="0.45" stroke-width="1.5"/>
+  <path d="M58 31v21m0 0l-9-9m9 9l9-9M44 60h28" fill="none" stroke="#FAF7F2" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Main Label & Sub-caption -->
+  <text x="104" y="42" fill="#FAF7F2" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="24" font-weight="800" letter-spacing="-0.3">Download JARVIS V7.5 for Android</text>
+  <text x="104" y="67" fill="#CBEAE7" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="600">Official Signed APK · 1-Tap Install &amp; Zero-Data-Loss In-Place Update</text>
+
+  <!-- Right Chevron Indicator -->
+  <path d="M634 37l9 9-9 9" fill="none" stroke="#E8A464" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
