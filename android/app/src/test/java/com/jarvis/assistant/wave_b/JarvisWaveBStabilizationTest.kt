@@ -291,7 +291,8 @@ class JarvisWaveBStabilizationTest {
             )
             assertFalse(fanEval.action == AdaptiveBargeInAction.TRIGGER_BARGE_IN)
         }
-        val speechEval = detector.onCaptureFrame(
+        // Loudspeaker (MODE_NORMAL) requires 55–75ms sustained speech to avoid self-cutoffs (<30ms stays CONTINUE_MONITORING)
+        val speakerTransientEval = detector.onCaptureFrame(
             rms = 0.18f,
             spectralFlatness = 0.20f,
             frameDurationMs = 20L,
@@ -300,7 +301,20 @@ class JarvisWaveBStabilizationTest {
             inPostSpeechEchoLockout = false,
             nowMs = 2_000L
         )
-        assertEquals(AdaptiveBargeInAction.TRIGGER_BARGE_IN, speechEval.action)
+        assertEquals(AdaptiveBargeInAction.CONTINUE_MONITORING, speakerTransientEval.action)
+
+        // Headset/earbuds keep instant <30ms barge-in onset
+        detector.resetUtterance()
+        val headsetSpeechEval = detector.onCaptureFrame(
+            rms = 0.18f,
+            spectralFlatness = 0.20f,
+            frameDurationMs = 20L,
+            aiSpeaking = true,
+            isHeadsetConnected = true,
+            inPostSpeechEchoLockout = false,
+            nowMs = 2_100L
+        )
+        assertEquals(AdaptiveBargeInAction.TRIGGER_BARGE_IN, headsetSpeechEval.action)
     }
 
     @Test
