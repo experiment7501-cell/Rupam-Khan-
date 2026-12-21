@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 enum class PrivacyShieldAction(val wireValue: String) {
@@ -66,8 +67,11 @@ fun interface FrameTextExtractor {
  */
 object PrivacyShieldFirewall {
 
-    const val PRE_SEND_PRIVACY_LATCH_TIMEOUT_MS = 250L
+    const val PRE_SEND_PRIVACY_LATCH_TIMEOUT_MS = 450L
     const val BLACKOUT_COOLDOWN_MS = 4_000L
+    const val OCR_STALE_INFLIGHT_WATCHDOG_MS = 2_000L
+    const val OCR_DIAG_LOG_THROTTLE_MS = 30_000L
+    const val OCR_MAX_DOWNSCALE_DIM = 960
 
     private val _isManuallyPaused = MutableStateFlow(false)
     val isManuallyPaused: StateFlow<Boolean> = _isManuallyPaused.asStateFlow()
@@ -77,6 +81,10 @@ object PrivacyShieldFirewall {
 
     private val _ocrRuntimeErrorsCount = AtomicLong(0L)
     val ocrRuntimeErrorsCount: Long get() = _ocrRuntimeErrorsCount.get()
+
+    private val ocrInFlight = AtomicBoolean(false)
+    private val ocrInFlightStartedAtMs = AtomicLong(0L)
+    private val lastOcrTimeoutDiagAtMs = AtomicLong(0L)
 
     @Volatile
     private var blackoutHoldUntilMs: Long = 0L
@@ -281,33 +289,61 @@ object PrivacyShieldFirewall {
             )
         }
 
+        var nonHighRiskOcrSkipped = false
         val effectiveRegions = if (regions.isEmpty() && bitmap != null) {
-            try {
-                val legacyExtractor = cameraFrameTextExtractor
-                if (legacyExtractor != null) {
-                    legacyExtractor.extractRegions(bitmap)
-                } else {
-                    resolveOcrEngine().extractRegions(bitmap, rotationDegrees)
-                }
-            } catch (err: Throwable) {
-                _ocrRuntimeErrorsCount.incrementAndGet()
-                runCatching<Unit> {
-                    JarvisPipelineDiagnostics.recordError(
-                        component = "PrivacyShieldFirewall",
-                        message = "Bundled OCR inspection error (highRisk=$highRiskContextActive)",
-                        throwable = err
-                    )
-                }
+            // Single-flight guard with stale in-flight watchdog so a wedged ML Kit task NEVER deadlocks frames
+            val prevStarted = ocrInFlightStartedAtMs.get()
+            if (ocrInFlight.get() && prevStarted > 0L && (nowMs - prevStarted) > OCR_STALE_INFLIGHT_WATCHDOG_MS) {
+                ocrInFlight.set(false)
+                ocrInFlightStartedAtMs.set(0L)
+            }
+            if (!ocrInFlight.compareAndSet(false, true)) {
+                nonHighRiskOcrSkipped = !highRiskContextActive
+                recordOcrTimeoutSkippedThrottled(nowMs, "OCR busy (single-flight skip)")
                 if (highRiskContextActive) {
-                    recordBlackout("layer3_ocr_error_fail_closed_high_risk", nowMs)
+                    recordBlackout("layer3_ocr_busy_fail_closed_high_risk", nowMs)
                     return PrivacyFrameInspectionResult(
                         action = PrivacyShieldAction.HARD_DROP_FRAME,
                         redactedBitmap = null,
                         canPersistToStorage = false,
-                        reason = "layer3_ocr_error_fail_closed_high_risk"
+                        reason = "layer3_ocr_busy_fail_closed_high_risk"
                     )
                 }
                 emptyList()
+            } else {
+                ocrInFlightStartedAtMs.set(nowMs)
+                try {
+                    // Always pass an independent downscaled immutable copy; NEVER call recycle() on it
+                    // in `finally` because a timed-out ML Kit task may still hold a native reference.
+                    val ocrBitmap = prepareSafeOcrBitmapCopy(bitmap)
+                    val legacyExtractor = cameraFrameTextExtractor
+                    if (legacyExtractor != null) {
+                        legacyExtractor.extractRegions(ocrBitmap)
+                    } else {
+                        resolveOcrEngine().extractRegions(ocrBitmap, rotationDegrees)
+                    }
+                } catch (err: Throwable) {
+                    _ocrRuntimeErrorsCount.incrementAndGet()
+                    nonHighRiskOcrSkipped = !highRiskContextActive
+                    recordOcrTimeoutSkippedThrottled(
+                        nowMs,
+                        "Bundled OCR inspection timeout/error (highRisk=$highRiskContextActive)",
+                        err
+                    )
+                    if (highRiskContextActive) {
+                        recordBlackout("layer3_ocr_error_fail_closed_high_risk", nowMs)
+                        return PrivacyFrameInspectionResult(
+                            action = PrivacyShieldAction.HARD_DROP_FRAME,
+                            redactedBitmap = null,
+                            canPersistToStorage = false,
+                            reason = "layer3_ocr_error_fail_closed_high_risk"
+                        )
+                    }
+                    emptyList()
+                } finally {
+                    ocrInFlightStartedAtMs.set(0L)
+                    ocrInFlight.set(false)
+                }
             }
         } else {
             regions
@@ -362,8 +398,52 @@ object PrivacyShieldFirewall {
             redactedBitmap = bitmap,
             maskedRegionCount = 0,
             canPersistToStorage = true,
-            reason = "layer3_clean"
+            reason = if (nonHighRiskOcrSkipped) "layer3_ocr_timeout_allow_non_high_risk" else "layer3_clean"
         )
+    }
+
+    private fun recordOcrTimeoutSkippedThrottled(
+        nowMs: Long,
+        message: String,
+        throwable: Throwable? = null
+    ) {
+        runCatching<Unit> { JarvisPipelineDiagnostics.recordOcrTimeoutSkipped() }
+        val prev = lastOcrTimeoutDiagAtMs.get()
+        if ((nowMs - prev) >= OCR_DIAG_LOG_THROTTLE_MS &&
+            lastOcrTimeoutDiagAtMs.compareAndSet(prev, nowMs)
+        ) {
+            runCatching<Unit> {
+                JarvisPipelineDiagnostics.recordError(
+                    component = "PrivacyShieldFirewall",
+                    message = message,
+                    throwable = throwable
+                )
+            }
+        }
+    }
+
+    private fun prepareSafeOcrBitmapCopy(source: Bitmap): Bitmap {
+        return try {
+            val w = source.width
+            val h = source.height
+            if (w <= 0 || h <= 0) return source
+            val maxDim = maxOf(w, h)
+            if (maxDim > OCR_MAX_DOWNSCALE_DIM) {
+                val scale = OCR_MAX_DOWNSCALE_DIM.toFloat() / maxDim.toFloat()
+                val targetW = (w * scale).toInt().coerceAtLeast(1)
+                val targetH = (h * scale).toInt().coerceAtLeast(1)
+                val scaled = Bitmap.createScaledBitmap(source, targetW, targetH, true)
+                if (scaled.isMutable) {
+                    scaled.copy(Bitmap.Config.ARGB_8888, false)
+                } else {
+                    scaled
+                }
+            } else {
+                source.copy(Bitmap.Config.ARGB_8888, false) ?: source
+            }
+        } catch (_: Throwable) {
+            source
+        }
     }
 
     fun containsHardDropSecret(text: String): Boolean {
@@ -445,10 +525,20 @@ object PrivacyShieldFirewall {
         _isManuallyPaused.value = false
         _blackoutEventsCount.set(0L)
         _ocrRuntimeErrorsCount.set(0L)
+        ocrInFlight.set(false)
+        ocrInFlightStartedAtMs.set(0L)
+        lastOcrTimeoutDiagAtMs.set(0L)
         blackoutHoldUntilMs = 0L
         lastBlackoutReason = ""
         cameraFrameTextExtractor = null
         releaseOcrEngine()
         clockMsProvider = { System.currentTimeMillis() }
     }
+
+    internal fun simulateStuckOcrInFlightForTesting(startedAtMs: Long) {
+        ocrInFlightStartedAtMs.set(startedAtMs)
+        ocrInFlight.set(true)
+    }
+
+    internal fun isOcrInFlightForTesting(): Boolean = ocrInFlight.get()
 }

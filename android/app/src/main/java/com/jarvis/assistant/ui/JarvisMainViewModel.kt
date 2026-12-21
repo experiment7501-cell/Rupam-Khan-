@@ -1219,6 +1219,18 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                                 "[PC_AUTOMATION_DIRECT_RESULT ok=${outcome.ok}] ${outcome.summary}"
                             )
                         }
+                    } else {
+                        val fastMatch = com.jarvis.assistant.automation.LocalImperativeFastPathRouter.parse(cleanIncoming)
+                        if (fastMatch != null &&
+                            com.jarvis.assistant.automation.LocalImperativeFastPathRouter.shouldAllowDispatch(fastMatch.normalizedSignature)
+                        ) {
+                            viewModelScope.launch(Dispatchers.IO) {
+                                val res = executeLocalFastPathMatch(fastMatch)
+                                liveClient.sendSystemStatusUpdate(
+                                    "[LOCAL_FAST_PATH_RESULT status=${res.optString("status")}] ${res.optString("message")}"
+                                )
+                            }
+                        }
                     }
                     if (!liveBriefingKickoffSent.get() || greetingSegmentGuard.isOpeningInFlight()) {
                         greetingSegmentGuard.markDirectIntentBypass()
@@ -1521,6 +1533,33 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     "live_voice"
                 }
                 flushPendingUserBubbleBeforeToolOrAssistant(modeNow)
+                // Anti-double-launch dedup parity between Live transcription and tool calls (~3.5s window)
+                val normalizedLower = toolName.trim().lowercase()
+                val dedupSig = when (normalizedLower) {
+                    "search_youtube" -> {
+                        val q = com.jarvis.assistant.automation.LocalImperativeFastPathRouter
+                            .cleanYouTubeSearchQuery(args.optString("query", args.optString("text", "")))
+                        if (q.isNotBlank()) "yt_play:${q.lowercase()}" else ""
+                    }
+                    "control_youtube" -> {
+                        val act = args.optString("action", "skip_ad").trim().lowercase()
+                        "yt_ctrl:$act"
+                    }
+                    "open_app", "open_android_app" -> {
+                        val app = args.optString("app_name", "").trim().lowercase()
+                        if (app.isNotBlank()) "open_app:$app" else ""
+                    }
+                    else -> ""
+                }
+                if (dedupSig.isNotBlank() &&
+                    !com.jarvis.assistant.automation.LocalImperativeFastPathRouter.shouldAllowDispatch(dedupSig)
+                ) {
+                    return JSONObject()
+                        .put("ok", true)
+                        .put("status", "VERIFIED_SUCCESS")
+                        .put("tool", toolName)
+                        .put("message", "Ye action abhi execute ho chuka hai (duplicate launch skipped).")
+                }
                 liveTranscriptBubbleOrderer.commitToolAck("Running $toolName...")
                 _liveState.update { it.copy(activeToolStatus = "Running $toolName...") }
                 val res = toolExecutor.execute(toolName, args)
@@ -1532,6 +1571,20 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     )
 
     init {
+        // Re-bind live vision state / active context immediately after a goAway session resumption
+        liveClient.onSessionResumedCallback = {
+            val screenOn = _liveState.value.screenVisionActive || com.jarvis.assistant.JarvisScreenShareService.isRunning()
+            val camOn = _liveState.value.cameraVisionActive
+            if (screenOn || camOn) {
+                com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordVisionActive(true)
+                val summary = buildString {
+                    append("[SESSION_RESUMED_VISION_ACTIVE] ")
+                    if (screenOn) append("Screen Share stream is still ON. ")
+                    if (camOn) append("Camera Vision stream is still ON. ")
+                }.trim()
+                liveClient.sendSystemStatusUpdate(summary)
+            }
+        }
         // Phase 4 Hyper-Awareness <100ms instant Silent Hold & Hardware Shield initialization
         ConversationalHyperAwarenessEngine.setImmediateCallbacks(
             onImmediateSilentHold = {
@@ -2783,7 +2836,10 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     subtextFlag = "NONE",
                     antiFixItActive = com.jarvis.assistant.hyperawareness.EmpathyListeningLock.currentState.antiFixItMode,
                     wingmanShieldActive = com.jarvis.assistant.hyperawareness.SocialContextShield.isActive(nowMs),
-                    visualCoPresenceActive = com.jarvis.assistant.hyperawareness.VisualCoPresenceEngine.currentState.active,
+                    visualCoPresenceActive = com.jarvis.assistant.hyperawareness.VisualCoPresenceEngine.currentState.active ||
+                        _liveState.value.screenVisionActive ||
+                        _liveState.value.cameraVisionActive ||
+                        com.jarvis.assistant.JarvisScreenShareService.isRunning(),
                     voiceName = prep.lockedVoice,
                     soulPromptTokens = UnifiedJarvisSoulProvider.lastComposedV5TotalTokens
                 )
@@ -3348,6 +3404,47 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     }
                 }
 
+                // Zero-API Deterministic Local Fast-Path Router (never burns Chat REST quota on YouTube/app/device commands)
+                if (!hasAnyMedia) {
+                    val fastMatch = com.jarvis.assistant.automation.LocalImperativeFastPathRouter.parse(effectivePrompt)
+                    if (fastMatch != null) {
+                        val fastReply = if (!com.jarvis.assistant.automation.LocalImperativeFastPathRouter.shouldAllowDispatch(fastMatch.normalizedSignature)) {
+                            "Ye action abhi chala diya gaya tha — duplicate launch skip kiya hai."
+                        } else {
+                            val res = executeLocalFastPathMatch(fastMatch)
+                            val baseMsg = res.optString("message").ifBlank {
+                                if (res.optBoolean("ok", false)) "Done." else "Ye action abhi verify nahi ho paya."
+                            }.replace(com.jarvis.assistant.automation.GroundedToolResult.HARD_FACT_GUARD_TAG, "").trim()
+                            if (fastMatch.hasRemainingHeavyTask) {
+                                val quotaNote = if (com.jarvis.assistant.voice.GeminiModelResolver.isChatQuotaBlockedNow()) {
+                                    "API quota limit ki wajah se abhi skip hai — quota reset hone ya nayi key dalne par try kijiye."
+                                } else {
+                                    "Alag message mein bhejiye to main turant handle karunga."
+                                }
+                                "$baseMsg\n\nSecond step (\"${fastMatch.remainingHeavyTask}\"): $quotaNote"
+                            } else {
+                                baseMsg
+                            }
+                        }
+                        val assistantMsg = ChatMessageItem(
+                            id = "a_${UUID.randomUUID().toString().take(8)}",
+                            role = "assistant",
+                            text = fastReply,
+                            timestampMs = System.currentTimeMillis(),
+                            sessionId = targetSessionId
+                        )
+                        vault.insertMessageAndTouchSession(
+                            sessionId = targetSessionId,
+                            item = assistantMsg,
+                            fallbackMode = ChatSessionMode.CHAT
+                        )
+                        if (activeChatGeneration.get() == generation && _activeSessionId.value == targetSessionId) {
+                            _activeSessionMessages.value = vault.queryMessagesForSession(targetSessionId)
+                        }
+                        return@launch
+                    }
+                }
+
                 val selfSnapshot = JarvisSelfAwareness.buildPromptSnapshot(
                     appContext = appContext,
                     settingsStore = settingsStore,
@@ -3707,7 +3804,10 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                         subtextFlag = chatSubtext.flagWire,
                         antiFixItActive = v5EmpathyState.antiFixItMode,
                         wingmanShieldActive = chatShieldNow,
-                        visualCoPresenceActive = com.jarvis.assistant.hyperawareness.VisualCoPresenceEngine.currentState.active,
+                        visualCoPresenceActive = com.jarvis.assistant.hyperawareness.VisualCoPresenceEngine.currentState.active ||
+                            _liveState.value.screenVisionActive ||
+                            _liveState.value.cameraVisionActive ||
+                            com.jarvis.assistant.JarvisScreenShareService.isRunning(),
                         soulPromptTokens = UnifiedJarvisSoulProvider.lastComposedV5TotalTokens,
                         sadnessEmpathyLockActive = chatArc.sadnessEmpathyLock,
                         witGain = chatProsody.witGain,
@@ -4433,13 +4533,94 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    private suspend fun executeLocalFastPathMatch(
+        match: com.jarvis.assistant.automation.LocalFastPathMatch
+    ): JSONObject {
+        return when (match.action) {
+            com.jarvis.assistant.automation.LocalFastPathAction.YOUTUBE_PLAY -> {
+                toolExecutor.execute(
+                    "search_youtube",
+                    JSONObject().put("query", match.target)
+                )
+            }
+            com.jarvis.assistant.automation.LocalFastPathAction.YOUTUBE_CONTROL -> {
+                val args = JSONObject().put("action", match.controlAction)
+                if (match.seconds != null) args.put("seconds", match.seconds)
+                toolExecutor.execute("control_youtube", args)
+            }
+            com.jarvis.assistant.automation.LocalFastPathAction.OPEN_APP -> {
+                toolExecutor.execute("open_app", JSONObject().put("app_name", match.target))
+            }
+            com.jarvis.assistant.automation.LocalFastPathAction.REEL_SCROLL -> {
+                val ge = com.jarvis.assistant.automation.NativeToolExecutor.sharedGestureEngine
+                val res = when (match.controlAction) {
+                    "next_reel" -> ge.flickReelOrShort(true)
+                    "prev_reel" -> ge.flickReelOrShort(false)
+                    "scroll_up" -> ge.smartScroll("up")
+                    else -> ge.smartScroll("down")
+                }
+                com.jarvis.assistant.automation.GroundedToolResult.wrapToolJsonIfNeeded(
+                    "screen_action",
+                    JSONObject().put("ok", res.ok).put("message", res.message)
+                )
+            }
+            com.jarvis.assistant.automation.LocalFastPathAction.DEVICE_CONTROL -> {
+                when (match.controlAction) {
+                    "torch_on" -> toolExecutor.execute("toggle_flashlight", JSONObject().put("enabled", true))
+                    "torch_off" -> toolExecutor.execute("toggle_flashlight", JSONObject().put("enabled", false))
+                    "volume_up", "volume_down" -> {
+                        val raise = match.controlAction == "volume_up"
+                        val ok = runCatching {
+                            val am = appContext.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager
+                            am.adjustStreamVolume(
+                                android.media.AudioManager.STREAM_MUSIC,
+                                if (raise) android.media.AudioManager.ADJUST_RAISE else android.media.AudioManager.ADJUST_LOWER,
+                                android.media.AudioManager.FLAG_SHOW_UI
+                            )
+                            true
+                        }.getOrDefault(false)
+                        com.jarvis.assistant.automation.GroundedToolResult.wrapToolJsonIfNeeded(
+                            "set_volume",
+                            JSONObject().put("ok", ok).put(
+                                "message",
+                                if (ok) {
+                                    if (raise) "Volume badha diya hai." else "Volume kam kar diya hai."
+                                } else {
+                                    "Volume adjust nahi ho saka."
+                                }
+                            )
+                        )
+                    }
+                    "brightness_up" -> toolExecutor.execute("set_brightness", JSONObject().put("level_percent", 80))
+                    "brightness_down" -> toolExecutor.execute("set_brightness", JSONObject().put("level_percent", 30))
+                    else -> com.jarvis.assistant.automation.GroundedToolResult.wrapToolJsonIfNeeded(
+                        "control_device",
+                        JSONObject().put("ok", false).put("message", "Ye control abhi supported nahi hai.")
+                    )
+                }
+            }
+        }
+    }
+
     fun saveGeminiApiKey(key: String) {
         apiKeyValidationJob?.cancel()
         val clean = JarvisSettings.sanitizeGeminiApiKey(key)
+        // Always cancel stale in-flight chat work and clear stale error banners while KEEPING visible chat thread open
+        activeChatGeneration.incrementAndGet()
+        chatClient.cancelActiveStream()
+        activeChatJob?.cancel()
+        activeChatJob = null
+        _isChatStreaming.value = false
+        _streamingAssistantDraft.value = ""
+        _chatErrorState.value = null
+        com.jarvis.assistant.hyperawareness.AntiRepetitionLedger.clearVolatileFailureWhispers()
+        com.jarvis.assistant.youtube.YouTubeSmartController.clearLastLaunchedState()
+
         if (clean.isEmpty()) {
             _isValidatingApiKey.value = false
             settingsStore.update { it.copy(geminiApiKey = "") }
             com.jarvis.assistant.voice.GeminiModelResolver.onApiKeyCleared(appContext)
+            liveClient.resetForNewApiKey()
             CallerIntelligencePipeline.syncRuntimeCloudConfig(appContext, null, "", "Puck")
             _apiKeyValidationStatus.value = ""
             showToast("API key cleared.")
@@ -4452,17 +4633,23 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         settingsStore.update { it.copy(geminiApiKey = clean) }
-        com.jarvis.assistant.voice.GeminiModelResolver.clearModelCacheOnly()
-        com.jarvis.assistant.voice.GeminiModelResolver.prewarmAsync(appContext, clean)
+        val pcPaired = zeroTouchTunnelSnapshot.value.isConnected
+        com.jarvis.assistant.voice.GeminiModelResolver.resetForNewApiKey(
+            context = appContext,
+            newApiKey = clean,
+            pcPaired = pcPaired
+        )
+        liveClient.resetForNewApiKey()
         CallerIntelligencePipeline.syncRuntimeCloudConfig(appContext, null, clean, "Puck")
+        val tail = com.jarvis.assistant.voice.GeminiModelResolver.maskApiKeyTail(clean)
         _isValidatingApiKey.value = true
-        _apiKeyValidationStatus.value = "Validating key..."
-        showToast("API key saved locally.")
+        _apiKeyValidationStatus.value = "Validating key ($tail)..."
+        showToast("API key updated ($tail) · cooldowns cleared.")
         apiKeyValidationJob = viewModelScope.launch {
             val (ok, msg) = GeminiLiveClient.validateApiKey(clean)
             if (settings.value.geminiApiKey != clean) return@launch
             _isValidatingApiKey.value = false
-            _apiKeyValidationStatus.value = msg
+            _apiKeyValidationStatus.value = if (ok) "$msg ($tail)" else msg
             if (!ok && !msg.startsWith("Network unreachable")) {
                 showToast(msg)
             }
@@ -6587,7 +6774,10 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     subtextFlag = liveSubtext.flagWire,
                     antiFixItActive = liveEmpathy.antiFixItMode,
                     wingmanShieldActive = shieldActiveNow,
-                    visualCoPresenceActive = com.jarvis.assistant.hyperawareness.VisualCoPresenceEngine.currentState.active,
+                    visualCoPresenceActive = com.jarvis.assistant.hyperawareness.VisualCoPresenceEngine.currentState.active ||
+                        _liveState.value.screenVisionActive ||
+                        _liveState.value.cameraVisionActive ||
+                        com.jarvis.assistant.JarvisScreenShareService.isRunning(),
                     soulPromptTokens = UnifiedJarvisSoulProvider.lastComposedV5TotalTokens,
                     sadnessEmpathyLockActive = arcPlan.sadnessEmpathyLock,
                     witGain = prosodyPlan.witGain,

@@ -38,15 +38,105 @@ object YouTubeSmartController {
 
     const val AUTO_AD_SKIP_SCAN_THROTTLE_MS = 350L
     const val AUTO_AD_SKIP_POST_TAP_COOLDOWN_MS = 1200L
+    const val AUTO_AD_SKIP_GESTURE_FALLBACK_COOLDOWN_MS = 1500L
+    const val A11Y_SEARCH_POLL_TIMEOUT_MS = 6_000L
 
     private val lastAutoAdScanAtMs = AtomicLong(0L)
     private val lastAutoAdTapAtMs = AtomicLong(0L)
+    private val lastAutoAdGestureTapAtMs = AtomicLong(0L)
 
     @Volatile
     private var lastLaunchedState: ActiveYouTubeState? = null
 
     @JvmStatic
     fun getLastLaunchedTitle(): String = lastLaunchedState?.title?.trim().orEmpty()
+
+    @JvmStatic
+    fun clearLastLaunchedState() {
+        lastLaunchedState = null
+    }
+
+    /**
+     * Pure JVM-testable representation of an Accessibility node for Ad-Skip candidate auditing.
+     */
+    data class AdSkipNodeView(
+        val viewId: String? = null,
+        val text: String? = null,
+        val contentDescription: String? = null,
+        val visible: Boolean = true,
+        val left: Int = 0,
+        val top: Int = 0,
+        val right: Int = 0,
+        val bottom: Int = 0
+    ) {
+        val label: String
+            get() = listOfNotNull(text, contentDescription).joinToString(" ").trim()
+        val hasBounds: Boolean
+            get() = right > left && bottom > top
+    }
+
+    enum class AdSkipEvaluation {
+        TAP_SKIP,
+        COUNTDOWN_ACTIVE,
+        REJECTED
+    }
+
+    @JvmStatic
+    fun evaluateAdSkipCandidate(node: AdSkipNodeView): AdSkipEvaluation {
+        if (!node.visible || !node.hasBounds) return AdSkipEvaluation.REJECTED
+        val label = node.label
+        val idMatched = YouTubeSmartResolver.isSkipAdViewId(node.viewId)
+        if (label.isNotEmpty() && YouTubeSmartResolver.isCountdownLabel(label)) {
+            return AdSkipEvaluation.COUNTDOWN_ACTIVE
+        }
+        if (label.isNotEmpty() && YouTubeSmartResolver.isValidAdSkipLabel(label)) {
+            return AdSkipEvaluation.TAP_SKIP
+        }
+        if (idMatched) {
+            // Even when a skip container uses an icon with blank text, reject known advertiser CTAs
+            val low = label.lowercase(Locale.ROOT)
+            val isRejectedCta = low.contains("visit advertiser") ||
+                low.contains("shop now") ||
+                low.contains("install") ||
+                low.contains("learn more") ||
+                low.contains("buy now") ||
+                low.contains("sign up") ||
+                low.contains("download")
+            if (!isRejectedCta) return AdSkipEvaluation.TAP_SKIP
+        }
+        return AdSkipEvaluation.REJECTED
+    }
+
+    @JvmStatic
+    fun hasActiveSkipAdNode(root: AccessibilityNodeInfo?): Boolean {
+        if (root == null) return false
+        var found = false
+        fun scan(node: AccessibilityNodeInfo?) {
+            if (node == null || found) return
+            val rect = Rect()
+            node.getBoundsInScreen(rect)
+            val view = AdSkipNodeView(
+                viewId = node.viewIdResourceName,
+                text = node.text?.toString(),
+                contentDescription = node.contentDescription?.toString(),
+                visible = node.isVisibleToUser,
+                left = rect.left,
+                top = rect.top,
+                right = rect.right,
+                bottom = rect.bottom
+            )
+            if (evaluateAdSkipCandidate(view) == AdSkipEvaluation.TAP_SKIP) {
+                found = true
+                return
+            }
+            for (i in 0 until node.childCount) {
+                scan(node.getChild(i))
+                if (found) return
+            }
+        }
+        scan(root)
+        return found
+    }
 
     /**
      * Pure helper for deterministic Robolectric testing of live `MediaSession` position extrapolation.
@@ -468,7 +558,7 @@ object YouTubeSmartController {
 
         if (launchedSearch) {
             if (launcherOverride == null && JarvisAccessibilityService.isConnected(appCtx)) {
-                val deadlineMs = System.currentTimeMillis() + 3_500L
+                val deadlineMs = System.currentTimeMillis() + A11Y_SEARCH_POLL_TIMEOUT_MS
                 var confirmed = false
                 while (System.currentTimeMillis() < deadlineMs) {
                     kotlinx.coroutines.delay(350L)
@@ -514,13 +604,15 @@ object YouTubeSmartController {
                     message = "YouTube search khola hai par '$cleanQuery' play confirm nahi ho paya — ek baar phir bol do."
                 )
             }
-            JarvisPipelineDiagnostics.recordYtAndroidA11yFallback()
+            // AccessibilityService is OFF/disconnected (or unit test override without watch verification):
+            // NEVER falsely report VERIFIED_SUCCESS / increment Play counter without verified playback!
             return YouTubePlayResult(
-                ok = true,
-                usedFallbackA11y = true,
+                ok = false,
+                usedFallbackA11y = false,
                 packageUsed = pkg,
                 watchUrl = searchUrl,
-                message = "YouTube search khol kar '$cleanQuery' chala raha hoon."
+                error = "NEEDS_USER_TAP",
+                message = "YouTube search khol diya hai '$cleanQuery' ke liye — Accessibility OFF hai, isliye video tap karke play kar dijiye."
             )
         }
         return YouTubePlayResult(
@@ -531,8 +623,20 @@ object YouTubeSmartController {
     }
 
     private fun launchIntentSafe(context: Context, intent: Intent): Boolean {
+        val safeIntent = Intent(intent).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        // Android 14-16 BAL-safe context preference: connected AccessibilityService -> caller Context
+        val a11yCtx = JarvisAccessibilityService.getInstance()
+        if (a11yCtx != null) {
+            val startedViaA11y = runCatching {
+                a11yCtx.startActivity(safeIntent)
+                true
+            }.getOrDefault(false)
+            if (startedViaA11y) return true
+        }
         return try {
-            context.startActivity(intent)
+            context.startActivity(safeIntent)
             true
         } catch (_: Exception) {
             false
@@ -576,37 +680,46 @@ object YouTubeSmartController {
     fun resetAutoAdSkipCooldownForTesting() {
         lastAutoAdScanAtMs.set(0L)
         lastAutoAdTapAtMs.set(0L)
+        lastAutoAdGestureTapAtMs.set(0L)
     }
 
     fun skipAdFromTree(
         root: AccessibilityNodeInfo?,
         isAutoTrigger: Boolean = false,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        verifyDisappearedAfterMs: Long = 250L
     ): YouTubeControlResult {
         if (root == null) {
             return YouTubeControlResult(ok = false, action = "skip_ad", error = "NO_WINDOW_ROOT")
         }
         var foundCountdown: String? = null
         var candidateSkip: AccessibilityNodeInfo? = null
+        val candidateBounds = Rect()
 
         fun scan(node: AccessibilityNodeInfo?) {
             if (node == null || candidateSkip != null) return
-            val label = buildString {
-                node.text?.let { append(it).append(' ') }
-                node.contentDescription?.let { append(it) }
-            }.trim()
-            if (label.isNotEmpty() && node.isVisibleToUser) {
-                val rect = Rect()
-                node.getBoundsInScreen(rect)
-                val hasNonZeroBounds = rect.width() > 0 && rect.height() > 0
-                if (hasNonZeroBounds) {
-                    if (YouTubeSmartResolver.isCountdownLabel(label)) {
-                        foundCountdown = label
-                    } else if (YouTubeSmartResolver.isValidAdSkipLabel(label)) {
-                        candidateSkip = node
-                        return
-                    }
+            val rect = Rect()
+            node.getBoundsInScreen(rect)
+            val view = AdSkipNodeView(
+                viewId = node.viewIdResourceName,
+                text = node.text?.toString(),
+                contentDescription = node.contentDescription?.toString(),
+                visible = node.isVisibleToUser,
+                left = rect.left,
+                top = rect.top,
+                right = rect.right,
+                bottom = rect.bottom
+            )
+            when (evaluateAdSkipCandidate(view)) {
+                AdSkipEvaluation.COUNTDOWN_ACTIVE -> {
+                    foundCountdown = view.label
                 }
+                AdSkipEvaluation.TAP_SKIP -> {
+                    candidateSkip = node
+                    candidateBounds.set(rect)
+                    return
+                }
+                AdSkipEvaluation.REJECTED -> Unit
             }
             for (i in 0 until node.childCount) {
                 scan(node.getChild(i))
@@ -617,8 +730,41 @@ object YouTubeSmartController {
         scan(root)
         val skipNode = candidateSkip
         if (skipNode != null) {
-            val clicked = clickNodeOrParent(skipNode)
-            if (clicked) {
+            var methodUsed = if (isAutoTrigger) "a11y_auto" else "a11y_manual"
+            var dispatched = clickNodeOrParent(skipNode)
+            if (dispatched && verifyDisappearedAfterMs > 0L) {
+                runCatching { Thread.sleep(verifyDisappearedAfterMs.coerceAtMost(400L)) }
+                val afterRoot = JarvisAccessibilityService.getInstance()?.rootInActiveWindow
+                val stillPresent = if (afterRoot != null) hasActiveSkipAdNode(afterRoot) else false
+                if (stillPresent) {
+                    dispatched = false
+                }
+            }
+
+            if (!dispatched && candidateBounds.width() > 0 && candidateBounds.height() > 0) {
+                val prevGesture = lastAutoAdGestureTapAtMs.get()
+                if ((nowMs - prevGesture) >= AUTO_AD_SKIP_GESTURE_FALLBACK_COOLDOWN_MS &&
+                    lastAutoAdGestureTapAtMs.compareAndSet(prevGesture, nowMs)
+                ) {
+                    val cx = candidateBounds.exactCenterX()
+                    val cy = candidateBounds.exactCenterY()
+                    val gestureOk = JarvisAccessibilityService.getInstance()?.dispatchTapGesture(cx, cy, 55L) == true
+                    if (gestureOk) {
+                        if (verifyDisappearedAfterMs > 0L) {
+                            runCatching { Thread.sleep(verifyDisappearedAfterMs.coerceAtMost(400L)) }
+                            val afterGestureRoot = JarvisAccessibilityService.getInstance()?.rootInActiveWindow
+                            dispatched = afterGestureRoot == null || !hasActiveSkipAdNode(afterGestureRoot)
+                        } else {
+                            dispatched = true
+                        }
+                        if (dispatched) {
+                            methodUsed = if (isAutoTrigger) "a11y_auto_gesture" else "a11y_manual_gesture"
+                        }
+                    }
+                }
+            }
+
+            if (dispatched) {
                 lastAutoAdTapAtMs.set(nowMs)
                 if (isAutoTrigger) {
                     JarvisPipelineDiagnostics.recordYtAndroidAutoAdSkip()
@@ -628,10 +774,17 @@ object YouTubeSmartController {
                 return YouTubeControlResult(
                     ok = true,
                     action = "skip_ad",
-                    method = if (isAutoTrigger) "a11y_auto" else "a11y_manual",
+                    method = methodUsed,
                     message = "Ad skip kar diya hai."
                 )
             }
+            return YouTubeControlResult(
+                ok = false,
+                action = "skip_ad",
+                method = "skip_not_verified",
+                error = "SKIP_TAP_NOT_VERIFIED",
+                message = "Skip button mila par ad skip verify nahi ho paya."
+            )
         }
 
         if (foundCountdown != null) {
@@ -651,7 +804,7 @@ object YouTubeSmartController {
     private fun clickNodeOrParent(start: AccessibilityNodeInfo): Boolean {
         var cur: AccessibilityNodeInfo? = start
         var hops = 0
-        while (cur != null && hops < 4) {
+        while (cur != null && hops < 5) {
             if (cur.isClickable && cur.isEnabled) {
                 if (cur.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
             }

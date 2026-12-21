@@ -112,6 +112,17 @@ object AntiRepetitionLedger {
         RegexOption.IGNORE_CASE
     )
 
+    private val VOLATILE_FAILURE_WHISPER_REGEX = Regex(
+        "(?:\\[hard_fact_do_not_hallucinate\\]|skip\\s+nahi\\s+ho\\s+raha|nahi\\s+ho\\s+paya|nahi\\s+ho\\s+saka|open\\s+nahi\\s+ho\\s+saka|" +
+            "rate\\s+limit|quota|429|timeout|timed\\s+out|busy\\s+right\\s+now|try\\s+again\\s+in\\s+a\\s+moment|temporarily\\s+unavailable)",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun isVolatileFailurePhrase(text: String): Boolean {
+        val clean = DirectedSpeechGate.stripControlTags(text).trim()
+        return clean.isNotEmpty() && VOLATILE_FAILURE_WHISPER_REGEX.containsMatchIn(clean)
+    }
+
     fun loadFromStorage(context: Context) {
         val appCtx = context.applicationContext
         val dbSnapshot = runCatching {
@@ -372,7 +383,7 @@ object AntiRepetitionLedger {
         nowMs: Long = System.currentTimeMillis()
     ) {
         val clean = DirectedSpeechGate.stripControlTags(assistantText).trim()
-        if (clean.isEmpty()) return
+        if (clean.isEmpty() || isVolatileFailurePhrase(clean)) return
         recordOpener(clean, context, language, nowMs)
         FILLER_DETECTION_REGEX.find(clean)?.value?.let { f ->
             recordFiller(f, context, language, nowMs)
@@ -382,6 +393,20 @@ object AntiRepetitionLedger {
         }
         if (vocalCue.isNotBlank()) {
             recordVocalCue(vocalCue, context, language, nowMs)
+        }
+    }
+
+    /**
+     * Purges any volatile error/failure/quota phrases from in-memory rolling queues
+     * (e.g. immediately after an API key swap) without wiping healthy style history.
+     */
+    fun clearVolatileFailureWhispers() {
+        synchronized(lock) {
+            openers.removeAll { isVolatileFailurePhrase(it) }
+            motifs.removeAll { isVolatileFailurePhrase(it) }
+            recapEchoes.removeAll { isVolatileFailurePhrase(it) }
+            curiosityHooks.removeAll { isVolatileFailurePhrase(it) }
+            vaultRefs.removeAll { isVolatileFailurePhrase(it) }
         }
     }
 

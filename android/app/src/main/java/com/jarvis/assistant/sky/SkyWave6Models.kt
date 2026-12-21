@@ -396,7 +396,7 @@ data class SkyDiagnosticsSnapshot(
     val uiaReady: Boolean = true,
     val dpiMode: String = "V2",
     val voiceOwner: String = SkyWave6Contract.VOICE_OWNER_PHONE,
-    val keySyncStatus: String = "UNSYNCED",
+    val keySyncStatus: String = "PHONE_ONLY",
     val lastFlushMs: Long = 0L,
     val lastTtftMs: Long = 0L,
     val contextCompressionActive: Boolean = false,

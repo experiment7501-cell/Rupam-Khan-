@@ -197,6 +197,15 @@ class AndroidAutonomousAgent(
         val cachedSteps = skillCache.lookup(cleanGoal, appHint)
         val stepLimit = maxSteps.coerceIn(1, 8)
 
+        if (cachedSteps == null && GeminiModelResolver.isChatQuotaBlockedNow(clockMs())) {
+            return AutonomousAgentOutcome(
+                ok = false,
+                status = "QUOTA_BLOCKED",
+                message = "${GroundedToolResult.HARD_FACT_GUARD_TAG} Abhi API quota limit active hai, isliye multi-step screen agent start nahi ho saka. Basic YouTube/app commands bina API ke kaam karte rahenge.",
+                stepsExecuted = 0
+            )
+        }
+
         for (step in 0 until stepLimit) {
             val before = backend.captureSnapshot()
             if (before.privacyBlocked) {

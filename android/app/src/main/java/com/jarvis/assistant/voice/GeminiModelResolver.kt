@@ -20,6 +20,8 @@ import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 @Keep
 enum class ModelLane(val wireValue: String, val displayLabel: String) {
@@ -32,10 +34,19 @@ enum class ModelLane(val wireValue: String, val displayLabel: String) {
 enum class ModelHealthStatus(val wireValue: String, val badgeLabel: String) {
     HEALTHY("HEALTHY", "HEALTHY"),
     COOLDOWN_429("COOLDOWN_429", "429 COOLDOWN"),
+    TIER_UNAVAILABLE("TIER_UNAVAILABLE", "LIMIT 0"),
     RESTRICTED_403("RESTRICTED_403", "403 RESTRICTED"),
     UNAVAILABLE_404("UNAVAILABLE_404", "404 UNAVAILABLE"),
     REJECTED_SETUP("REJECTED_SETUP", "SETUP REJECTED")
 }
+
+@Keep
+data class QuotaErrorAnalysis(
+    val isTierUnavailable: Boolean = false,
+    val isDailyQuotaExhausted: Boolean = false,
+    val retryDelayMs: Long = ModelHealthAndQuotaTracker.DEFAULT_429_COOLDOWN_MS,
+    val reasonSummary: String = ""
+)
 
 @Keep
 data class ModelHealthRecord(
@@ -180,7 +191,10 @@ data class ResolvedModelsSnapshot(
  */
 object ModelHealthAndQuotaTracker {
 
-    const val DEFAULT_429_COOLDOWN_MS: Long = 15L * 60_000L
+    const val MIN_TRANSIENT_429_COOLDOWN_MS: Long = 15_000L
+    const val MAX_TRANSIENT_429_COOLDOWN_MS: Long = 60_000L
+    const val DEFAULT_429_COOLDOWN_MS: Long = 30_000L
+    const val TIER_UNAVAILABLE_TTL_MS: Long = 24L * 60L * 60_000L
     const val DEFAULT_403_COOLDOWN_MS: Long = 15L * 60_000L
     const val DEFAULT_404_COOLDOWN_MS: Long = 15L * 60_000L
     const val DEFAULT_SETUP_COOLDOWN_MS: Long = 5L * 60_000L
@@ -220,6 +234,36 @@ object ModelHealthAndQuotaTracker {
         nowMs: Long = System.currentTimeMillis()
     ): Boolean = getHealth(lane, modelId, nowMs).status == ModelHealthStatus.HEALTHY
 
+    fun isTemporarilyOrPermanentlySkipped(
+        lane: ModelLane,
+        modelId: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val status = getHealth(lane, modelId, nowMs).status
+        return status != ModelHealthStatus.HEALTHY
+    }
+
+    fun recordTierUnavailable(
+        lane: ModelLane,
+        failedModelId: String,
+        detail: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): ModelHealthRecord {
+        val cleanFailed = failedModelId.removePrefix("models/").trim()
+        val record = ModelHealthRecord(
+            modelId = cleanFailed,
+            status = ModelHealthStatus.TIER_UNAVAILABLE,
+            cooldownUntilMs = nowMs + TIER_UNAVAILABLE_TTL_MS,
+            lastHttpCode = 429,
+            detail = detail.take(180),
+            updatedAtMs = nowMs
+        )
+        if (cleanFailed.isNotEmpty()) {
+            healthByLaneAndModel[key(lane, cleanFailed)] = record
+        }
+        return record
+    }
+
     fun recordFailure(
         lane: ModelLane,
         failedModelId: String,
@@ -236,7 +280,12 @@ object ModelHealthAndQuotaTracker {
             404 -> ModelHealthStatus.UNAVAILABLE_404 to DEFAULT_404_COOLDOWN_MS
             else -> ModelHealthStatus.REJECTED_SETUP to DEFAULT_SETUP_COOLDOWN_MS
         }
-        val duration = (cooldownMsOverride ?: defaultDuration).coerceAtLeast(1_000L)
+        val rawDuration = cooldownMsOverride ?: defaultDuration
+        val duration = if (httpOrWsCode == 429 && cooldownMsOverride == null) {
+            rawDuration.coerceIn(MIN_TRANSIENT_429_COOLDOWN_MS, MAX_TRANSIENT_429_COOLDOWN_MS)
+        } else {
+            rawDuration.coerceAtLeast(1_000L)
+        }
         val record = ModelHealthRecord(
             modelId = cleanFailed,
             status = status,
@@ -297,6 +346,7 @@ object ModelHealthAndQuotaTracker {
 object GeminiModelResolver {
 
     const val CACHE_TTL_MS: Long = 24L * 60L * 60L * 1000L
+    const val MAX_CHAT_MODELS_PER_TURN: Int = 3
     private const val PREFS_OVERRIDES = "jarvis_dev_model_overrides_v1"
     private const val PREFS_CATALOG_CACHE = "jarvis_model_resolver_cache_v1"
     private const val KEY_MANUAL_LIVE_OVERRIDE = "manual_live_model_override"
@@ -304,6 +354,30 @@ object GeminiModelResolver {
     private const val CATALOG_KEY_PREFIX = "catalog_"
     private const val DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com"
     private val RETIRED_LIVE_PREFIX = "gemini-2.0-" + "flash-live"
+
+    /**
+     * Exact-ID dead Chat REST models pruned ONLY from the active Chat REST chain.
+     * CRITICAL: Never substring-match these IDs and never apply them to Live Voice
+     * WebSocket models (e.g. `models/gemini-2.5-flash-native-audio-preview-*`).
+     */
+    val DEAD_CHAT_REST_EXACT_IDS: Set<String> = setOf(
+        "gemini-4-argon",
+        "gemini-2.5-flash",
+        "gemini-2.5-pro",
+        "gemini-2.5-flash-lite"
+    )
+
+    private val JSON_RETRY_DELAY_REGEX = Regex("""retryDelay["']?\s*[:=]\s*["']?(\d+(?:\.\d+)?)s""", RegexOption.IGNORE_CASE)
+    private val LIMIT_ZERO_REGEX = Regex("""\blimit\s*[:=]\s*0\b|["']limit["']\s*:\s*0\b|quotaValue["']?\s*[:=]\s*["']0["']""", RegexOption.IGNORE_CASE)
+    private val DAILY_QUOTA_REGEX = Regex("""per\s*day|requestsperday|\brpd\b|daily\s+quota|daily\s+limit|generate_content_free_tier_requests""", RegexOption.IGNORE_CASE)
+
+    private val activeUserChatTurns = AtomicInteger(0)
+    private val chatDailyQuotaBlockedUntilMs = AtomicLong(0L)
+    private val chatTransientCooldownUntilMs = AtomicLong(0L)
+    private val lastCooldownsClearedAtMs = AtomicLong(0L)
+
+    @Volatile
+    private var lastMaskedKeyTail: String = ""
 
     private val NON_TEXT_CHAT_EXCLUDED_FRAGMENTS = listOf(
         "antigravity",
@@ -626,10 +700,229 @@ object GeminiModelResolver {
         }
         cacheByKeyFingerprint.clear()
         ModelHealthAndQuotaTracker.clearAll()
+        activeUserChatTurns.set(0)
+        chatDailyQuotaBlockedUntilMs.set(0L)
+        chatTransientCooldownUntilMs.set(0L)
+        lastCooldownsClearedAtMs.set(0L)
+        lastMaskedKeyTail = ""
         baseUrlOverrideForTesting = null
         httpClientOverrideForTesting = null
         _stateFlow.value = ResolvedModelsSnapshot()
         _runtimeStateFlow.value = ModelRuntimeState()
+    }
+
+    fun maskApiKeyTail(apiKey: String): String {
+        val clean = JarvisSettings.sanitizeGeminiApiKey(apiKey)
+        if (clean.length < 4) return "none"
+        return "...${clean.takeLast(4)}"
+    }
+
+    fun getLastMaskedKeyTail(): String = lastMaskedKeyTail
+
+    fun getLastCooldownsClearedAtMs(): Long = lastCooldownsClearedAtMs.get()
+
+    fun isDeadChatRestModelExact(modelId: String): Boolean {
+        val clean = normalizeShortModelId(modelId).lowercase(Locale.ROOT)
+        return clean in DEAD_CHAT_REST_EXACT_IDS
+    }
+
+    fun beginUserChatTurn() {
+        activeUserChatTurns.incrementAndGet()
+    }
+
+    fun endUserChatTurn() {
+        while (true) {
+            val cur = activeUserChatTurns.get()
+            if (cur <= 0) break
+            if (activeUserChatTurns.compareAndSet(cur, cur - 1)) break
+        }
+    }
+
+    fun markChatDailyQuotaExhausted(cooldownMs: Long = 10L * 60_000L, nowMs: Long = System.currentTimeMillis()) {
+        chatDailyQuotaBlockedUntilMs.set(nowMs + cooldownMs.coerceAtLeast(60_000L))
+    }
+
+    fun markChatTransientCooldown(delayMs: Long, nowMs: Long = System.currentTimeMillis()) {
+        val clamped = delayMs.coerceIn(
+            ModelHealthAndQuotaTracker.MIN_TRANSIENT_429_COOLDOWN_MS,
+            ModelHealthAndQuotaTracker.MAX_TRANSIENT_429_COOLDOWN_MS
+        )
+        val prev = chatTransientCooldownUntilMs.get()
+        if (nowMs + clamped > prev) {
+            chatTransientCooldownUntilMs.set(nowMs + clamped)
+        }
+    }
+
+    fun isChatQuotaBlockedNow(nowMs: Long = System.currentTimeMillis()): Boolean {
+        return nowMs < chatDailyQuotaBlockedUntilMs.get() || nowMs < chatTransientCooldownUntilMs.get()
+    }
+
+    fun isBackgroundLlmPaused(nowMs: Long = System.currentTimeMillis()): Boolean {
+        return activeUserChatTurns.get() > 0 || isChatQuotaBlockedNow(nowMs)
+    }
+
+    /**
+     * Parses HTTP `Retry-After` header and JSON error body for real quota semantics:
+     * - `limit: 0` / tier block -> `isTierUnavailable = true` (skip ONLY that model for the active key).
+     * - Daily RPD exhaustion -> `isDailyQuotaExhausted = true` (fail fast with honest daily quota copy).
+     * - Transient RPM/TPM burst -> clamp parsed delay strictly to `15s..60s` (never 900s).
+     */
+    fun parseQuotaError(
+        httpCode: Int,
+        retryAfterHeader: String? = null,
+        rawBody: String = ""
+    ): QuotaErrorAnalysis {
+        if (httpCode != 429) {
+            return QuotaErrorAnalysis(
+                isTierUnavailable = false,
+                isDailyQuotaExhausted = false,
+                retryDelayMs = ModelHealthAndQuotaTracker.DEFAULT_429_COOLDOWN_MS,
+                reasonSummary = "HTTP $httpCode"
+            )
+        }
+        val body = rawBody.trim()
+        val isTierZero = LIMIT_ZERO_REGEX.containsMatchIn(body)
+        val isDaily = !isTierZero && DAILY_QUOTA_REGEX.containsMatchIn(body)
+
+        val headerSeconds = retryAfterHeader?.trim()?.toDoubleOrNull()
+        val jsonSeconds = JSON_RETRY_DELAY_REGEX.find(body)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+        val parsedMs = when {
+            headerSeconds != null && headerSeconds > 0.0 -> (headerSeconds * 1000.0).toLong()
+            jsonSeconds != null && jsonSeconds > 0.0 -> (jsonSeconds * 1000.0).toLong()
+            else -> ModelHealthAndQuotaTracker.DEFAULT_429_COOLDOWN_MS
+        }
+        val clampedTransientMs = parsedMs.coerceIn(
+            ModelHealthAndQuotaTracker.MIN_TRANSIENT_429_COOLDOWN_MS,
+            ModelHealthAndQuotaTracker.MAX_TRANSIENT_429_COOLDOWN_MS
+        )
+        return QuotaErrorAnalysis(
+            isTierUnavailable = isTierZero,
+            isDailyQuotaExhausted = isDaily,
+            retryDelayMs = clampedTransientMs,
+            reasonSummary = when {
+                isTierZero -> "TIER_UNAVAILABLE (limit: 0)"
+                isDaily -> "DAILY_RPD_EXHAUSTED"
+                else -> "TRANSIENT_429 (${clampedTransientMs / 1000L}s)"
+            }
+        )
+    }
+
+    /**
+     * Atomically clears all cached catalogs, cooldowns, TIER_UNAVAILABLE, and 404 flags when a
+     * new API key is saved in Settings, and logs masked key tail + clear timestamp to diagnostics.
+     */
+    fun resetForNewApiKey(
+        context: Context? = null,
+        newApiKey: String,
+        pcPaired: Boolean = false,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        clearModelCacheOnly(context)
+        chatDailyQuotaBlockedUntilMs.set(0L)
+        chatTransientCooldownUntilMs.set(0L)
+        lastCooldownsClearedAtMs.set(nowMs)
+        val maskedTail = maskApiKeyTail(newApiKey)
+        lastMaskedKeyTail = maskedTail
+        JarvisPipelineDiagnostics.recordApiKeyReset(
+            maskedTail = maskedTail,
+            clearedAtMs = nowMs,
+            pcPaired = pcPaired
+        )
+        prewarmAsync(context, newApiKey)
+    }
+
+    /**
+     * Selects at most [MAX_CHAT_MODELS_PER_TURN] (3) healthy, non-dead Chat REST models for a single turn.
+     * - Exact-ID prunes [DEAD_CHAT_REST_EXACT_IDS] (NEVER touches Live native-audio models).
+     * - Skips models currently in `TIER_UNAVAILABLE`, `UNAVAILABLE_404`, `RESTRICTED_403`, or active `COOLDOWN_429`.
+     * - When no manual Chat override is set, strictly prioritizes verified lightweight Free-Tier Flash
+     *   models (excluding paid-only/pro/preview models where possible).
+     */
+    fun selectTurnChatCandidates(
+        rawCandidates: List<String>,
+        manualOverride: String = "",
+        nowMs: Long = System.currentTimeMillis(),
+        maxPerTurn: Int = MAX_CHAT_MODELS_PER_TURN
+    ): List<String> {
+        ModelHealthAndQuotaTracker.pruneExpired(nowMs)
+        val cap = maxPerTurn.coerceIn(1, MAX_CHAT_MODELS_PER_TURN)
+        val cleanOverride = normalizeShortModelId(manualOverride)
+        val normalized = rawCandidates.map { normalizeShortModelId(it) }.filter { it.isNotBlank() }.distinct()
+
+        val selected = mutableListOf<String>()
+        if (cleanOverride.isNotBlank() &&
+            !ModelHealthAndQuotaTracker.isTemporarilyOrPermanentlySkipped(ModelLane.CHAT, cleanOverride, nowMs)
+        ) {
+            selected.add(cleanOverride)
+        }
+
+        val eligible = normalized.filter { candidate ->
+            val lower = candidate.lowercase(Locale.ROOT)
+            if (lower in DEAD_CHAT_REST_EXACT_IDS && !candidate.equals(cleanOverride, ignoreCase = true)) {
+                return@filter false
+            }
+            if (candidate.equals(cleanOverride, ignoreCase = true)) {
+                return@filter false
+            }
+            !ModelHealthAndQuotaTracker.isTemporarilyOrPermanentlySkipped(ModelLane.CHAT, candidate, nowMs)
+        }
+
+        val freeTierFlash = eligible.filter { id ->
+            val lower = id.lowercase(Locale.ROOT)
+            lower.contains("flash") &&
+                !lower.contains("pro") &&
+                !lower.contains("preview") &&
+                !lower.contains("exp") &&
+                !lower.contains("thinking")
+        }
+        val otherFlash = eligible.filter { id ->
+            val lower = id.lowercase(Locale.ROOT)
+            id !in freeTierFlash && lower.contains("flash") && !lower.contains("pro")
+        }
+        val remaining = eligible.filter { id -> id !in freeTierFlash && id !in otherFlash }
+
+        val buckets = if (cleanOverride.isBlank() && (freeTierFlash.isNotEmpty() || otherFlash.isNotEmpty())) {
+            listOf(freeTierFlash, otherFlash)
+        } else {
+            listOf(freeTierFlash, otherFlash, remaining)
+        }
+        for (bucket in buckets) {
+            for (model in bucket) {
+                if (selected.size >= cap) break
+                if (selected.none { it.equals(model, ignoreCase = true) }) {
+                    selected.add(model)
+                }
+            }
+            if (selected.size >= cap) break
+        }
+        return selected.take(cap)
+    }
+
+    fun resolveChatModelsForTurn(
+        context: Context?,
+        apiKey: String,
+        forceRefresh: Boolean = false,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<String> {
+        val raw = resolveChatModels(context = context, apiKey = apiKey, forceRefresh = forceRefresh, nowMs = nowMs)
+        val manualChat = getManualChatOverride(context)
+        return selectTurnChatCandidates(rawCandidates = raw, manualOverride = manualChat, nowMs = nowMs)
+    }
+
+    fun recordModelTierUnavailable(
+        lane: ModelLane,
+        modelId: String,
+        detail: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): ModelHealthRecord {
+        val cleanFailed = normalizeShortModelId(modelId)
+        val rec = ModelHealthAndQuotaTracker.recordTierUnavailable(lane, cleanFailed, detail, nowMs)
+        val fp = _stateFlow.value.apiKeyFingerprint
+        val cached = if (fp.isNotBlank()) cacheByKeyFingerprint[fp] else null
+        if (cached != null) {
+            publishStates(cached, fp, _stateFlow.value.manualLiveOverride, _stateFlow.value.manualChatOverride, nowMs)
+        }
+        return rec
     }
 
     fun prewarmAsync(context: Context?, apiKey: String) {
@@ -851,6 +1144,9 @@ object GeminiModelResolver {
         forceRefresh: Boolean = false,
         nowMs: Long = System.currentTimeMillis()
     ): List<String> {
+        if (isBackgroundLlmPaused(nowMs)) {
+            return emptyList()
+        }
         val ctx = resolveCtx(context)
         ModelHealthAndQuotaTracker.pruneExpired(nowMs)
         val cleanKey = JarvisSettings.sanitizeGeminiApiKey(apiKey)

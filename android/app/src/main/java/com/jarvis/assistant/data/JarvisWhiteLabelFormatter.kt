@@ -163,6 +163,13 @@ object JarvisWhiteLabelFormatter {
                 lower.contains("unauthenticated") ->
                 "API key was rejected. Check your key in Settings."
 
+            lower.contains("daily free-tier quota") ||
+                lower.contains("daily quota") ||
+                lower.contains("per day") ||
+                lower.contains("requestsperday") ||
+                lower.contains("rpd") ->
+                "Daily free-tier API quota reached for this key. Switch to another API key in Settings or try again after reset."
+
             httpStatus == 429 ||
                 lower.contains("rate limit") ||
                 lower.contains("quota") ||

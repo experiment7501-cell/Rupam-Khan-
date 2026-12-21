@@ -60,6 +60,11 @@ class NativeToolExecutor(
     }
 
     suspend fun execute(toolName: String, args: JSONObject): JSONObject {
+        val rawResult = executeInternal(toolName, args)
+        return GroundedToolResult.wrapToolJsonIfNeeded(toolName, rawResult)
+    }
+
+    private suspend fun executeInternal(toolName: String, args: JSONObject): JSONObject {
         val cleanName = toolName.trim()
 
         // Direct prefixed PC capability calls (e.g. `pc_sys_health_snapshot`) route cleanly through

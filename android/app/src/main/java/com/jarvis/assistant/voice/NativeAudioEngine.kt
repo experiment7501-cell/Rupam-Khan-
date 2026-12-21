@@ -1390,8 +1390,8 @@ class NativeAudioEngine(private val appContext: Context) {
         private const val PRE_ROLL_MAX_WAIT_MS = 85L
         const val MUSIC_ACTIVE_SAMPLE_INTERVAL_MS = 200L
         const val MEDIA_COEXIST_MUSIC_ONSET_FLOOR_RMS = 0.16f
-        /** Minimum 180ms hardware AudioTrack buffer @ 24kHz 16-bit mono (8640 bytes, >= 160ms). */
-        const val HARDWARE_BUFFER_MIN_BYTES = 24_000 * 2 * 180 / 1000
+        /** Minimum 260ms hardware AudioTrack buffer @ 24kHz 16-bit mono (12480 bytes, >= 160ms). */
+        const val HARDWARE_BUFFER_MIN_BYTES = 24_000 * 2 * 260 / 1000
         private const val PLAYBACK_WRITE_CHUNK_BYTES = 1_920 // 40ms @ 24kHz mono
         private const val PLAYBACK_LOCK_SLICE_BYTES = 960 // 20ms @ 24kHz mono
         const val PREROLL_16K_200MS_BYTES = 6_400 // 200ms @ 16kHz mono PCM16

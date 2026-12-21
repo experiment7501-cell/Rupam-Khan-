@@ -107,6 +107,7 @@ class ScreenVisionController(private val appContext: Context) {
                     previousFrameBytes = rawBytes
                     VisionFrameArbitrator.updatePassiveScreenDiff(diffRatio = diff, screenInteractive = true)
                 }
+                val ocrTimedOutAllow = inspection.reason == "layer3_ocr_timeout_allow_non_high_risk"
                 val payloadB64 = if (inspection.action == com.jarvis.assistant.privacy.PrivacyShieldAction.MASK_OTP_IN_FRAME &&
                     inspection.redactedBitmap != null
                 ) {
@@ -119,7 +120,9 @@ class ScreenVisionController(private val appContext: Context) {
                 } else {
                     packet.base64Jpeg
                 }
-                decodedBitmap?.takeIf { !it.isRecycled }?.recycle()
+                if (!ocrTimedOutAllow) {
+                    decodedBitmap?.takeIf { !it.isRecycled }?.recycle()
+                }
 
                 VisionFrameArbitrator.recordAutomationFrame(payloadB64, packet.timestampMs)
 
@@ -188,6 +191,9 @@ class ScreenVisionController(private val appContext: Context) {
                         framesStreamed = if (streamStillActive) it.framesStreamed else 0L,
                         statusReason = reason
                     )
+                }
+                runCatching {
+                    com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordVisionActive(streamStillActive)
                 }
                 onStateChangedCallback?.invoke(streamStillActive, reason)
             }

@@ -224,7 +224,7 @@ class JarvisV75SkyFinalParityTest {
                 pcTunnelConnected = false,
                 pcSupportsPush = false,
                 keySyncFingerprint = "",
-                keySyncStatus = "UNSYNCED",
+                keySyncStatus = "PHONE_ONLY",
                 voiceOwner = "PHONE",
                 pcVoiceReady = false,
                 memoryHygieneHealthy = true,

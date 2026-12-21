@@ -1326,7 +1326,11 @@ fun DeveloperVaultSheet(
                     DevTelemetryLine("Wave 6 Sky", wave6DiagStrip)
                     DevTelemetryLine(
                         "Guards",
-                        "Subtext=${lastTurnDiagnostics.subtextFlag} · AntiFixIt=${lastTurnDiagnostics.antiFixItActive} · Wingman=${lastTurnDiagnostics.wingmanShieldActive} · Vision=${lastTurnDiagnostics.visualCoPresenceActive}"
+                        "Subtext=${lastTurnDiagnostics.subtextFlag} · AntiFixIt=${lastTurnDiagnostics.antiFixItActive} · Wingman=${lastTurnDiagnostics.wingmanShieldActive} · Vision=${lastTurnDiagnostics.visualCoPresenceActive} · OcrSkip=${lastTurnDiagnostics.ocrTimeoutSkippedCount}"
+                    )
+                    DevTelemetryLine(
+                        "Key / Reset",
+                        "Key=${lastTurnDiagnostics.apiKeyMaskedTail.ifBlank { "unset" }} · Sync=${lastTurnDiagnostics.apiKeySyncStatus} · CooldownsClearedAt=${lastTurnDiagnostics.cooldownsClearedAtMs}"
                     )
                     DevTelemetryLine("Soul Tokens", "${lastTurnDiagnostics.soulPromptTokens} / 1450")
                     val autoMicDiag = com.jarvis.assistant.voice.ProactiveFollowUpMicController.currentAutoMicDiagnosticState()

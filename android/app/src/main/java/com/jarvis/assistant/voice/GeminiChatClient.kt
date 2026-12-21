@@ -216,20 +216,41 @@ class GeminiChatClient(
             hasMedia = hasAnyAttachment,
             thinkDeeperEnabled = thinkDeeperEnabled
         )
-        var modelsToTry = GeminiModelResolver.resolveChatModels(appContext, cleanKey)
-        var resolvedFromListModels = GeminiModelResolver.stateFlow.value.resolvedFromListModels
-        var didRefresh404 = false
+        val modelsToTry = GeminiModelResolver.resolveChatModelsForTurn(appContext, cleanKey)
+        val resolvedFromListModels = GeminiModelResolver.stateFlow.value.resolvedFromListModels
         var modelUsed = modelsToTry.firstOrNull().orEmpty()
 
+        if (modelsToTry.isEmpty()) {
+            val isBlocked = GeminiModelResolver.isChatQuotaBlockedNow()
+            return@withContext ChatStreamResult(
+                finalText = "",
+                toolLogs = accumulatedLogs,
+                modelUsed = "",
+                httpStatus = if (isBlocked) 429 else 404,
+                error = if (isBlocked) {
+                    "Daily free-tier API quota reached for this key. Switch to another API key in Settings or try again after reset."
+                } else {
+                    "No healthy JARVIS Engine models available right now. Check your API key in Settings."
+                }
+            )
+        }
+
+        GeminiModelResolver.beginUserChatTurn()
+        try {
         for (round in 0 until 4) {
             coroutineContext.ensureActive()
-            val modelQueue = ArrayDeque(modelsToTry.distinct())
+            val roundCandidates = if (round == 0) {
+                modelsToTry
+            } else {
+                GeminiModelResolver.resolveChatModelsForTurn(appContext, cleanKey)
+            }.take(GeminiModelResolver.MAX_CHAT_MODELS_PER_TURN)
+            val modelQueue = ArrayDeque(roundCandidates.distinct())
             val triedThisRound = mutableSetOf<String>()
             var roundOutcome: SingleRoundOutcome? = null
             var lastError = ""
             var lastHttpStatus = 0
 
-            while (modelQueue.isNotEmpty()) {
+            while (modelQueue.isNotEmpty() && triedThisRound.size < GeminiModelResolver.MAX_CHAT_MODELS_PER_TURN) {
                 coroutineContext.ensureActive()
                 val candidateModel = modelQueue.removeFirst().removePrefix("models/").trim()
                 if (candidateModel.isEmpty() || !triedThisRound.add(candidateModel)) continue
@@ -270,12 +291,46 @@ class GeminiChatClient(
                     lastError = res.error
                     lastHttpStatus = res.httpStatus
                     val recordedCode = if (res.httpStatus > 0) res.httpStatus else 500
-                    GeminiModelResolver.recordModelFailure(
-                        lane = ModelLane.CHAT,
-                        modelId = candidateModel,
-                        httpOrWsCode = recordedCode,
-                        detail = res.error
-                    )
+                    val quotaAnalysis = if (res.httpStatus == 429) {
+                        GeminiModelResolver.parseQuotaError(
+                            httpCode = 429,
+                            retryAfterHeader = res.retryAfterHeader,
+                            rawBody = res.rawErrorBody
+                        )
+                    } else {
+                        null
+                    }
+                    when {
+                        quotaAnalysis != null && quotaAnalysis.isTierUnavailable -> {
+                            GeminiModelResolver.recordModelTierUnavailable(
+                                lane = ModelLane.CHAT,
+                                modelId = candidateModel,
+                                detail = quotaAnalysis.reasonSummary
+                            )
+                        }
+                        quotaAnalysis != null -> {
+                            GeminiModelResolver.recordModelFailure(
+                                lane = ModelLane.CHAT,
+                                modelId = candidateModel,
+                                httpOrWsCode = 429,
+                                detail = quotaAnalysis.reasonSummary,
+                                cooldownMsOverride = quotaAnalysis.retryDelayMs
+                            )
+                            if (quotaAnalysis.isDailyQuotaExhausted) {
+                                GeminiModelResolver.markChatDailyQuotaExhausted()
+                            } else {
+                                GeminiModelResolver.markChatTransientCooldown(quotaAnalysis.retryDelayMs)
+                            }
+                        }
+                        else -> {
+                            GeminiModelResolver.recordModelFailure(
+                                lane = ModelLane.CHAT,
+                                modelId = candidateModel,
+                                httpOrWsCode = recordedCode,
+                                detail = res.error
+                            )
+                        }
+                    }
                     JarvisPipelineDiagnostics.recordChatModelStatus(
                         modelId = candidateModel,
                         httpStatus = res.httpStatus,
@@ -283,8 +338,19 @@ class GeminiChatClient(
                     )
                     JarvisPipelineDiagnostics.recordError(
                         component = "GeminiChatClient",
-                        message = "Chat failed on $candidateModel (HTTP ${res.httpStatus}): ${res.error}"
+                        message = "Chat failed on $candidateModel (HTTP ${res.httpStatus}): ${quotaAnalysis?.reasonSummary?.ifBlank { res.error } ?: res.error}"
                     )
+                    if (quotaAnalysis?.isDailyQuotaExhausted == true) {
+                        return@withContext ChatStreamResult(
+                            finalText = accumulatedText.toString(),
+                            toolLogs = accumulatedLogs,
+                            groundingSources = accumulatedSources.values.toList(),
+                            webSearchQueries = accumulatedQueries.toList(),
+                            modelUsed = candidateModel,
+                            httpStatus = 429,
+                            error = "Daily free-tier API quota reached for this key. Switch to another API key in Settings or try again after reset."
+                        )
+                    }
                     val isHardInvalidKey = res.httpStatus == 401 ||
                         res.error.contains("api_key_invalid", ignoreCase = true) ||
                         res.error.contains("api key not valid", ignoreCase = true) ||
@@ -313,22 +379,8 @@ class GeminiChatClient(
                             error = lastError
                         )
                     }
-                    if (res.httpStatus == 404 && !didRefresh404) {
-                        didRefresh404 = true
-                        val refreshed = GeminiModelResolver.refreshChatModelsAfter404(
-                            context = appContext,
-                            apiKey = cleanKey,
-                            failedModel = candidateModel
-                        )
-                        resolvedFromListModels = GeminiModelResolver.stateFlow.value.resolvedFromListModels
-                        modelsToTry = refreshed
-                        refreshed.asReversed().forEach { freshModel ->
-                            val cleanFresh = freshModel.removePrefix("models/").trim()
-                            if (cleanFresh.isNotEmpty() && !triedThisRound.contains(cleanFresh) && !modelQueue.contains(cleanFresh)) {
-                                modelQueue.addFirst(cleanFresh)
-                            }
-                        }
-                    }
+                    // On HTTP 404, the model is already marked UNAVAILABLE_404 above — advance strictly
+                    // within the capped 3-model queue (NO full re-prepend cascade!).
                 }
             }
 
@@ -466,6 +518,9 @@ class GeminiChatClient(
             webSearchQueries = accumulatedQueries.toList(),
             modelUsed = modelUsed
         )
+        } finally {
+            GeminiModelResolver.endUserChatTurn()
+        }
     }
 
     private val liveWebSearchEngine: LiveWebSearchEngine by lazy {
@@ -518,7 +573,9 @@ class GeminiChatClient(
         val webSearchQueries: List<String> = emptyList(),
         val httpStatus: Int = 200,
         val error: String? = null,
-        val isAuthError: Boolean = false
+        val isAuthError: Boolean = false,
+        val retryAfterHeader: String? = null,
+        val rawErrorBody: String = ""
     )
 
     private fun extractFriendlyGeminiError(rawBody: String, httpCode: Int): String {
@@ -732,7 +789,8 @@ class GeminiChatClient(
             call.execute().use { response ->
                 val code = response.code
                 if (!response.isSuccessful) {
-                    val errText = response.body?.string()?.take(800).orEmpty()
+                    val errText = response.body?.string()?.take(2000).orEmpty()
+                    val retryAfter = response.header("Retry-After")
                     runCatching {
                         val safeBody = com.jarvis.assistant.automation.AccessibilityServiceHealth
                             .sanitizeDiagnosticText(errText, 600)
@@ -750,7 +808,13 @@ class GeminiChatClient(
                         code == 429 -> "JARVIS Engine rate limit hit (HTTP 429). Please retry in a few seconds."
                         else -> extractFriendlyGeminiError(errText, code)
                     }
-                    return SingleRoundOutcome(httpStatus = code, error = friendly, isAuthError = isAuthErr)
+                    return SingleRoundOutcome(
+                        httpStatus = code,
+                        error = friendly,
+                        isAuthError = isAuthErr,
+                        retryAfterHeader = retryAfter,
+                        rawErrorBody = errText
+                    )
                 }
 
                 val stream = response.body?.byteStream()
@@ -862,6 +926,7 @@ class GeminiChatClient(
                     val code = response.code
                     val raw = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
+                        val retryAfter = response.header("Retry-After")
                         val lowerErr = raw.lowercase()
                         val isAuthErr = code in listOf(401, 403) ||
                             (code == 400 && (
@@ -874,7 +939,13 @@ class GeminiChatClient(
                             code == 429 -> "JARVIS Engine rate limit hit (HTTP 429). Please retry in a few seconds."
                             else -> extractFriendlyGeminiError(raw, code)
                         }
-                        return@use SingleRoundOutcome(httpStatus = code, error = friendly, isAuthError = isAuthErr)
+                        return@use SingleRoundOutcome(
+                            httpStatus = code,
+                            error = friendly,
+                            isAuthError = isAuthErr,
+                            retryAfterHeader = retryAfter,
+                            rawErrorBody = raw.take(2000)
+                        )
                     }
                     val root = JSONObject(raw)
                     val calls = mutableListOf<ParsedFnCall>()

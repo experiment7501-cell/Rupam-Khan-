@@ -104,10 +104,25 @@ object YouTubeSmartResolver {
         "विज्ञापन छोड़ें",
         "विज्ञापन स्किप करें",
         "छोड़ें",
+        "स्किप",
         "বিজ্ঞাপন এড়িয়ে যান",
         "বিজ্ঞাপন স্কিপ করুন",
         "এড়িয়ে যান"
     )
+
+    val SKIP_AD_VIEW_IDS: Set<String> = setOf(
+        "skip_ad_button",
+        "skip_ad_button_container",
+        "skip_ad_button_text",
+        "modern_skip_ad_text"
+    )
+
+    fun isSkipAdViewId(viewId: String?): Boolean {
+        val raw = viewId?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        if (raw.isEmpty()) return false
+        val suffix = raw.substringAfter(":id/", raw)
+        return suffix in SKIP_AD_VIEW_IDS
+    }
 
     // Guard #2: Strict false-positive rejection list
     private val AD_SKIP_REJECT_LABELS = listOf(
@@ -230,7 +245,10 @@ object YouTubeSmartResolver {
         if (COUNTDOWN_REGEX.containsMatchIn(norm)) return false
         if (AD_SKIP_REJECT_LABELS.any { norm.contains(it) }) return false
         if (norm in AD_SKIP_ACCEPT_LABELS) return true
-        return norm.startsWith("skip ad") || norm.startsWith("বিজ্ঞাপন এড়") || norm.startsWith("विज्ञापन छोड़")
+        return norm.startsWith("skip ad") ||
+            norm.startsWith("स्किप") ||
+            norm.startsWith("বিজ্ঞাপন এড়") ||
+            norm.startsWith("विज्ञापन छोड़")
     }
 
     fun buildCanonicalWatchUrl(

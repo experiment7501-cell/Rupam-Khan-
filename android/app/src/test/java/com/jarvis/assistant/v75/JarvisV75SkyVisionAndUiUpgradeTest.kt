@@ -191,7 +191,7 @@ class JarvisV75SkyVisionAndUiUpgradeTest {
 
     @Test
     fun modelResolver_ranksHeliumStableAbovePreviewAndHydrogen_andCooldownIs15Min() {
-        assertEquals(15L * 60_000L, ModelHealthAndQuotaTracker.DEFAULT_429_COOLDOWN_MS)
+        assertEquals(30_000L, ModelHealthAndQuotaTracker.DEFAULT_429_COOLDOWN_MS)
         assertEquals(15L * 60_000L, ModelHealthAndQuotaTracker.DEFAULT_403_COOLDOWN_MS)
         assertEquals(15L * 60_000L, ModelHealthAndQuotaTracker.DEFAULT_404_COOLDOWN_MS)
 

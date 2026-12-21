@@ -125,8 +125,11 @@ data class LastTurnPipelineSnapshot(
     val voiceEndpointOwner: String = "PHONE",
     val voiceEndpointRevision: Long = 0L,
     val voiceEndpointDisconnectFailovers: Long = 0L,
-    val apiKeySyncStatus: String = "UNSYNCED",
+    val apiKeySyncStatus: String = "PHONE_ONLY",
     val apiKeySyncFingerprint: String = "",
+    val apiKeyMaskedTail: String = "",
+    val cooldownsClearedAtMs: Long = 0L,
+    val ocrTimeoutSkippedCount: Long = 0L,
     val pcVoiceReady: Boolean = false,
     val visualSpotlightsShown: Long = 0L,
     val activeCallProtectedCount: Long = 0L
@@ -581,6 +584,28 @@ object JarvisPipelineDiagnostics {
                 apiKeySyncFingerprint = fingerprint,
                 pcVoiceReady = pcVoiceReady
             )
+        }
+    }
+
+    fun recordApiKeyReset(maskedTail: String, clearedAtMs: Long = System.currentTimeMillis(), pcPaired: Boolean = false) {
+        updateLastTurn { cur ->
+            cur.copy(
+                timestampMs = clearedAtMs,
+                apiKeyMaskedTail = maskedTail,
+                cooldownsClearedAtMs = clearedAtMs,
+                chatHttpStatus = 0,
+                apiKeySyncStatus = if (pcPaired) cur.apiKeySyncStatus else "PHONE_ONLY"
+            )
+        }
+    }
+
+    fun recordOcrTimeoutSkipped() {
+        updateLastTurn { cur -> cur.copy(ocrTimeoutSkippedCount = cur.ocrTimeoutSkippedCount + 1L) }
+    }
+
+    fun recordVisionActive(active: Boolean) {
+        updateLastTurn { cur ->
+            if (cur.visualCoPresenceActive == active) cur else cur.copy(visualCoPresenceActive = active)
         }
     }
 

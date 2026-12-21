@@ -154,6 +154,9 @@ class GeminiLiveClient(
         GeminiModelResolver.fallbackLiveCandidatesForInit()
     )
 
+    @Volatile
+    var onSessionResumedCallback: (() -> Unit)? = null
+
     val isAffectiveDialogEnabled: Boolean
         get() = affectiveDialogEnabledForSession.get() &&
             !triedCompatOnCurrentCandidate.get() &&
@@ -390,6 +393,49 @@ class GeminiLiveClient(
         }
         okHttp.dispatcher.cancelAll()
         okHttp.connectionPool.evictAll()
+        callbacks.onStateChanged(LiveConnectionState.IDLE)
+    }
+
+    /**
+     * Atomically clears stale Live session state after an API key swap so the next Live
+     * connection starts fresh with the new key (no stale resumption handle, replay queue,
+     * poisoned recovery budget, or disabled-whisper latch).
+     */
+    fun resetForNewApiKey() {
+        val activeWs: WebSocket?
+        synchronized(socketLifecycleLock) {
+            intentionallyClosed.set(true)
+            socketGeneration.incrementAndGet()
+            setupComplete.set(false)
+            currentlyInSpeakingState.set(false)
+            reconnectAttempts.set(0)
+            modelCandidateIndex.set(0)
+            reconnectJob?.cancel()
+            reconnectJob = null
+            silentTurnWatchdogJob?.cancel()
+            silentTurnWatchdogJob = null
+            affectiveDialogEnabledForSession.set(true)
+            triedCompatOnCurrentCandidate.set(false)
+            compatFallbackPassStarted.set(false)
+            didForceRefreshOnReject.set(false)
+            whispersDisabledForSession.set(false)
+            strippedOptionalSetupFields.clear()
+            pendingTurnBoundaryWhispers.clear()
+            currentTurnHasAudio.set(false)
+            currentTurnPoisoned.set(false)
+            synchronized(recoveryLock) {
+                poisonedRecoveryTimestamps.clear()
+            }
+            clearOutboundQueues()
+            clearReplayTrackingState()
+            activeWs = webSocket
+            webSocket = null
+        }
+        runCatching { activeWs?.close(1000, "API key updated") }
+        runCatching { activeWs?.cancel() }
+        runCatching { okHttp.dispatcher.cancelAll() }
+        runCatching { okHttp.connectionPool.evictAll() }
+        resolvedLiveCandidates.set(GeminiModelResolver.fallbackLiveCandidatesForInit())
         callbacks.onStateChanged(LiveConnectionState.IDLE)
     }
 
@@ -1344,6 +1390,7 @@ class GeminiLiveClient(
             reconnectAttempts.set(0)
             if (resumedSession) {
                 flushUnackedReplayQueueOnSetupComplete()
+                runCatching { onSessionResumedCallback?.invoke() }
             } else {
                 writerWakeSignal.trySend(Unit)
             }
@@ -1505,11 +1552,16 @@ class GeminiLiveClient(
                         } catch (e: Exception) {
                             JSONObject().put("ok", false).put("error", e.message ?: "Tool failed")
                         }
-                        val safeResultObj = if (resultObj.length() > 0) {
+                        val rawResultObj = if (resultObj.length() > 0) {
                             resultObj
                         } else {
-                            JSONObject().put("ok", true)
+                            JSONObject()
+                                .put("ok", false)
+                                .put("status", "FAILED")
+                                .put("message", "Tool returned empty result.")
                         }
+                        val safeResultObj = com.jarvis.assistant.automation.GroundedToolResult
+                            .wrapToolJsonIfNeeded(fnName, rawResultObj)
                         responses.put(
                             JSONObject().apply {
                                 put("id", callId)
