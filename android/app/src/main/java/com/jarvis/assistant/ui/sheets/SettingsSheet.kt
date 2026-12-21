@@ -125,6 +125,9 @@ import com.jarvis.assistant.ui.theme.JarvisHaptics
 import com.jarvis.assistant.ui.theme.JarvisMarkIcon
 import com.jarvis.assistant.ui.theme.JarvisTheme
 import com.jarvis.assistant.ui.theme.JetBrainsMonoFontFamily
+import com.jarvis.assistant.ui.components.HoldToResetButton
+import com.jarvis.assistant.ui.components.JarvisOfficialAboutCrest
+import com.jarvis.assistant.ui.components.QrPadlockScannerVector
 import com.jarvis.assistant.ui.theme.clayIconTile
 import com.jarvis.assistant.ui.theme.clayInset
 import com.jarvis.assistant.ui.theme.claySoftSurface
@@ -873,16 +876,11 @@ fun SettingsSheet(
                     }
                 }
 
-                ClaySegmentedBar(
-                    items = InlineMemoryTab.entries,
-                    selected = memoryTab,
-                    onSelect = { memoryTab = it },
-                    labelProvider = { tab ->
-                        when (tab) {
-                            InlineMemoryTab.MEMORIES -> "Memories (${memories.size})"
-                            InlineMemoryTab.NAVIGATION -> "Navigation (${guides.size})"
-                        }
-                    }
+                // V7.5: Navigation tab removed from Settings UI; inline card focuses purely on Memories.
+                Text(
+                    text = "Memories (${memories.size})",
+                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
+                    color = palette.tealAccentText
                 )
 
                 // Category filter strip matching v87 MemoryBankCard (All, Profile, Prefs, Habits, Facts, Saved, Corrections)
@@ -1973,7 +1971,7 @@ fun SettingsSheet(
                             .weight(1f)
                             .height(46.dp)
                             .testTag("settings_save_api_key"),
-                        tone = ClayTone.PRIMARY,
+                        tone = if (canSaveApiKey) ClayTone.TEAL else ClayTone.SOFT,
                         cornerRadius = 15.dp,
                         enabled = canSaveApiKey,
                         onClick = {
@@ -2023,11 +2021,47 @@ fun SettingsSheet(
                         )
                     }
                 }
+
+                // Full-width "Create Key" button: active warm orange/terracotta when no key saved; grey disabled once saved
+                ClayButtonContainer(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                        .testTag("settings_create_api_key"),
+                    tone = if (!hasSavedKey) ClayTone.PRIMARY else ClayTone.SOFT,
+                    cornerRadius = 15.dp,
+                    enabled = !hasSavedKey,
+                    onClick = {
+                        val url = "https://aistudio.google.com/app/apikey"
+                        try {
+                            val viewIntent = android.content.Intent(
+                                android.content.Intent.ACTION_VIEW,
+                                android.net.Uri.parse(url)
+                            ).apply {
+                                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            context.startActivity(viewIntent)
+                        } catch (_: android.content.ActivityNotFoundException) {
+                            android.widget.Toast.makeText(
+                                context,
+                                "No browser found to open key portal.",
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                ) {
+                    Text(
+                        text = "Create Key",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (!hasSavedKey) Color.White else palette.inkMuted
+                    )
+                }
             }
         }
 
-        // 5C. Backup & Restore Data (Exact v87 counters + APK Safe pill + Paste Drawer)
-        item(key = "backup_restore_card") {
+        // 5C. Scroll-safe 1.3s Hold-to-Reset card directly above Connect PC
+        // (Backup & Restore UI and Chat History Storage removed/moved to History Drawer; BackupVaultManager backend remains intact.)
+        item(key = "reset_all_data_card") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2035,220 +2069,31 @@ fun SettingsSheet(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Backup & Restore Data",
-                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
-                            color = palette.ink
-                        )
-                        Text(
-                            text = "${memories.size} memories · $chatsCount chats · $contactsCount saved contacts",
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 11.sp
-                            ),
-                            color = palette.inkMuted
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(palette.tealMid.copy(alpha = 0.14f))
-                            .padding(horizontal = 9.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = "APK Safe",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 10.5.sp
-                            ),
-                            color = palette.tealAccentText
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    ClayButtonContainer(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(46.dp)
-                            .testTag("settings_export_backup"),
-                        tone = ClayTone.TEAL,
-                        cornerRadius = 14.dp,
-                        onClick = onExportBackupFile
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Filled.Download, null, tint = Color.White, modifier = Modifier.size(16.dp))
-                            Text(
-                                text = "Export Backup",
-                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
-                                color = Color.White,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                    ClayButtonContainer(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(46.dp),
-                        tone = ClayTone.SOFT,
-                        cornerRadius = 14.dp,
-                        onClick = {
-                            val json = onCopyBackupJson()
-                            if (json.isNotBlank()) clipboard.setText(AnnotatedString(json))
-                        }
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Filled.ContentCopy, null, tint = palette.ink, modifier = Modifier.size(15.dp))
-                            Text(
-                                text = "Copy Backup",
-                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
-                                color = palette.ink,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-
-                Text(
-                    text = "For security, Gemini API keys and PC pairing tokens are excluded from backups by default.",
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                    color = palette.inkMuted,
-                    modifier = Modifier.testTag("settings_backup_secret_warning")
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    ClayButtonContainer(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(46.dp)
-                            .testTag("settings_import_backup"),
-                        tone = ClayTone.SOFT,
-                        cornerRadius = 14.dp,
-                        onClick = onImportBackupFile
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Filled.Upload, null, tint = palette.ink, modifier = Modifier.size(16.dp))
-                            Text(
-                                text = "Restore File",
-                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
-                                color = palette.ink,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                    ClayButtonContainer(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(46.dp),
-                        tone = if (showPasteBackupDrawer) ClayTone.TEAL else ClayTone.SOFT,
-                        cornerRadius = 14.dp,
-                        onClick = {
-                            val clipText = clipboard.getText()?.text.orEmpty()
-                            if (!showPasteBackupDrawer && clipText.trim().startsWith("{")) {
-                                pasteBackupDraft = clipText
-                            }
-                            showPasteBackupDrawer = !showPasteBackupDrawer
-                        }
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.ContentPaste,
-                                contentDescription = null,
-                                tint = if (showPasteBackupDrawer) Color.White else palette.ink,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = "Paste Backup",
-                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
-                                color = if (showPasteBackupDrawer) Color.White else palette.ink,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-
-                AnimatedVisibility(visible = showPasteBackupDrawer) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clayInset(palette, cornerRadius = 15.dp)
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        ClayTextField(
-                            value = pasteBackupDraft,
-                            onValueChange = { pasteBackupDraft = it },
-                            placeholder = "Paste JARVIS backup JSON here...",
-                            monospace = true,
-                            singleLine = false,
-                            maxLines = 4
-                        )
-                        ClayButtonContainer(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(40.dp),
-                            tone = ClayTone.PRIMARY,
-                            cornerRadius = 12.dp,
-                            enforceMinTouchTarget = false,
-                            onClick = {
-                                if (pasteBackupDraft.isNotBlank()) {
-                                    onImportBackupJson(pasteBackupDraft.trim())
-                                    pasteBackupDraft = ""
-                                    showPasteBackupDrawer = false
-                                }
-                            }
-                        ) {
-                            Text(
-                                text = "Restore Pasted Backup",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = Color.White
-                            )
-                        }
-                    }
-                }
-
-                HorizontalDivider(thickness = 0.8.dp, color = palette.divider)
-
-                // Bulk Chat History Management (100% separate from Long-Term Memories)
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = "Chat History Storage",
+                        text = "Reset All Data",
                         style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp),
                         color = palette.ink
                     )
                     Text(
-                        text = "Manage local conversation threads. Your saved JARVIS memories remain completely untouched.",
+                        text = "Press & hold to erase all memories, chats, contacts, keys & settings",
                         style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
                         color = palette.inkMuted
                     )
+                }
+
+                if (!confirmResetAllData) {
+                    HoldToResetButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        onHoldComplete = { confirmResetAllData = true },
+                        idleLabel = "Hold to Reset All",
+                        holdingLabel = "Keep holding...",
+                        testTag = "settings_reset_all_data"
+                    )
+                } else {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -2256,147 +2101,38 @@ fun SettingsSheet(
                         ClayButtonContainer(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(42.dp)
-                                .testTag("settings_delete_unpinned_chats"),
+                                .height(42.dp),
                             tone = ClayTone.SOFT,
                             cornerRadius = 13.dp,
-                            enabled = unpinnedSessionsCount > 0,
                             enforceMinTouchTarget = false,
-                            onClick = { showBulkDeleteUnpinnedDialog = true }
+                            onClick = { confirmResetAllData = false }
                         ) {
                             Text(
-                                text = "Delete Unpinned ($unpinnedSessionsCount)",
-                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.8.sp),
-                                color = if (unpinnedSessionsCount > 0) palette.terracottaAccentText else palette.inkMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 8.dp)
+                                text = "Cancel",
+                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
+                                color = palette.ink
                             )
                         }
                         ClayButtonContainer(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(42.dp)
-                                .testTag("settings_clear_all_chat_history"),
-                            tone = ClayTone.SOFT,
-                            cornerRadius = 13.dp,
-                            enabled = (unpinnedSessionsCount + pinnedSessionsCount) > 0,
-                            enforceMinTouchTarget = false,
-                            onClick = { showClearAllHistoryDialog = true }
-                        ) {
-                            Text(
-                                text = "Clear All History",
-                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.8.sp),
-                                color = if ((unpinnedSessionsCount + pinnedSessionsCount) > 0) palette.dangerMid else palette.inkMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 8.dp)
-                            )
-                        }
-                    }
-                }
-
-                if (showBulkDeleteUnpinnedDialog) {
-                    BulkDeleteUnpinnedClayDialog(
-                        unpinnedCount = unpinnedSessionsCount,
-                        pinnedCount = pinnedSessionsCount,
-                        onDismiss = { showBulkDeleteUnpinnedDialog = false },
-                        onConfirm = {
-                            showBulkDeleteUnpinnedDialog = false
-                            onDeleteAllUnpinnedChats()
-                        }
-                    )
-                }
-
-                if (showClearAllHistoryDialog) {
-                    ClearAllHistoryClayDialog(
-                        totalCount = unpinnedSessionsCount + pinnedSessionsCount,
-                        onDismiss = { showClearAllHistoryDialog = false },
-                        onConfirm = {
-                            showClearAllHistoryDialog = false
-                            onClearAllChatHistory()
-                        }
-                    )
-                }
-
-                HorizontalDivider(thickness = 0.8.dp, color = palette.divider)
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = "Reset All Data",
-                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp),
-                            color = palette.ink
-                        )
-                        Text(
-                            text = "Erase all memories, chats, contacts, keys & settings",
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
-                            color = palette.inkMuted
-                        )
-                    }
-                    if (!confirmResetAllData) {
-                        ClayButtonContainer(
-                            modifier = Modifier
-                                .height(40.dp)
-                                .testTag("settings_reset_all_data"),
-                            tone = ClayTone.SOFT,
+                                .testTag("settings_reset_all_data_confirm"),
+                            tone = ClayTone.DANGER,
                             cornerRadius = 13.dp,
                             enforceMinTouchTarget = false,
-                            onClick = { confirmResetAllData = true }
+                            hapticStyle = HapticStyle.MEDIUM,
+                            onClick = {
+                                confirmResetAllData = false
+                                apiKeyDraft = ""
+                                onResetAllData()
+                            }
                         ) {
                             Text(
-                                text = "Reset All",
-                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
-                                color = palette.terracottaAccentText,
-                                modifier = Modifier.padding(horizontal = 12.dp)
+                                text = "Confirm Reset",
+                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
+                                color = Color.White
                             )
-                        }
-                    } else {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            ClayButtonContainer(
-                                modifier = Modifier.height(40.dp),
-                                tone = ClayTone.SOFT,
-                                cornerRadius = 13.dp,
-                                enforceMinTouchTarget = false,
-                                onClick = { confirmResetAllData = false }
-                            ) {
-                                Text(
-                                    text = "Cancel",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
-                                    color = palette.ink,
-                                    modifier = Modifier.padding(horizontal = 10.dp)
-                                )
-                            }
-                            ClayButtonContainer(
-                                modifier = Modifier
-                                    .height(40.dp)
-                                    .testTag("settings_reset_all_data_confirm"),
-                                tone = ClayTone.DANGER,
-                                cornerRadius = 13.dp,
-                                enforceMinTouchTarget = false,
-                                hapticStyle = HapticStyle.MEDIUM,
-                                onClick = {
-                                    confirmResetAllData = false
-                                    apiKeyDraft = ""
-                                    onResetAllData()
-                                }
-                            ) {
-                                Text(
-                                    text = "Confirm",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
-                                    color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 12.dp)
-                                )
-                            }
                         }
                     }
                 }
@@ -2712,7 +2448,7 @@ fun SettingsSheet(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Icon(Icons.Filled.Lock, "Scan QR Code", tint = Color.White, modifier = Modifier.size(16.dp))
+                                    Icon(QrPadlockScannerVector, "Scan QR Code", tint = Color.White, modifier = Modifier.size(18.dp))
                                     Text("Scan QR Code", style = MaterialTheme.typography.labelLarge, color = Color.White)
                                 }
                             }
@@ -2885,14 +2621,7 @@ fun SettingsSheet(
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clayIconTile(palette = palette, tone = ClayTone.TEAL, cornerRadius = 21.dp, lipDp = 2.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    JarvisMarkIcon(size = 22.dp, tint = Color(0xFFFFFDF9))
-                }
+                JarvisOfficialAboutCrest(size = 44.dp)
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,

@@ -283,6 +283,19 @@ class ProactiveCompanionWorker(
                 )
             }
 
+            // Precision Lock: NEVER spawn a proactive check-in while a JARVIS Live Voice call is active
+            if (!isLive5sTest && com.jarvis.assistant.voice.JarvisLiveForegroundService.liveVoiceSessionActive) {
+                JarvisPipelineDiagnostics.recordWave6ShieldBlock()
+                return LiveCompanionCheckInRunResult(
+                    triggered = false,
+                    deliveryMode = CompanionDeliveryMode.DEFER,
+                    gateReason = "jarvis_live_voice_session_active",
+                    whisperCard = null,
+                    routeSettledWithBtDelay = false,
+                    gentleListenWindowOpened = false
+                )
+            }
+
             // STRICT ZERO-TOKEN BOUNDARY: Evaluate all 8 safety gates BEFORE any vibe selection or Gemini call
             val gate = ProactivePresenceEngine.evaluate8Gates(
                 config = config,
@@ -544,14 +557,21 @@ class ProactiveCompanionWorker(
                                 isBluetoothOrHeadsetRouted = isHeadsetOrBt,
                                 emitTickHaptic = true
                             )
+                            // 250ms acoustic echo settle tail after proactive TTS so mic never catches tail echo
+                            delay(com.jarvis.assistant.voice.ProactiveFollowUpMicController.ECHO_SETTLE_TAIL_MS)
                             settledWithBtDelay = isHeadsetOrBt
                         }
+                        val hasMicPerm = androidx.core.content.ContextCompat.checkSelfPermission(
+                            appCtx,
+                            android.Manifest.permission.RECORD_AUDIO
+                        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
                         val followUpSnap = com.jarvis.assistant.voice.ProactiveFollowUpMicController
                             .handleProactiveCheckInCompleted(
                                 context = appCtx,
                                 spokenText = card.openerText,
                                 isAppInForeground = isFg,
                                 isDeviceLocked = evalCtx.isDeviceLocked,
+                                hasRecordAudioPermissionOverride = if (isLive5sTest) hasMicPerm else null,
                                 openMicSession = {
                                     open10sGentleListenWindow?.invoke()
                                 }

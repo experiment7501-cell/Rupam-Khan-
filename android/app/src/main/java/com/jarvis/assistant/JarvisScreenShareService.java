@@ -103,6 +103,12 @@ public class JarvisScreenShareService extends Service {
         return latestScreenHeight;
     }
 
+    private static volatile long dynamicIntervalOverrideMs = 0L;
+
+    public static void setCaptureIntervalMs(long intervalMs) {
+        dynamicIntervalOverrideMs = Math.max(500L, Math.min(5000L, intervalMs));
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
@@ -245,9 +251,59 @@ public class JarvisScreenShareService extends Service {
     private final MediaProjection.Callback projectionCallback = new MediaProjection.Callback() {
         @Override
         public void onStop() {
+            com.jarvis.assistant.vision.VisionFrameArbitrator.onMediaProjectionStoppedMidTask();
             stopScreenCapture("Screen sharing ended by Android system");
         }
     };
+
+    private void reconfigureVirtualDisplayIfRotated() {
+        if (virtualDisplay == null || captureHandler == null) return;
+        try {
+            WindowManager wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+            if (wm == null) return;
+            DisplayMetrics metrics = getResources().getDisplayMetrics();
+            int nw = Math.max(1, metrics.widthPixels);
+            int nh = Math.max(1, metrics.heightPixels);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                android.view.WindowMetrics wmMetrics = wm.getMaximumWindowMetrics();
+                if (wmMetrics != null && wmMetrics.getBounds() != null) {
+                    int mw = wmMetrics.getBounds().width();
+                    int mh = wmMetrics.getBounds().height();
+                    if (mw > 0 && mh > 0) {
+                        nw = mw;
+                        nh = mh;
+                    }
+                }
+            }
+            if (nw == fullScreenWidth && nh == fullScreenHeight) return;
+            fullScreenWidth = nw;
+            fullScreenHeight = nh;
+            latestScreenWidth = nw;
+            latestScreenHeight = nh;
+            int maxDim = Math.max(nw, nh);
+            float scale = maxDim > 720 ? (720f / maxDim) : 1f;
+            int cw = Math.max(180, Math.round(nw * scale));
+            int ch = Math.max(180, Math.round(nh * scale));
+            if ((cw & 1) == 1) cw--;
+            if ((ch & 1) == 1) ch--;
+            captureWidth = cw;
+            captureHeight = ch;
+            ImageReader oldReader = imageReader;
+            ImageReader newReader = ImageReader.newInstance(cw, ch, PixelFormat.RGBA_8888, 2);
+            newReader.setOnImageAvailableListener(this::handleImageAvailable, captureHandler);
+            int dpi = metrics.densityDpi > 0 ? metrics.densityDpi : DisplayMetrics.DENSITY_DEFAULT;
+            virtualDisplay.resize(cw, ch, dpi);
+            virtualDisplay.setSurface(newReader.getSurface());
+            imageReader = newReader;
+            if (oldReader != null) {
+                oldReader.setOnImageAvailableListener(null, null);
+                oldReader.close();
+            }
+            lastFrameHash = 0L;
+        } catch (Throwable ignored) {
+            // Keep prior surface running cleanly if OS rejects transient mid-rotation resize
+        }
+    }
 
     private static long computeSampledBufferHash(ByteBuffer buffer) {
         int limit = buffer.limit();
@@ -273,8 +329,11 @@ public class JarvisScreenShareService extends Service {
                 return;
             }
 
+            reconfigureVirtualDisplayIfRotated();
+
             long now = System.currentTimeMillis();
-            if (lastEmittedMs > 0 && (now - lastEmittedMs) < frameIntervalMs) {
+            long effectiveInterval = dynamicIntervalOverrideMs > 0L ? dynamicIntervalOverrideMs : frameIntervalMs;
+            if (lastEmittedMs > 0 && (now - lastEmittedMs) < effectiveInterval) {
                 return;
             }
 

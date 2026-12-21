@@ -45,6 +45,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -965,7 +966,7 @@ fun ChatScreen(
                 }
             }
 
-            // V6 1-Tap Glowing "Think Deeper" Pill (Tap = 1-turn auto-revert · Long-Press = Sticky)
+            // V7.5 Sculpted Clay "Think Deeper" Pill (Tap = 1-turn · Long-Press = Sticky; clean zero-count label)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -974,45 +975,66 @@ fun ChatScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val thinkActive = thinkDeeperMode != com.jarvis.assistant.ui.ThinkDeeperMode.OFF
-                val thinkLabel = when (thinkDeeperMode) {
-                    com.jarvis.assistant.ui.ThinkDeeperMode.OFF -> "Think Deeper"
-                    com.jarvis.assistant.ui.ThinkDeeperMode.ONE_TURN -> "Think Deeper · 1 turn"
-                    com.jarvis.assistant.ui.ThinkDeeperMode.STICKY -> "Think Deeper · Sticky"
-                }
+                val pillFill by androidx.compose.animation.animateColorAsState(
+                    targetValue = if (thinkActive) Color(0xFF185A56) else palette.insetTop,
+                    animationSpec = androidx.compose.animation.core.tween(durationMillis = 220),
+                    label = "thinkDeeperFill"
+                )
+                val pillBorder by androidx.compose.animation.animateColorAsState(
+                    targetValue = if (thinkActive) Color(0xFF124642) else palette.divider,
+                    animationSpec = androidx.compose.animation.core.tween(durationMillis = 220),
+                    label = "thinkDeeperBorder"
+                )
+                val pillContentTint by androidx.compose.animation.animateColorAsState(
+                    targetValue = if (thinkActive) Color.White else palette.inkSecondary,
+                    animationSpec = androidx.compose.animation.core.tween(durationMillis = 180),
+                    label = "thinkDeeperTint"
+                )
+                val sparkScale by androidx.compose.animation.core.animateFloatAsState(
+                    targetValue = if (thinkActive) 1.12f else 1f,
+                    animationSpec = androidx.compose.animation.core.spring(
+                        dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+                        stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
+                    ),
+                    label = "thinkDeeperSparkScale"
+                )
                 @OptIn(ExperimentalFoundationApi::class)
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .background(
-                            if (thinkActive) palette.tealMid.copy(alpha = 0.18f) else palette.insetTop
-                        )
+                        .background(pillFill)
                         .border(
                             width = 1.dp,
-                            color = if (thinkActive) palette.tealAccentText else palette.divider,
+                            color = pillBorder,
                             shape = RoundedCornerShape(999.dp)
                         )
                         .combinedClickable(
                             onClick = onTapThinkDeeper,
                             onLongClick = onLongPressThinkDeeper
                         )
-                        .padding(horizontal = 11.dp, vertical = 5.dp)
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
                         .testTag("chat_think_deeper_pill"),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.AutoAwesome,
-                        contentDescription = "Toggle Think Deeper reasoning",
-                        tint = if (thinkActive) palette.tealAccentText else palette.inkMuted,
-                        modifier = Modifier.size(13.dp)
+                        contentDescription = if (thinkActive) "Think Deeper enabled" else "Toggle Think Deeper reasoning",
+                        tint = pillContentTint,
+                        modifier = Modifier
+                            .size(13.dp)
+                            .graphicsLayer {
+                                scaleX = sparkScale
+                                scaleY = sparkScale
+                            }
                     )
                     Text(
-                        text = thinkLabel,
+                        text = "Think Deeper",
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontWeight = if (thinkActive) FontWeight.SemiBold else FontWeight.Medium,
-                            fontSize = 11.sp
+                            fontSize = 11.5.sp
                         ),
-                        color = if (thinkActive) palette.tealAccentText else palette.inkSecondary,
+                        color = pillContentTint,
                         maxLines = 1
                     )
                 }

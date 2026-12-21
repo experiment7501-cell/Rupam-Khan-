@@ -59,6 +59,9 @@ class ScreenVisionController(private val appContext: Context) {
     private val usingA11yStream = AtomicBoolean(false)
 
     @Volatile
+    private var previousFrameBytes: ByteArray? = null
+
+    @Volatile
     private var onFrameCallback: ((String) -> Unit)? = null
 
     @Volatile
@@ -68,6 +71,9 @@ class ScreenVisionController(private val appContext: Context) {
         dispatchScope.launch {
             for (packet in frameChannel) {
                 if (ScreenVisionGate.isPaused() || packet.generationId != ScreenVisionGate.currentGeneration()) {
+                    continue
+                }
+                if (VisionFrameArbitrator.isPrivacyBlackoutActive()) {
                     continue
                 }
                 val fgPkg = runCatching { JarvisAccessibilityService.getInstance()?.foregroundPackageName }.getOrNull()
@@ -90,8 +96,16 @@ class ScreenVisionController(private val appContext: Context) {
                     inspection.action == com.jarvis.assistant.privacy.PrivacyShieldAction.BLOCK_PRE_CAPTURE ||
                     inspection.action == com.jarvis.assistant.privacy.PrivacyShieldAction.PAUSED_BY_USER
                 ) {
+                    VisionFrameArbitrator.reportSecureWindowBlackout(inspection.action.name)
                     decodedBitmap?.takeIf { !it.isRecycled }?.recycle()
                     continue
+                } else if (VisionFrameArbitrator.isPrivacyBlackoutActive()) {
+                    VisionFrameArbitrator.clearPrivacyBlackout()
+                }
+                if (rawBytes != null) {
+                    val diff = VisionFrameArbitrator.computeSampledDiffRatio(previousFrameBytes, rawBytes)
+                    previousFrameBytes = rawBytes
+                    VisionFrameArbitrator.updatePassiveScreenDiff(diffRatio = diff, screenInteractive = true)
                 }
                 val payloadB64 = if (inspection.action == com.jarvis.assistant.privacy.PrivacyShieldAction.MASK_OTP_IN_FRAME &&
                     inspection.redactedBitmap != null
@@ -107,6 +121,8 @@ class ScreenVisionController(private val appContext: Context) {
                 }
                 decodedBitmap?.takeIf { !it.isRecycled }?.recycle()
 
+                VisionFrameArbitrator.recordAutomationFrame(payloadB64, packet.timestampMs)
+
                 val count = frameCounter.incrementAndGet()
                 _state.update {
                     it.copy(
@@ -117,7 +133,11 @@ class ScreenVisionController(private val appContext: Context) {
                         lastFrameAtMs = packet.timestampMs
                     )
                 }
-                if (!ScreenVisionGate.isPaused() && packet.generationId == ScreenVisionGate.currentGeneration()) {
+                if (!ScreenVisionGate.isPaused() &&
+                    !VisionFrameArbitrator.isWsScreenPushPaused() &&
+                    !VisionFrameArbitrator.isPrivacyBlackoutActive() &&
+                    packet.generationId == ScreenVisionGate.currentGeneration()
+                ) {
                     onFrameCallback?.invoke(payloadB64)
                 }
             }
@@ -153,9 +173,15 @@ class ScreenVisionController(private val appContext: Context) {
             override fun onScreenShareStateChanged(active: Boolean, reason: String) {
                 if (!active) {
                     frameCounter.set(0L)
+                    previousFrameBytes = null
                 }
                 val streamStillActive = active || usingA11yStream.get()
                 ScreenVisionGate.setScreenVisionStreamActive(streamStillActive)
+                if (streamStillActive) {
+                    VisionFrameArbitrator.setUserBaseline(VisionBaseline.LIVE_SCREEN_SHARE)
+                } else if (VisionFrameArbitrator.state.value.userBaseline == VisionBaseline.LIVE_SCREEN_SHARE) {
+                    VisionFrameArbitrator.setUserBaseline(VisionBaseline.NONE)
+                }
                 _state.update {
                     it.copy(
                         active = streamStillActive,
@@ -174,7 +200,9 @@ class ScreenVisionController(private val appContext: Context) {
         intervalMs: Long = DEFAULT_INTERVAL_MS
     ) {
         frameCounter.set(0L)
+        previousFrameBytes = null
         ScreenVisionGate.setScreenVisionStreamActive(true)
+        VisionFrameArbitrator.setUserBaseline(VisionBaseline.LIVE_SCREEN_SHARE)
         val clampedInterval = intervalMs.coerceIn(MIN_INTERVAL_MS, MAX_INTERVAL_MS)
         val svcIntent = Intent(appContext, JarvisScreenShareService::class.java).apply {
             action = JarvisScreenShareService.ACTION_START
@@ -237,6 +265,11 @@ class ScreenVisionController(private val appContext: Context) {
         }
         ScreenVisionGate.setScreenVisionStreamActive(false)
         ScreenVisionGate.forceReset()
+        VisionFrameArbitrator.clearPrivacyBlackout()
+        if (VisionFrameArbitrator.state.value.userBaseline == VisionBaseline.LIVE_SCREEN_SHARE) {
+            VisionFrameArbitrator.setUserBaseline(VisionBaseline.NONE)
+        }
+        previousFrameBytes = null
         frameCounter.set(0L)
         _state.update {
             it.copy(active = false, framesStreamed = 0L, statusReason = "Stopped")

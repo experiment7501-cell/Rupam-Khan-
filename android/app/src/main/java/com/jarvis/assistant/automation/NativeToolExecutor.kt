@@ -17,8 +17,10 @@ import com.jarvis.assistant.data.MemoryRecallEngine
 import com.jarvis.assistant.data.ReminderItem
 import com.jarvis.assistant.macro.MacroAgentOrchestrator
 import com.jarvis.assistant.macro.MacroConfirmationDecision
+import com.jarvis.assistant.vision.AutomationLeaseOutcome
 import com.jarvis.assistant.vision.HardwareTorchController
 import com.jarvis.assistant.vision.ScreenVisionGate
+import com.jarvis.assistant.vision.VisionFrameArbitrator
 import com.jarvis.assistant.voice.LiveWebSearchEngine
 import com.jarvis.assistant.voice.SearchDepth
 import kotlinx.coroutines.Dispatchers
@@ -635,8 +637,8 @@ class NativeToolExecutor(
                             limit = 15
                         )
                     }
-                } else if (screenAct.lowercase() in setOf("scroll", "scroll_down", "scroll_up", "swipe", "swipe_left", "swipe_right", "next_reel", "prev_reel")) {
-                    // Wave 4.5 in-place upgrade: route scroll/swipe gestures through UniversalGestureEngine
+                } else if (VisionFrameArbitrator.isFastScrollOrReelCommand(screenAct)) {
+                    // Fast hands-free Reels/Shorts/feed scroll shortcut (<300ms): bypass screenshot/LLM roundtrip
                     val res = when (screenAct.lowercase()) {
                         "scroll_up" -> sharedGestureEngine.smartScroll("up")
                         "scroll_down" -> sharedGestureEngine.smartScroll("down")
@@ -650,50 +652,98 @@ class NativeToolExecutor(
                         .put("ok", res.ok)
                         .put("method", res.method)
                         .put("changed", res.changed)
+                        .put("fastPath", true)
                         .put("message", res.message)
                 } else {
-                    val actionResult = ScreenVisionGate.withAutomationGate("UI action: $screenAct") {
-                        withContext(automationDispatcher) {
-                            deviceController.executeScreenAction(
-                                action = screenAct,
-                                target = targetArg,
-                                text = textArg,
-                                x = args.optDouble("x", -1.0),
-                                y = args.optDouble("y", -1.0),
-                                index = args.optInt("index", -1),
-                                endX = args.optDouble("end_x", args.optDouble("endX", -1.0)),
-                                endY = args.optDouble("end_y", args.optDouble("endY", -1.0))
-                            )
+                    when (
+                        val leased = VisionFrameArbitrator.withAutomationLease(
+                            reason = "UI action: $screenAct"
+                        ) {
+                            withContext(automationDispatcher) {
+                                deviceController.executeScreenAction(
+                                    action = screenAct,
+                                    target = targetArg,
+                                    text = textArg,
+                                    x = args.optDouble("x", -1.0),
+                                    y = args.optDouble("y", -1.0),
+                                    index = args.optInt("index", -1),
+                                    endX = args.optDouble("end_x", args.optDouble("endX", -1.0)),
+                                    endY = args.optDouble("end_y", args.optDouble("endY", -1.0))
+                                )
+                            }
                         }
-                    }
-                    if (screenAct.equals("inspect", ignoreCase = true)) {
-                        runCatching {
-                            actionResult.put(
-                                "unifiedContext",
-                                JarvisContextEngine.getInstance(appContext)
-                                    .getCompactContextJson(queryHint = targetArg.ifBlank { textArg })
-                            )
+                    ) {
+                        is AutomationLeaseOutcome.Completed -> {
+                            val actionResult = leased.value
+                            if (screenAct.equals("inspect", ignoreCase = true)) {
+                                runCatching {
+                                    actionResult.put(
+                                        "unifiedContext",
+                                        JarvisContextEngine.getInstance(appContext)
+                                            .getCompactContextJson(queryHint = targetArg.ifBlank { textArg })
+                                    )
+                                }
+                            }
+                            actionResult
                         }
+                        is AutomationLeaseOutcome.Blocked -> JSONObject()
+                            .put("ok", false)
+                            .put("error", leased.code)
+                            .put("message", leased.message)
+                            .put("openAccessibilitySettings", leased.openAccessibilitySettingsRecommended)
+                        AutomationLeaseOutcome.TimedOut -> JSONObject()
+                            .put("ok", false)
+                            .put("error", "AUTOMATION_TIMEOUT")
+                            .put("message", "UI action timed out after 45 seconds.")
+                        AutomationLeaseOutcome.CancelledByReplacement -> JSONObject()
+                            .put("ok", false)
+                            .put("error", "AUTOMATION_REPLACED")
+                            .put("message", "Cancelled by a newer automation command.")
                     }
-                    actionResult
                 }
             }
 
             "android_autonomous_goal" -> {
                 val goal = args.optString("goal", "").trim()
                 val appHint = args.optString("app_hint", "").trim()
-                val outcome = withContext(automationDispatcher) {
-                    sharedAutonomousAgent.runGoal(
-                        goal = goal,
-                        appHint = appHint,
-                        apiKey = settingsStore.current.geminiApiKey
-                    )
+                when (
+                    val leased = VisionFrameArbitrator.withAutomationLease(
+                        reason = "Autonomous goal: ${goal.take(40)}"
+                    ) {
+                        withContext(automationDispatcher) {
+                            sharedAutonomousAgent.runGoal(
+                                goal = goal,
+                                appHint = appHint,
+                                apiKey = settingsStore.current.geminiApiKey
+                            )
+                        }
+                    }
+                ) {
+                    is AutomationLeaseOutcome.Completed -> {
+                        val outcome = leased.value
+                        JSONObject()
+                            .put("ok", outcome.ok)
+                            .put("status", outcome.status)
+                            .put("stepsExecuted", outcome.stepsExecuted)
+                            .put("message", outcome.message)
+                    }
+                    is AutomationLeaseOutcome.Blocked -> JSONObject()
+                        .put("ok", false)
+                        .put("status", leased.code)
+                        .put("stepsExecuted", 0)
+                        .put("openAccessibilitySettings", leased.openAccessibilitySettingsRecommended)
+                        .put("message", leased.message)
+                    AutomationLeaseOutcome.TimedOut -> JSONObject()
+                        .put("ok", false)
+                        .put("status", "AUTOMATION_TIMEOUT")
+                        .put("stepsExecuted", 0)
+                        .put("message", "Automation timed out after 45 seconds.")
+                    AutomationLeaseOutcome.CancelledByReplacement -> JSONObject()
+                        .put("ok", false)
+                        .put("status", "AUTOMATION_REPLACED")
+                        .put("stepsExecuted", 0)
+                        .put("message", "Cancelled by a newer automation command.")
                 }
-                JSONObject()
-                    .put("ok", outcome.ok)
-                    .put("status", outcome.status)
-                    .put("stepsExecuted", outcome.stepsExecuted)
-                    .put("message", outcome.message)
             }
 
             "android_ui_act" -> {
@@ -704,37 +754,79 @@ class NativeToolExecutor(
                 val xPct = args.optDouble("x_pct", 50.0).toFloat()
                 val yPct = args.optDouble("y_pct", 50.0).toFloat()
                 val zoomIn = args.optBoolean("zoom_in", true)
-                val res = withContext(automationDispatcher) {
-                    when (act) {
-                        "scroll", "swipe" -> sharedGestureEngine.smartScroll(dir)
-                        "next_reel" -> sharedGestureEngine.flickReelOrShort(next = true)
-                        "prev_reel" -> sharedGestureEngine.flickReelOrShort(next = false)
-                        "tap" -> {
-                            val snap = UniversalScreenGrounder.captureCurrentScreen()
-                            val hit = if (targetText.isNotEmpty()) snap.findByQuery(targetText) else null
-                            if (hit != null) {
-                                sharedGestureEngine.tapNormalized(
-                                    (hit.centerX.toFloat() / snap.widthPx.coerceAtLeast(1)) * 100f,
-                                    (hit.centerY.toFloat() / snap.heightPx.coerceAtLeast(1)) * 100f
-                                )
-                            } else {
-                                sharedGestureEngine.tapNormalized(xPct, yPct)
+                if (VisionFrameArbitrator.isFastScrollOrReelCommand(act)) {
+                    // Fast hands-free Reels/Shorts/scroll shortcut (<300ms): no screenshot/LLM roundtrip
+                    val res = withContext(automationDispatcher) {
+                        when (act) {
+                            "scroll", "swipe" -> sharedGestureEngine.smartScroll(dir)
+                            "scroll_up" -> sharedGestureEngine.smartScroll("up")
+                            "scroll_down" -> sharedGestureEngine.smartScroll("down")
+                            "swipe_left" -> sharedGestureEngine.smartScroll("left")
+                            "swipe_right" -> sharedGestureEngine.smartScroll("right")
+                            "next_reel" -> sharedGestureEngine.flickReelOrShort(next = true)
+                            "prev_reel" -> sharedGestureEngine.flickReelOrShort(next = false)
+                            else -> GestureExecutionResult(false, act, "Unsupported fast scroll action.")
+                        }
+                    }
+                    JSONObject()
+                        .put("ok", res.ok)
+                        .put("method", res.method)
+                        .put("changed", res.changed)
+                        .put("fastPath", true)
+                        .put("message", res.message)
+                } else {
+                    when (
+                        val leased = VisionFrameArbitrator.withAutomationLease(
+                            reason = "UI act: $act"
+                        ) {
+                            withContext(automationDispatcher) {
+                                when (act) {
+                                    "tap" -> {
+                                        val snap = UniversalScreenGrounder.captureCurrentScreen()
+                                        val hit = if (targetText.isNotEmpty()) snap.findByQuery(targetText) else null
+                                        if (hit != null) {
+                                            sharedGestureEngine.tapNormalized(
+                                                (hit.centerX.toFloat() / snap.widthPx.coerceAtLeast(1)) * 100f,
+                                                (hit.centerY.toFloat() / snap.heightPx.coerceAtLeast(1)) * 100f
+                                            )
+                                        } else {
+                                            sharedGestureEngine.tapNormalized(xPct, yPct)
+                                        }
+                                    }
+                                    "double_tap" -> sharedGestureEngine.doubleTapNormalized(xPct, yPct)
+                                    "long_press" -> sharedGestureEngine.longPressNormalized(xPct, yPct)
+                                    "pinch_zoom" -> sharedGestureEngine.pinchZoom(zoomIn)
+                                    "clear_and_type" -> sharedGestureEngine.smartTypeText(textVal, targetText)
+                                    "back" -> sharedGestureEngine.performBack()
+                                    "home" -> sharedGestureEngine.performHome()
+                                    else -> GestureExecutionResult(false, act, "Unsupported action.")
+                                }
                             }
                         }
-                        "double_tap" -> sharedGestureEngine.doubleTapNormalized(xPct, yPct)
-                        "long_press" -> sharedGestureEngine.longPressNormalized(xPct, yPct)
-                        "pinch_zoom" -> sharedGestureEngine.pinchZoom(zoomIn)
-                        "clear_and_type" -> sharedGestureEngine.smartTypeText(textVal, targetText)
-                        "back" -> sharedGestureEngine.performBack()
-                        "home" -> sharedGestureEngine.performHome()
-                        else -> GestureExecutionResult(false, act, "Unsupported action.")
+                    ) {
+                        is AutomationLeaseOutcome.Completed -> {
+                            val res = leased.value
+                            JSONObject()
+                                .put("ok", res.ok)
+                                .put("method", res.method)
+                                .put("changed", res.changed)
+                                .put("message", res.message)
+                        }
+                        is AutomationLeaseOutcome.Blocked -> JSONObject()
+                            .put("ok", false)
+                            .put("error", leased.code)
+                            .put("openAccessibilitySettings", leased.openAccessibilitySettingsRecommended)
+                            .put("message", leased.message)
+                        AutomationLeaseOutcome.TimedOut -> JSONObject()
+                            .put("ok", false)
+                            .put("error", "AUTOMATION_TIMEOUT")
+                            .put("message", "UI action timed out after 45 seconds.")
+                        AutomationLeaseOutcome.CancelledByReplacement -> JSONObject()
+                            .put("ok", false)
+                            .put("error", "AUTOMATION_REPLACED")
+                            .put("message", "Cancelled by a newer automation command.")
                     }
                 }
-                JSONObject()
-                    .put("ok", res.ok)
-                    .put("method", res.method)
-                    .put("changed", res.changed)
-                    .put("message", res.message)
             }
 
             "android_scroll_and_find" -> {

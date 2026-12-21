@@ -1,5 +1,6 @@
 package com.jarvis.assistant.ui.theme
 
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
@@ -597,19 +598,21 @@ fun ClaySwitch(
     val thumbProgress by animateFloatAsState(
         targetValue = if (checked) 1f else 0f,
         animationSpec = spring(
-            dampingRatio = 0.72f,
-            stiffness = 540f
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
         ),
         label = "claySwitchThumb120Hz"
     )
     val pressFraction by animateFloatAsState(
         targetValue = if (isPressed && enabled) 1f else 0f,
         animationSpec = spring(
-            dampingRatio = 0.65f,
+            dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = 780f
         ),
         label = "claySwitchPress120Hz"
     )
+    // Peak elastic stretch mid-travel (sin-like hump: 0 at rest, 1 at midpoint 0.5)
+    val travelStretch = (1f - kotlin.math.abs(thumbProgress * 2f - 1f)).coerceIn(0f, 1f)
 
     val taggedModifier = if (testTag.isNotBlank()) modifier.testTag(testTag) else modifier
 
@@ -742,9 +745,9 @@ fun ClaySwitch(
                 .graphicsLayer {
                     val travelPx = (50.dp - 28.dp).toPx()
                     translationX = travelPx * thumbProgress
-                    val kScale = 1f - (0.05f * pressFraction)
-                    scaleX = kScale
-                    scaleY = kScale
+                    val squashEnergy = maxOf(travelStretch, pressFraction * 0.7f)
+                    scaleX = 1f + (0.20f * squashEnergy)
+                    scaleY = 1f - (0.12f * squashEnergy)
                 }
                 .size(22.dp)
                 .drawBehind {

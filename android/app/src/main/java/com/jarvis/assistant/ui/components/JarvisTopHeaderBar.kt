@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.MarkUnreadChatAlt
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -81,7 +82,8 @@ fun JarvisTopHeaderBar(
     bootIntroPhase: BootIntroPhase = BootIntroPhase.DONE,
     onOpenHistoryDrawer: (() -> Unit)? = null,
     companionName: String = "JARVIS",
-    onBrandHeaderTap: (() -> Unit)? = null
+    onBrandHeaderTap: (() -> Unit)? = null,
+    currentPage: Int = 0
 ) {
     val palette = JarvisTheme.clay
     var showNotificationsPopover by remember { mutableStateOf(false) }
@@ -209,50 +211,75 @@ fun JarvisTopHeaderBar(
                         )
                     }
 
-                    // 3. Contacts
-                    ClayButtonContainer(
-                        modifier = Modifier
-                            .size(tileSize)
-                            .testTag("top_contacts_button"),
-                        tone = ClayTone.SOFT,
-                        cornerRadius = tileCorner,
-                        enforceMinTouchTarget = false,
-                        onClick = {
-                            showNotificationsPopover = false
-                            onOpenSheet(ActiveModalSheet.CONTACTS)
-                        }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Group,
-                            contentDescription = "Contacts",
-                            tint = palette.ink,
-                            modifier = Modifier.size(iconSize)
-                        )
-                    }
+                    val isChatHeader = selectedTab == MainTab.CHAT || currentPage == 1
 
-                    // 4. History
-                    ClayButtonContainer(
-                        modifier = Modifier
-                            .size(tileSize)
-                            .testTag("top_history_button"),
-                        tone = ClayTone.SOFT,
-                        cornerRadius = tileCorner,
-                        enforceMinTouchTarget = false,
-                        onClick = {
-                            showNotificationsPopover = false
-                            if (onOpenHistoryDrawer != null) {
-                                onOpenHistoryDrawer()
-                            } else {
-                                onOpenSheet(ActiveModalSheet.HISTORY)
+                    if (!isChatHeader) {
+                        // 3A. Home Hub: Contacts
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .size(tileSize)
+                                .testTag("top_contacts_button"),
+                            tone = ClayTone.SOFT,
+                            cornerRadius = tileCorner,
+                            enforceMinTouchTarget = false,
+                            onClick = {
+                                showNotificationsPopover = false
+                                onOpenSheet(ActiveModalSheet.CONTACTS)
                             }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Group,
+                                contentDescription = "Contacts",
+                                tint = palette.ink,
+                                modifier = Modifier.size(iconSize)
+                            )
                         }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.History,
-                            contentDescription = "Conversation History",
-                            tint = palette.ink,
-                            modifier = Modifier.size(iconSize)
-                        )
+
+                        // 4A. Home Hub: Autonomous Reply (monochrome exact Settings icon, opens AutonomousCommSheet directly)
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .size(tileSize)
+                                .testTag("top_autonomous_reply_button"),
+                            tone = ClayTone.SOFT,
+                            cornerRadius = tileCorner,
+                            enforceMinTouchTarget = false,
+                            onClick = {
+                                showNotificationsPopover = false
+                                onOpenSheet(ActiveModalSheet.AUTONOMOUS_COMM)
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.MarkUnreadChatAlt,
+                                contentDescription = "Autonomous Reply",
+                                tint = palette.ink,
+                                modifier = Modifier.size(iconSize)
+                            )
+                        }
+                    } else {
+                        // 3B. Chat Page: History (Contacts removed on Chat)
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .size(tileSize)
+                                .testTag("top_history_button"),
+                            tone = ClayTone.SOFT,
+                            cornerRadius = tileCorner,
+                            enforceMinTouchTarget = false,
+                            onClick = {
+                                showNotificationsPopover = false
+                                if (onOpenHistoryDrawer != null) {
+                                    onOpenHistoryDrawer()
+                                } else {
+                                    onOpenSheet(ActiveModalSheet.HISTORY)
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.History,
+                                contentDescription = "Conversation History",
+                                tint = palette.ink,
+                                modifier = Modifier.size(iconSize)
+                            )
+                        }
                     }
 
                     // 5. Settings Gear (exposes home_settings_button / chat_settings_button for tests)

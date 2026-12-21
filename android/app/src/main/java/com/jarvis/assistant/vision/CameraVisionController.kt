@@ -239,6 +239,10 @@ class CameraVisionController(private val appContext: Context) {
     }
 
     private fun processAnalysisFrame(imageProxy: ImageProxy) {
+        if (VisionFrameArbitrator.isCameraPausedForAutomation()) {
+            imageProxy.close()
+            return
+        }
         val now = System.currentTimeMillis()
         if (now - lastFrameSentMs.get() < frameIntervalMs.get() || !isEncodingFrame.compareAndSet(false, true)) {
             imageProxy.close()

@@ -1,20 +1,22 @@
 """
-JARVIS V7.5 ("Sky-Mode") Wave 6 — Priority-Queued 1-2 FPS Live Desktop Vision Streamer
-(`pc_live_vision_streamer.py`).
+JARVIS V7.5 ("Sky-Mode") Wave 6 + Unified Sky-Vision Upgrade —
+Priority-Queued Adaptive 1-2 FPS Live Desktop Vision Streamer (`pc_live_vision_streamer.py`).
 
 Guarantees:
-- RAM-only resized JPEG frames (`<= 768px` width, quality `65`, `<= 45KB`/frame, ZERO disk writes).
+- RAM-only resized JPEG frames (`<= 768px` long edge, quality `60`, `<= 45KB`/frame, ZERO disk writes).
 - Lazy `mss` / `PIL` inside `LazyMssDesktopCaptureBackend` (zero eager OS/GUI imports).
 - Off-loop capture/encode via `asyncio.to_thread` with strict 1-frame backpressure
   (drops stale frame if previous encode/send is still running — NEVER queues frames!).
 - Adaptive quota-smart rate:
-  * `0 FPS` during pure casual voice chat.
-  * `1.0–2.0 FPS` during active UI/cross-app tasks, "Show Me" spotlight queries, or
-    explicit "meri screen dekho".
-  * `0.5 FPS` when screen hash is unchanged.
-  * Auto-pauses back to `0 FPS` after `15s` of pure conversation.
-- `0ms` Privacy Firewall hard-blank BEFORE encoding/send on banking/UPI/Incognito/password/UAC
-  windows (`pc_live_vision_privacy_blanks++`).
+  * `0 FPS` during pure casual voice chat / idle / privacy blackout.
+  * `2.0 FPS` when sampled frame diff > `2.5%` during active tasks.
+  * `1.0 FPS` when desktop is static during active tasks.
+  * Always resets to `0 FPS` in `finally` on completion/cancel/error.
+- HiDPI coordinate mapping helper (`map_frame_coord_to_display`) from resized frame space
+  back to physical desktop monitor pixels.
+- Windows lock screen (`Win+L`) / UAC secure desktop detection (`detect_locked_or_uac_desktop`)
+  and `0ms` Privacy Firewall hard-blank BEFORE encoding/send (`pc_live_vision_privacy_blanks++`).
+- Single-flight automation lease (`acquire_automation_lease` / `release_automation_lease`).
 - Dispatches through `PcLiveVoiceEngine`'s priority WS send queue (control > audio > video).
 """
 
@@ -24,18 +26,91 @@ import asyncio
 import hashlib
 import io
 import logging
+import sys
 import threading
 import time
-from typing import Any, Callable, Dict, Optional, Tuple
+from contextlib import contextmanager
+from typing import Any, Callable, Dict, Iterator, Optional, Tuple
 
 
 LOGGER = logging.getLogger("jarvis.pc_daemon.sky.live_vision")
 
-MAX_FRAME_WIDTH = 1024
-MAX_FRAME_LONG_EDGE = 1024
-JPEG_QUALITY = 74
+MAX_FRAME_WIDTH = 768
+MAX_FRAME_LONG_EDGE = 768
+JPEG_QUALITY = 60
 MAX_FRAME_BYTES = 45 * 1024
 AUTO_PAUSE_CHAT_SEC = 15.0
+ADAPTIVE_DIFF_THRESHOLD = 0.025
+ACTIVE_BURST_FPS = 2.0
+STATIC_ACTIVE_FPS = 1.0
+
+
+def map_frame_coord_to_display(
+    frame_x: float,
+    frame_y: float,
+    frame_width: int,
+    frame_height: int,
+    display_width: int,
+    display_height: int,
+    origin_x: int = 0,
+    origin_y: int = 0,
+) -> Tuple[int, int]:
+    """Maps coordinates from a resized JPEG frame back to HiDPI physical desktop coordinates."""
+    fw = max(1, int(frame_width))
+    fh = max(1, int(frame_height))
+    dw = max(1, int(display_width))
+    dh = max(1, int(display_height))
+    clamped_x = max(0, min(dw - 1, int(round((float(frame_x) / float(fw)) * float(dw)))))
+    clamped_y = max(0, min(dh - 1, int(round((float(frame_y) / float(fh)) * float(dh)))))
+    return int(origin_x) + clamped_x, int(origin_y) + clamped_y
+
+
+def compute_sampled_diff_ratio(prev_bytes: Optional[bytes], curr_bytes: bytes, samples: int = 128) -> float:
+    """Deterministic lightweight perceptual diff ratio in [0.0, 1.0] over sampled frame bytes."""
+    if not prev_bytes or not curr_bytes:
+        return 1.0
+    length = min(len(prev_bytes), len(curr_bytes))
+    if length <= 0:
+        return 0.0
+    step = max(1, length // max(1, int(samples)))
+    changed = 0
+    total = 0
+    for idx in range(0, length, step):
+        if abs(int(prev_bytes[idx]) - int(curr_bytes[idx])) > 10:
+            changed += 1
+        total += 1
+    return 0.0 if total == 0 else min(1.0, max(0.0, changed / float(total)))
+
+
+def detect_locked_or_uac_desktop() -> Tuple[bool, str]:
+    """
+    Best-effort Windows lock screen (`Win+L`) / UAC secure desktop detection.
+    Returns `(is_blocked, reason)`. Safe no-op `(False, "")` on non-Windows hosts.
+    """
+    if sys.platform != "win32":
+        return False, ""
+    try:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        DESKTOP_SWITCHDESKTOP = 0x0100
+        hdesk = user32.OpenInputDesktop(0, False, DESKTOP_SWITCHDESKTOP)
+        if not hdesk:
+            return True, "SECURE_DESKTOP_UAC_OR_LOCKED"
+        try:
+            name_buf = ctypes.create_unicode_buffer(256)
+            needed = ctypes.c_ulong(0)
+            ok = user32.GetUserObjectInformationW(hdesk, 2, name_buf, ctypes.sizeof(name_buf), ctypes.byref(needed))
+            if ok:
+                desk_name = str(name_buf.value or "").strip().lower()
+                if desk_name in ("winlogon", "screen-saver", "disconnected"):
+                    return True, f"SECURE_DESKTOP_{desk_name.upper()}"
+        finally:
+            user32.CloseDesktop(hdesk)
+        return False, ""
+    except Exception as exc:
+        LOGGER.debug("Secure desktop probe failed: %s", exc)
+        return False, ""
 
 
 class LazyMssDesktopCaptureBackend:
@@ -56,7 +131,7 @@ class LazyMssDesktopCaptureBackend:
                 scale = effective_max / float(longest)
                 img = img.resize((max(1, int(img.width * scale)), max(1, int(img.height * scale))))
             buf = io.BytesIO()
-            q = max(70, min(80, int(quality)))
+            q = max(30, min(JPEG_QUALITY, int(quality)))
             img.save(buf, format="JPEG", quality=q, optimize=True)
             data = buf.getvalue()
             while len(data) > MAX_FRAME_BYTES and q > 30:
@@ -74,23 +149,25 @@ class LazyMssDesktopCaptureBackend:
 
 
 class PcLiveVisionStreamer:
-    """Task-gated, privacy-blanked, 1-frame-backpressured live desktop video streamer."""
+    """Task-gated, privacy-blanked, adaptive 1-2 FPS, 1-frame-backpressured live desktop video streamer."""
 
     def __init__(
         self,
         capture_backend: Optional[Any] = None,
         privacy_check_fn: Optional[Callable[[], Tuple[bool, str]]] = None,
+        secure_desktop_check_fn: Optional[Callable[[], Tuple[bool, str]]] = None,
         send_frame_fn: Optional[Callable[[bytes, str], Any]] = None,
-        active_fps: float = 1.5,
-        idle_hash_fps: float = 0.5,
+        active_fps: float = ACTIVE_BURST_FPS,
+        idle_hash_fps: float = STATIC_ACTIVE_FPS,
         auto_pause_sec: float = AUTO_PAUSE_CHAT_SEC,
         clock_fn: Callable[[], float] = time.monotonic,
     ) -> None:
         self._lock = threading.RLock()
         self.capture_backend = capture_backend if capture_backend is not None else LazyMssDesktopCaptureBackend()
         self._privacy_check_fn = privacy_check_fn
+        self._secure_desktop_check_fn = secure_desktop_check_fn or detect_locked_or_uac_desktop
         self._send_frame_fn = send_frame_fn
-        self.active_fps = max(0.5, min(2.0, float(active_fps)))
+        self.active_fps = max(1.0, min(2.0, float(active_fps)))
         self.idle_hash_fps = max(0.2, min(1.0, float(idle_hash_fps)))
         self.auto_pause_sec = max(1.0, float(auto_pause_sec))
         self._clock_fn = clock_fn
@@ -99,9 +176,15 @@ class PcLiveVisionStreamer:
         self._task_active_until: float = 0.0
         self._in_flight: bool = False
         self._last_hash: str = ""
+        self._last_frame_bytes: Optional[bytes] = None
+        self._last_diff_ratio: float = 0.0
         self._last_sent_mono: float = -999.0
         self._task: Optional[asyncio.Task[None]] = None
         self._stop_flag: bool = False
+
+        self._automation_lease_id: int = 0
+        self._automation_lease_reason: str = ""
+        self._automation_lease_counter: int = 0
 
         self._frames_sent: int = 0
         self._privacy_blanks: int = 0
@@ -116,10 +199,47 @@ class PcLiveVisionStreamer:
         with self._lock:
             self._privacy_check_fn = cb
 
+    def set_secure_desktop_check_callback(self, cb: Optional[Callable[[], Tuple[bool, str]]]) -> None:
+        with self._lock:
+            self._secure_desktop_check_fn = cb or detect_locked_or_uac_desktop
+
     @property
     def current_fps(self) -> float:
         with self._lock:
             return float(self._current_fps)
+
+    @property
+    def active_lease_id(self) -> int:
+        with self._lock:
+            return int(self._automation_lease_id)
+
+    def acquire_automation_lease(self, reason: str = "pc_automation", duration_sec: float = 45.0) -> int:
+        """Single-flight replace lease mirroring Android VisionFrameArbitrator."""
+        with self._lock:
+            self._automation_lease_counter += 1
+            lease_id = self._automation_lease_counter
+            self._automation_lease_id = lease_id
+            self._automation_lease_reason = str(reason or "pc_automation")
+            self.activate_for_task(duration_sec=duration_sec, fps=self.active_fps)
+            return lease_id
+
+    def release_automation_lease(self, lease_id: int) -> None:
+        """Unconditionally resets FPS back to 0 when the active automation lease ends."""
+        with self._lock:
+            if self._automation_lease_id == lease_id:
+                self._automation_lease_id = 0
+                self._automation_lease_reason = ""
+                self._enabled = False
+                self._task_active_until = 0.0
+                self._current_fps = 0.0
+
+    @contextmanager
+    def automation_lease(self, reason: str = "pc_automation", duration_sec: float = 45.0) -> Iterator[int]:
+        lease_id = self.acquire_automation_lease(reason=reason, duration_sec=duration_sec)
+        try:
+            yield lease_id
+        finally:
+            self.release_automation_lease(lease_id)
 
     def activate_for_task(self, duration_sec: float = AUTO_PAUSE_CHAT_SEC, fps: Optional[float] = None) -> None:
         now = float(self._clock_fn())
@@ -127,7 +247,7 @@ class PcLiveVisionStreamer:
             self._enabled = True
             self._task_active_until = max(self._task_active_until, now + max(1.0, float(duration_sec)))
             if fps is not None:
-                self.active_fps = max(0.5, min(2.0, float(fps)))
+                self.active_fps = max(1.0, min(2.0, float(fps)))
             self._current_fps = self.active_fps
 
     def pause_to_idle(self) -> None:
@@ -143,12 +263,20 @@ class PcLiveVisionStreamer:
             self._enabled = False
             self._task_active_until = 0.0
             self._current_fps = 0.0
+            self._automation_lease_id = 0
+            self._automation_lease_reason = ""
             t = self._task
             self._task = None
         if t is not None and not t.done():
             t.cancel()
 
     def _check_privacy_blocked(self) -> Tuple[bool, str]:
+        try:
+            sec_blocked, sec_reason = self._secure_desktop_check_fn()
+            if sec_blocked:
+                return True, str(sec_reason or "SECURE_DESKTOP_BLOCKED")
+        except Exception as exc:
+            LOGGER.debug("Secure desktop check error: %s", exc)
         cb = self._privacy_check_fn
         if cb is None:
             return False, ""
@@ -180,11 +308,12 @@ class PcLiveVisionStreamer:
             self._in_flight = True
 
         try:
-            # 0ms privacy check BEFORE capturing or encoding a single pixel
+            # 0ms privacy + Win+L/UAC secure desktop check BEFORE capturing or encoding a single pixel
             blocked, _ = self._check_privacy_blocked()
             if blocked:
                 with self._lock:
                     self._privacy_blanks += 1
+                    self._current_fps = 0.0
                 return "privacy_blanked"
 
             captured = await asyncio.to_thread(
@@ -200,8 +329,11 @@ class PcLiveVisionStreamer:
 
             with self._lock:
                 same_hash = (frame_hash == self._last_hash and self._last_hash != "")
+                diff_ratio = 0.0 if same_hash else compute_sampled_diff_ratio(self._last_frame_bytes, jpeg_bytes)
                 self._last_hash = frame_hash
-                self._current_fps = self.idle_hash_fps if same_hash else self.active_fps
+                self._last_frame_bytes = jpeg_bytes
+                self._last_diff_ratio = diff_ratio
+                self._current_fps = self.active_fps if diff_ratio > ADAPTIVE_DIFF_THRESHOLD else self.idle_hash_fps
                 self._last_sent_mono = float(self._clock_fn())
                 send_cb = self._send_frame_fn
 
@@ -245,4 +377,7 @@ class PcLiveVisionStreamer:
                 "pc_live_vision_frames_sent": int(self._frames_sent),
                 "pc_live_vision_privacy_blanks": int(self._privacy_blanks),
                 "pc_live_vision_backpressure_drops": int(self._backpressure_drops),
+                "pc_live_vision_last_diff_ratio": float(self._last_diff_ratio),
+                "pc_live_vision_active_lease_id": int(self._automation_lease_id),
             }
+

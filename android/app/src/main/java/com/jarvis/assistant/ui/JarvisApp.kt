@@ -363,8 +363,9 @@ fun JarvisApp(
                                     drawerScope.launch { drawerState.open() }
                                 },
                                 companionName = companionDisplayName,
+                                currentPage = pagerState.currentPage,
                                 onBrandHeaderTap = {
-                                    if (selectedTab == MainTab.HOME) {
+                                    if (selectedTab == MainTab.HOME && pagerState.currentPage == 0) {
                                         viewModel.onHomeLogoTapForDevVault()
                                     } else {
                                         viewModel.selectTab(MainTab.HOME)

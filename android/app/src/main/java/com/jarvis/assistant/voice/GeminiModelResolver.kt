@@ -180,9 +180,9 @@ data class ResolvedModelsSnapshot(
  */
 object ModelHealthAndQuotaTracker {
 
-    const val DEFAULT_429_COOLDOWN_MS: Long = 60_000L
-    const val DEFAULT_403_COOLDOWN_MS: Long = 5L * 60_000L
-    const val DEFAULT_404_COOLDOWN_MS: Long = 10L * 60_000L
+    const val DEFAULT_429_COOLDOWN_MS: Long = 15L * 60_000L
+    const val DEFAULT_403_COOLDOWN_MS: Long = 15L * 60_000L
+    const val DEFAULT_404_COOLDOWN_MS: Long = 15L * 60_000L
     const val DEFAULT_SETUP_COOLDOWN_MS: Long = 5L * 60_000L
 
     private val healthByLaneAndModel = ConcurrentHashMap<String, ModelHealthRecord>()
@@ -561,6 +561,25 @@ object GeminiModelResolver {
             if (dirty) {
                 editor.commit()
                 cacheByKeyFingerprint.clear()
+            }
+        }
+        // V7.5 One-time idempotent auto-cache migration: refresh auto-cached Chat ranking so helium ranks #1
+        // while strictly preserving any manual Developer Vault override and active cooldowns.
+        runCatching {
+            val overridePrefs = appCtx.getSharedPreferences(PREFS_OVERRIDES, Context.MODE_PRIVATE)
+            val migrationKey = "v75_chat_helium_auto_migrated"
+            if (!overridePrefs.getBoolean(migrationKey, false)) {
+                val hasManualChat = overridePrefs.getString(KEY_MANUAL_CHAT_OVERRIDE, "").orEmpty().isNotBlank()
+                if (!hasManualChat) {
+                    val curActive = _stateFlow.value.activeChatModel
+                    if (curActive.contains("hydrogen", ignoreCase = true)) {
+                        _stateFlow.value = _stateFlow.value.copy(activeChatModel = "")
+                    }
+                    cacheByKeyFingerprint.clear()
+                    appCtx.getSharedPreferences(PREFS_CATALOG_CACHE, Context.MODE_PRIVATE).edit().clear().commit()
+                    cleared++
+                }
+                overridePrefs.edit().putBoolean(migrationKey, true).apply()
             }
         }
         val cur = _stateFlow.value
@@ -1031,10 +1050,12 @@ object GeminiModelResolver {
     private fun scoreChatModel(model: DiscoveredGeminiModel): Int {
         val lower = model.shortId.lowercase(Locale.ROOT)
         var score = 0
-        // Flagship Hydrogen preference whenever exposed by ListModels; gracefully falls back to newest Flash/Pro
-        if (lower.contains("hydrogen")) score += 200_000
+        // Flagship Helium preference #1 (stable over preview) whenever exposed by ListModels; gracefully falls back to Hydrogen -> Flash -> Pro
+        if (lower.contains("helium")) score += 300_000
+        else if (lower.contains("hydrogen")) score += 200_000
         score += extractMajorMinorScore(lower) * 1_000
         when {
+            lower.contains("helium") -> score += 500
             lower.contains("hydrogen") -> score += 450
             lower.contains("flash") && !lower.contains("lite") -> score += 320
             lower.contains("pro") -> score += 220
@@ -1052,10 +1073,11 @@ object GeminiModelResolver {
     private fun scoreBackgroundModel(model: DiscoveredGeminiModel): Int {
         val lower = model.shortId.lowercase(Locale.ROOT)
         var score = 0
+        val isFlagshipChatFamily = lower.contains("helium") || lower.contains("hydrogen")
         when {
             lower.contains("flash-lite") || lower.contains("lite") -> score += 120_000
-            lower.contains("flash") && !lower.contains("hydrogen") -> score += 60_000
-            lower.contains("hydrogen") -> score -= 20_000 // Protect flagship Chat quota from background jobs
+            lower.contains("flash") && !isFlagshipChatFamily -> score += 60_000
+            isFlagshipChatFamily -> score -= 20_000 // Protect flagship Chat quota (helium/hydrogen) from background jobs
         }
         score += extractMajorMinorScore(lower) * 1_000
         if (lower.contains("latest")) score += 40

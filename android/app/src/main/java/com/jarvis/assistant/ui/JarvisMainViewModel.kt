@@ -631,6 +631,19 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             explicitUserTimestampMs = explicitUserTimestampMs,
             explicitUserMessageId = explicitUserMessageId
         )
+        if (cleanUser.isNotBlank() && !_liveState.value.isIncognitoLive && settings.value.memoryEnabled) {
+            val keySnap = settings.value.geminiApiKey
+            viewModelScope.launch(Dispatchers.IO) {
+                com.jarvis.assistant.hyperawareness.Turn1UserMemoryExtractor.extractAndPersistTurn1Facts(
+                    context = appContext,
+                    vault = vault,
+                    userText = cleanUser,
+                    apiKey = keySnap,
+                    sourceLabel = "turn1_live",
+                    onMemoryUpdated = { runCatching { vault.queryMemories() } }
+                )
+            }
+        }
     }
 
     /**
@@ -1825,12 +1838,21 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
         screenVisionController.attachListeners(
             onScreenFrameBase64 = { base64Jpeg ->
-                if (_liveState.value.isActive) {
+                if (_liveState.value.isActive &&
+                    !com.jarvis.assistant.vision.VisionFrameArbitrator.isWsScreenPushPaused() &&
+                    !com.jarvis.assistant.vision.VisionFrameArbitrator.isPrivacyBlackoutActive()
+                ) {
                     liveClient.sendVisionJpegFrame(base64Jpeg)
                 }
             },
             onStateChanged = { active, _ ->
                 _liveState.update { it.copy(screenVisionActive = active) }
+                val baseline = when {
+                    active -> com.jarvis.assistant.vision.VisionBaseline.LIVE_SCREEN_SHARE
+                    voiceSessionWithCamera.get() -> com.jarvis.assistant.vision.VisionBaseline.LIVE_CAMERA
+                    else -> com.jarvis.assistant.vision.VisionBaseline.NONE
+                }
+                com.jarvis.assistant.vision.VisionFrameArbitrator.setUserBaseline(baseline)
                 if (_liveState.value.isActive && !_liveState.value.isIncognitoLive) {
                     val nextMode = when {
                         active -> LiveHubMode.SCREEN
@@ -3118,6 +3140,19 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         }
         if (effectivePrompt.isNotBlank()) {
             handleV65ConversationalIntentAsync(effectivePrompt)
+            if (settings.value.memoryEnabled) {
+                val keySnap = settings.value.geminiApiKey
+                viewModelScope.launch(Dispatchers.IO) {
+                    com.jarvis.assistant.hyperawareness.Turn1UserMemoryExtractor.extractAndPersistTurn1Facts(
+                        context = appContext,
+                        vault = vault,
+                        userText = effectivePrompt,
+                        apiKey = keySnap,
+                        sourceLabel = "turn1_chat",
+                        onMemoryUpdated = { runCatching { vault.queryMemories() } }
+                    )
+                }
+            }
         }
         val currentSettings = settings.value
         _pendingImageBase64.value = null

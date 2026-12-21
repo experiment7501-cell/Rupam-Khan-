@@ -446,8 +446,10 @@ class PcGeminiModelResolver:
             if lane == LANE_FAST:
                 if "flash-lite" in lower or "lite" in lower:
                     score += 650
-                elif "flash" in lower:
+                elif "flash" in lower and "helium" not in lower and "hydrogen" not in lower:
                     score += 550
+                elif "helium" in lower or "hydrogen" in lower:
+                    score -= 200
                 elif "pro" in lower:
                     score += 200
                 if supports_native_audio:
@@ -464,6 +466,10 @@ class PcGeminiModelResolver:
                 if "lite" in lower:
                     score += 120
             elif lane == LANE_PLANNING:
+                if "helium" in lower:
+                    score += 1200
+                elif "hydrogen" in lower:
+                    score += 900
                 if "pro" in lower:
                     score += 700
                 if "thinking" in lower:
@@ -472,13 +478,21 @@ class PcGeminiModelResolver:
                     score += 250
                 if "lite" in lower:
                     score -= 100
+                if "preview" not in short and "exp" not in short:
+                    score += 25
             elif lane == LANE_TRANSFORM:
+                if "helium" in lower:
+                    score += 1200
+                elif "hydrogen" in lower:
+                    score += 900
                 if "flash" in lower:
                     score += 550
                 elif "pro" in lower:
                     score += 420
                 if "lite" in lower:
                     score += 180
+                if "preview" not in short and "exp" not in short:
+                    score += 25
             else:
                 return None
 

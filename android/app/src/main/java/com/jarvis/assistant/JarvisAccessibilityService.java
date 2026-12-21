@@ -1164,6 +1164,13 @@ public class JarvisAccessibilityService extends AccessibilityService {
                     public void onFailure(int errorCode) {
                         screenshotInFlight = false;
                         lastScreenshotAtMs = System.currentTimeMillis();
+                        if (errorCode == ERROR_TAKE_SCREENSHOT_SECURE_WINDOW) {
+                            com.jarvis.assistant.vision.VisionFrameArbitrator.reportSecureWindowBlackout(
+                                "FLAG_SECURE window detected"
+                            );
+                            callback.onResult(null, sw, sh, "PRIVACY_SHIELD_SECURE_WINDOW");
+                            return;
+                        }
                         if (errorCode == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT && allowRetryOnThrottle) {
                             screenshotExecutor.execute(() -> {
                                 sleepQuietly(1120L);

@@ -65,6 +65,7 @@ object ProactiveFollowUpMicController {
 
     const val PROACTIVE_WINDOW_MS = 10_000L
     const val MAX_EXTENDED_WINDOW_MS = 30_000L
+    const val ECHO_SETTLE_TAIL_MS = 250L
     const val CHANNEL_ID = "jarvis_proactive_reply_v2"
     const val NOTIFICATION_ID = 4720
     const val EXTRA_OPEN_DIRECT_LIVE_MIC = "jarvis_open_direct_live_mic_v7"
@@ -95,6 +96,28 @@ object ProactiveFollowUpMicController {
 
     @Volatile
     private var onCapturedUtteranceCallback: ((utterance: String) -> Unit)? = null
+
+    @Volatile
+    private var onReleaseWakeWordCallback: (() -> Unit)? = null
+
+    @Volatile
+    private var onRearmWakeWordCallback: (() -> Unit)? = null
+
+    private val wakeWordReleasedForProactive = AtomicBoolean(false)
+
+    fun setWakeWordArbiterHooks(
+        onReleaseWakeWord: (() -> Unit)?,
+        onRearmWakeWord: (() -> Unit)?
+    ) {
+        onReleaseWakeWordCallback = onReleaseWakeWord
+        onRearmWakeWordCallback = onRearmWakeWord
+    }
+
+    private fun rearmWakeWordIfReleased() {
+        if (wakeWordReleasedForProactive.compareAndSet(true, false)) {
+            runCatching { onRearmWakeWordCallback?.invoke() }
+        }
+    }
 
     @Volatile
     private var windowOpenedAtMs: Long = 0L
@@ -167,7 +190,8 @@ object ProactiveFollowUpMicController {
         openMicSession: (() -> Unit)? = null,
         onPromoteToActive: (() -> Unit)? = null,
         onExpireOrCancel: ((reason: String) -> Unit)? = null,
-        onCapturedUtterance: ((utterance: String) -> Unit)? = null
+        onCapturedUtterance: ((utterance: String) -> Unit)? = null,
+        hasRecordAudioPermissionOverride: Boolean? = null
     ): ProactiveFollowUpSnapshot {
         onCapturedUtterance?.let { onCapturedUtteranceCallback = it }
         val appCtx = context.applicationContext
@@ -186,14 +210,17 @@ object ProactiveFollowUpMicController {
             }
         }
 
-        val canAutoOpenLegalMic = BackgroundSurvivalLocks.shouldAutoOpenBackgroundMic(
-            isAppInForeground = isAppInForeground,
-            isDeviceLocked = isDeviceLocked
-        ) || (isLiveFgsAlreadyRunning && !isDeviceLocked)
+        val micPermGranted = hasRecordAudioPermissionOverride ?: true
+        val canAutoOpenLegalMic = micPermGranted && (
+            BackgroundSurvivalLocks.shouldAutoOpenBackgroundMic(
+                isAppInForeground = isAppInForeground,
+                isDeviceLocked = isDeviceLocked
+            ) || (isLiveFgsAlreadyRunning && !isDeviceLocked)
+        )
 
         return when {
             canAutoOpenLegalMic -> {
-                // Path A: App foreground & unlocked OR active Live FGS -> legal auto-open + 10s watchdog
+                // Path A: App foreground & unlocked OR active Live FGS -> release wake word, legal auto-open + 10s watchdog
                 start10sListeningWindowInternal(
                     appCtx = appCtx,
                     path = ProactiveMicLaunchPath.PATH_A_ARMED_STANDBY,
@@ -313,7 +340,29 @@ object ProactiveFollowUpMicController {
         )
         _snapshot.value = next
 
-        openMicSession?.invoke()
+        if (openMicSession != null) {
+            if (wakeWordReleasedForProactive.compareAndSet(false, true)) {
+                runCatching { onReleaseWakeWordCallback?.invoke() }
+            }
+            try {
+                openMicSession.invoke()
+            } catch (ex: SecurityException) {
+                rearmWakeWordIfReleased()
+                handleMicCaptureFailureFallback(appCtx, spokenText, reason = "security_exception:${ex.javaClass.simpleName}")
+                return _snapshot.value
+            } catch (ex: Exception) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    ex is android.app.ForegroundServiceStartNotAllowedException
+                ) {
+                    rearmWakeWordIfReleased()
+                    handleMicCaptureFailureFallback(appCtx, spokenText, reason = "fgs_start_not_allowed")
+                    return _snapshot.value
+                }
+                rearmWakeWordIfReleased()
+                handleMicCaptureFailureFallback(appCtx, spokenText, reason = "mic_open_error:${ex.javaClass.simpleName}")
+                return _snapshot.value
+            }
+        }
         startWatchdogJob(appCtx, safeWindow)
         return next
     }
@@ -458,6 +507,7 @@ object ProactiveFollowUpMicController {
             )
         }
         expiryCb?.invoke(reason)
+        rearmWakeWordIfReleased()
     }
 
     private fun expireFollowUpWindowInternal(appCtx: Context, reason: String) {
@@ -482,6 +532,7 @@ object ProactiveFollowUpMicController {
             expiryCb = onExpireOrCancelCallback
         }
         expiryCb?.invoke(reason)
+        rearmWakeWordIfReleased()
     }
 
     fun buildDirectMicLaunchIntent(context: Context, spokenText: String = ""): Intent {

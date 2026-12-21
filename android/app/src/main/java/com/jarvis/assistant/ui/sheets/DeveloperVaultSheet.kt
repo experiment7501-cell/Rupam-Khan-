@@ -819,8 +819,8 @@ fun DeveloperVaultSheet(
             var chatOverrideInput by remember(resolvedModelsState.manualChatOverride) {
                 mutableStateOf(resolvedModelsState.manualChatOverride)
             }
-            var expandLiveModels by remember { mutableStateOf(true) }
-            var expandChatModels by remember { mutableStateOf(true) }
+            var expandLiveModels by remember { mutableStateOf(false) }
+            var expandChatModels by remember { mutableStateOf(false) }
             var expandBgModels by remember { mutableStateOf(false) }
 
             val liveViews = remember(modelRuntimeState.liveLane, resolvedModelsState) {

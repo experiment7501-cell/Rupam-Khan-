@@ -32,10 +32,9 @@ class WaveCParityAndSsrfTests(unittest.TestCase):
         self.assertTrue(video_msg["realtimeInput"]["video"]["data"])
 
     def test_desktop_vision_caps_long_edge_and_jpeg_quality(self):
-        self.assertEqual(pc_live_vision_streamer.MAX_FRAME_LONG_EDGE, 1024)
-        self.assertLessEqual(pc_live_vision_streamer.MAX_FRAME_WIDTH, 1024)
-        self.assertGreaterEqual(pc_live_vision_streamer.JPEG_QUALITY, 70)
-        self.assertLessEqual(pc_live_vision_streamer.JPEG_QUALITY, 80)
+        self.assertEqual(pc_live_vision_streamer.MAX_FRAME_LONG_EDGE, 768)
+        self.assertLessEqual(pc_live_vision_streamer.MAX_FRAME_WIDTH, 768)
+        self.assertEqual(pc_live_vision_streamer.JPEG_QUALITY, 60)
 
     def test_continuity_and_pc_live_actively_consume_soul_state(self):
         with tempfile.TemporaryDirectory() as tmp:

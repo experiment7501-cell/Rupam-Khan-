@@ -259,6 +259,10 @@ class FullUiNavigationComposeTest {
     @Test
     fun topHistoryButton_opensSlideOutHistoryDrawerReliablyOnFirstTap() {
         composeRule.waitForIdle()
+        // V7.5 header: Home Hub shows Autonomous Reply (not History); History lives on Chat page.
+        composeRule.onNodeWithTag("top_autonomous_reply_button").assertIsDisplayed()
+        composeRule.runOnUiThread { viewModel().selectTab(MainTab.CHAT) }
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("top_history_button").assertIsDisplayed()
         composeRule.onNodeWithTag("top_history_button").performClick()
         composeRule.waitForIdle()
