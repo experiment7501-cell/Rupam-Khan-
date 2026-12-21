@@ -144,12 +144,77 @@ class FirstInstallWelcomeAndUnifiedBrandTest {
             assertTrue("Missing required brand XML: $rel", f.isFile)
         }
 
+        val v26Launcher = File(resDir, "mipmap-anydpi-v26/ic_launcher.xml").readText()
+        val v26Round = File(resDir, "mipmap-anydpi-v26/ic_launcher_round.xml").readText()
         val v33Launcher = File(resDir, "mipmap-anydpi-v33/ic_launcher.xml").readText()
         val v33Round = File(resDir, "mipmap-anydpi-v33/ic_launcher_round.xml").readText()
+        listOf(v26Launcher, v26Round, v33Launcher, v33Round).forEach { wrapper ->
+            assertTrue(wrapper.contains("@drawable/ic_launcher_background"))
+            assertTrue(wrapper.contains("@drawable/ic_launcher_foreground"))
+        }
         assertTrue(v33Launcher.contains("<monochrome"))
         assertTrue(v33Round.contains("<monochrome"))
         assertTrue(v33Launcher.contains("@drawable/ic_launcher_monochrome"))
         assertTrue(v33Round.contains("@drawable/ic_launcher_monochrome"))
+
+        // Guard against version-qualified drawable-v* overrides shadowing the canonical J Crest icon
+        val launcherLayerNames = setOf(
+            "ic_launcher_foreground",
+            "ic_launcher_background",
+            "ic_launcher_monochrome"
+        )
+        val overridingFiles = resDir.listFiles()
+            ?.filter { it.isDirectory && it.name.startsWith("drawable-v") }
+            ?.flatMap { dir ->
+                dir.listFiles().orEmpty()
+                    .filter { it.isFile && it.nameWithoutExtension in launcherLayerNames }
+                    .map { "${dir.name}/${it.name}" }
+            }
+            .orEmpty()
+        assertTrue(
+            "Version-qualified drawable-v* launcher overrides must not shadow base drawables: $overridingFiles",
+            overridingFiles.isEmpty()
+        )
+
+        // Guard strictly inside src/main/res/ (never src/test/) so legacy robot head geometry cannot return
+        val legacyRobotPathSignature = listOf("M66.94", "46.02").joinToString(",")
+        val robotHits = resDir.walkTopDown()
+            .filter { it.isFile && it.extension == "xml" && (it.parentFile?.name?.startsWith("drawable") == true || it.parentFile?.name?.startsWith("mipmap") == true) }
+            .filter { it.readText().contains(legacyRobotPathSignature) }
+            .map { it.relativeTo(resDir).path }
+            .toList()
+        assertTrue(
+            "Legacy template Android robot vector found in res/: $robotHits",
+            robotHits.isEmpty()
+        )
+
+        // Exact palette parity & 66dp adaptive safe-zone checks
+        val bgXml = File(resDir, "drawable/ic_launcher_background.xml").readText()
+        listOf("#FF21706B", "#FF185A56", "#FF0F3D3A").forEach { hex ->
+            assertTrue("Missing teal stop $hex in ic_launcher_background.xml", bgXml.contains(hex, ignoreCase = true))
+        }
+        val fgXml = File(resDir, "drawable/ic_launcher_foreground.xml").readText()
+        listOf("#FFE8A464", "#FFC86F43", "#FFFAF7F2").forEach { hex ->
+            assertTrue("Missing crest color $hex in ic_launcher_foreground.xml", fgXml.contains(hex, ignoreCase = true))
+        }
+        assertTrue("Foreground ring must stay within 66dp safe zone (A28,28)", fgXml.contains("A28,28"))
+        assertTrue("Foreground spark dot missing", fgXml.contains("A3.1,3.1"))
+
+        val crestXml = File(resDir, "drawable/ic_jarvis_crest_logo.xml").readText()
+        listOf("#FF21706B", "#FF185A56", "#FF0F3D3A", "#FFE8A464", "#FFC86F43").forEach { hex ->
+            assertTrue("Missing crest stop $hex in ic_jarvis_crest_logo.xml", crestXml.contains(hex, ignoreCase = true))
+        }
+
+        val monoXml = File(resDir, "drawable/ic_launcher_monochrome.xml").readText()
+        assertTrue("Monochrome J must remain pure #FFFFFF silhouette", monoXml.contains("#FFFFFF"))
+        assertFalse("Monochrome J must not include outer ring arc", monoXml.contains("A28,28"))
+        assertFalse("Monochrome J must not include spark dot", monoXml.contains("A3.1,3.1"))
+
+        // Splash screen styles keep unified J crest wiring
+        listOf("values/styles.xml", "values-night/styles.xml", "values-v31/styles.xml").forEach { stylePath ->
+            val styleXml = File(resDir, stylePath).readText()
+            assertTrue("Missing splash crest in $stylePath", styleXml.contains("@drawable/ic_jarvis_splash_crest"))
+        }
 
         val densities = listOf("mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi")
         densities.forEach { density ->
@@ -163,6 +228,8 @@ class FirstInstallWelcomeAndUnifiedBrandTest {
         }
 
         val manifest = File(mainDir, "AndroidManifest.xml").readText()
+        assertTrue(manifest.contains("android:icon=\"@mipmap/ic_launcher\""))
+        assertTrue(manifest.contains("android:roundIcon=\"@mipmap/ic_launcher_round\""))
         assertTrue(manifest.contains("android:icon=\"@drawable/ic_stat_jarvis_j\""))
     }
 
