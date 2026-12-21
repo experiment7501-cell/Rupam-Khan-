@@ -459,6 +459,117 @@ class JarvisReliabilityAndAutomationRescueTest {
         assertTrue(privacy.contains("prepareSafeOcrBitmapCopy"))
     }
 
+    @Test
+    fun fastPath_expandedCommandsAndStrictCommGuard() {
+        // Exact user screenshot command with duplicate YouTube + "per" + phonetic artist
+        val ytUser = LocalImperativeFastPathRouter.parse("YouTube YouTube per Hani Singh ka millionaire gana laga do")
+        assertNotNull(ytUser)
+        assertEquals(LocalFastPathAction.YOUTUBE_PLAY, ytUser!!.action)
+        assertEquals("Honey Singh millionaire", ytUser.target)
+
+        // Strict conversational / question / past-tense guards MUST reject calls & messages
+        assertNull(LocalImperativeFastPathRouter.parse("Rahul ko call karna chahiye kya"))
+        assertNull(LocalImperativeFastPathRouter.parse("Papa ka call aaya tha"))
+        assertNull(LocalImperativeFastPathRouter.parse("kya Rahul ko message bheju"))
+        assertNull(LocalImperativeFastPathRouter.parse("Should I call Mom yesterday"))
+
+        // Explicit imperative commands MUST execute locally
+        val callMom = LocalImperativeFastPathRouter.parse("Call Mom")
+        assertEquals(LocalFastPathAction.PHONE_CALL, callMom?.action)
+        assertEquals("Mom", callMom?.target)
+
+        val waMsg = LocalImperativeFastPathRouter.parse("WhatsApp pe Rahul ko hi bhejo")
+        assertEquals(LocalFastPathAction.SEND_MESSAGE, waMsg?.action)
+        assertEquals("whatsapp", waMsg?.platform)
+        assertEquals("Rahul", waMsg?.target)
+        assertEquals("hi", waMsg?.messageBody)
+
+        val alarm = LocalImperativeFastPathRouter.parse("7:30 am alarm lagao")
+        assertEquals(LocalFastPathAction.SET_ALARM, alarm?.action)
+        assertEquals(7, alarm?.alarmHour)
+        assertEquals(30, alarm?.alarmMinute)
+
+        val timer = LocalImperativeFastPathRouter.parse("5 minute ka timer set karo")
+        assertEquals(LocalFastPathAction.SET_TIMER, timer?.action)
+        assertEquals(300, timer?.numericValue)
+
+        val vol = LocalImperativeFastPathRouter.parse("volume 40% karo")
+        assertEquals(LocalFastPathAction.DEVICE_CONTROL, vol?.action)
+        assertEquals("volume_set", vol?.controlAction)
+        assertEquals(40, vol?.numericValue)
+
+        val ytMusic = LocalImperativeFastPathRouter.parse("YouTube Music kholo")
+        assertEquals(LocalFastPathAction.OPEN_APP, ytMusic?.action)
+        assertEquals("youtube music", ytMusic?.target)
+
+        val closeYt = LocalImperativeFastPathRouter.parse("close YouTube")
+        assertEquals(LocalFastPathAction.CLOSE_APP, closeYt?.action)
+        assertEquals("youtube", closeYt?.target)
+    }
+
+    @Test
+    fun youTubeOnlyAdSkipAndShortsFilter_locksEnforced() {
+        // Auto-trigger ad-skip labels must be explicit ad wording (never bare "Skip")
+        assertFalse(YouTubeSmartResolver.isExplicitAdSkipLabel("Skip"))
+        assertFalse(YouTubeSmartResolver.isExplicitAdSkipLabel("स्किप"))
+        assertFalse(YouTubeSmartResolver.isExplicitAdSkipLabel("Skip trial"))
+        assertTrue(YouTubeSmartResolver.isExplicitAdSkipLabel("Skip Ad"))
+        assertTrue(YouTubeSmartResolver.isExplicitAdSkipLabel("Skip Ads"))
+        assertTrue(YouTubeSmartResolver.isExplicitAdSkipLabel("विज्ञापन छोड़ें"))
+        assertTrue(YouTubeSmartResolver.isExplicitAdSkipLabel("বিজ্ঞাপন এড়িয়ে যান"))
+
+        // Shorts filtering rejects Shorts shelves/lockups/reels unless query explicitly asks for Shorts
+        assertEquals(
+            YouTubeSmartController.YouTubeCardMatchKind.REJECTED,
+            YouTubeSmartController.evaluateYouTubeCardCandidate(
+                combinedText = "Honey Singh Millionaire #shorts viral clip",
+                viewId = "com.google.android.youtube:id/shorts_lockup",
+                boundsTop = 400,
+                screenHeight = 2400,
+                query = "Honey Singh millionaire",
+                previousTitle = "",
+                allowReplay = true
+            )
+        )
+        assertEquals(
+            YouTubeSmartController.YouTubeCardMatchKind.REJECTED,
+            YouTubeSmartController.evaluateYouTubeCardCandidate(
+                combinedText = "Honey Singh Millionaire reel clip",
+                viewId = "com.google.android.youtube:id/reel_item",
+                boundsTop = 400,
+                screenHeight = 2400,
+                query = "Honey Singh millionaire",
+                previousTitle = "",
+                allowReplay = true
+            )
+        )
+        assertEquals(
+            YouTubeSmartController.YouTubeCardMatchKind.ELIGIBLE_TOKEN_MATCH,
+            YouTubeSmartController.evaluateYouTubeCardCandidate(
+                combinedText = "Honey Singh Millionaire funny shorts",
+                viewId = "com.google.android.youtube:id/shorts_lockup",
+                boundsTop = 400,
+                screenHeight = 2400,
+                query = "Honey Singh shorts",
+                previousTitle = "",
+                allowReplay = true
+            )
+        )
+
+        // Source locks: strictly YouTube-only auto-ad-skip & updated UI copy
+        val ytCtrl = readSource("android/app/src/main/java/com/jarvis/assistant/youtube/YouTubeSmartController.kt")
+        assertTrue(ytCtrl.contains("if (packageName != YouTubeSmartResolver.PKG_YOUTUBE) return false"))
+        assertTrue(ytCtrl.contains("isExplicitAdSkipLabel(view.label)"))
+        assertTrue(ytCtrl.contains("verifyDisappearedAfterMs = 0L"))
+
+        val a11ySvc = readSource("android/app/src/main/java/com/jarvis/assistant/JarvisAccessibilityService.java")
+        assertTrue(a11ySvc.contains("if (\"com.google.android.youtube\".equals(evtPkg))"))
+
+        val vaultUi = readSource("android/app/src/main/java/com/jarvis/assistant/ui/sheets/DeveloperVaultSheet.kt")
+        assertFalse(vaultUi.contains("YouTube/Chrome/Brave"))
+        assertTrue(vaultUi.contains("YouTube app only"))
+    }
+
     private fun readSource(relativeFromRepoRoot: String): String {
         val candidates = listOf(
             File(relativeFromRepoRoot),

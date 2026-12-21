@@ -282,7 +282,7 @@ public class JarvisAccessibilityService extends AccessibilityService {
                 whatsAppCallMode = "";
                 return;
             }
-            mainHandler.postDelayed(this, 260L);
+            mainHandler.postDelayed(this, 180L);
         }
     };
 
@@ -313,7 +313,7 @@ public class JarvisAccessibilityService extends AccessibilityService {
                 youTubeAutoPlayFinished = true;
                 return;
             }
-            mainHandler.postDelayed(this, 320L);
+            mainHandler.postDelayed(this, 200L);
         }
     };
 
@@ -336,7 +336,7 @@ public class JarvisAccessibilityService extends AccessibilityService {
                 instagramAutoSendArmed = false;
                 return;
             }
-            mainHandler.postDelayed(this, 320L);
+            mainHandler.postDelayed(this, 200L);
         }
     };
 
@@ -377,7 +377,7 @@ public class JarvisAccessibilityService extends AccessibilityService {
                 telegramAutoSendArmed = false;
                 return;
             }
-            mainHandler.postDelayed(this, 260L);
+            mainHandler.postDelayed(this, 180L);
         }
     };
 
@@ -502,7 +502,7 @@ public class JarvisAccessibilityService extends AccessibilityService {
         whatsAppSearchStage = whatsAppFallbackContact.isEmpty() ? 0 : 1;
         whatsAppAutoSendExpiresAt = System.currentTimeMillis() + (whatsAppFallbackContact.isEmpty() ? 12000L : 18500L);
         mainHandler.removeCallbacks(whatsAppSendPollRunnable);
-        mainHandler.postDelayed(whatsAppSendPollRunnable, whatsAppFallbackContact.isEmpty() ? 450L : 800L);
+        mainHandler.postDelayed(whatsAppSendPollRunnable, whatsAppFallbackContact.isEmpty() ? 280L : 480L);
     }
 
     private void armWhatsAppVideoCallInternal(String contactName, boolean directPhoneMode) {
@@ -521,9 +521,9 @@ public class JarvisAccessibilityService extends AccessibilityService {
         whatsAppVideoClickedAtMs = 0L;
         boolean useSearch = !directPhoneMode && !whatsAppFallbackContact.isEmpty();
         whatsAppSearchStage = useSearch ? 1 : 0;
-        whatsAppAutoSendExpiresAt = System.currentTimeMillis() + (useSearch ? 16000L : 10500L);
+        whatsAppAutoSendExpiresAt = System.currentTimeMillis() + (useSearch ? 14000L : 9500L);
         mainHandler.removeCallbacks(whatsAppSendPollRunnable);
-        mainHandler.postDelayed(whatsAppSendPollRunnable, useSearch ? 700L : 450L);
+        mainHandler.postDelayed(whatsAppSendPollRunnable, useSearch ? 450L : 280L);
     }
 
     private void armYouTubeAutoPlayInternal(String query, String previousTitle, boolean allowReplay) {
@@ -538,9 +538,9 @@ public class JarvisAccessibilityService extends AccessibilityService {
         youTubeCandidateTapped = false;
         youTubeTappedAtMs = 0L;
         youTubeAutoPlayArmed = true;
-        youTubeAutoPlayExpiresAt = System.currentTimeMillis() + 6500L;
+        youTubeAutoPlayExpiresAt = System.currentTimeMillis() + 5000L;
         mainHandler.removeCallbacks(youTubePlayPollRunnable);
-        mainHandler.postDelayed(youTubePlayPollRunnable, 950L);
+        mainHandler.postDelayed(youTubePlayPollRunnable, 350L);
     }
 
     private void armInstagramAutoSendInternal(String message, String recipientName) {
@@ -548,10 +548,10 @@ public class JarvisAccessibilityService extends AccessibilityService {
         instagramTargetMessage = message.trim();
         instagramTargetRecipient = recipientName != null ? recipientName.trim() : "";
         instagramSearchStage = instagramTargetRecipient.isEmpty() ? 0 : 1;
-        instagramAutoSendExpiresAt = System.currentTimeMillis() + (instagramTargetRecipient.isEmpty() ? 12000L : 19000L);
+        instagramAutoSendExpiresAt = System.currentTimeMillis() + (instagramTargetRecipient.isEmpty() ? 10500L : 16500L);
         instagramTypedAlready = false;
         mainHandler.removeCallbacks(instagramSendPollRunnable);
-        mainHandler.postDelayed(instagramSendPollRunnable, 900L);
+        mainHandler.postDelayed(instagramSendPollRunnable, 450L);
     }
 
     private void armTelegramAutoSendInternal(String expectedMessage, String fallbackContactName) {
@@ -574,9 +574,9 @@ public class JarvisAccessibilityService extends AccessibilityService {
         telegramSendClickedAtMs = 0L;
         telegramLastStepAtMs = 0L;
         telegramSearchStage = telegramFallbackContact.isEmpty() ? 0 : 1;
-        telegramAutoSendExpiresAt = System.currentTimeMillis() + (telegramFallbackContact.isEmpty() ? 12000L : 21000L);
+        telegramAutoSendExpiresAt = System.currentTimeMillis() + (telegramFallbackContact.isEmpty() ? 10500L : 18500L);
         mainHandler.removeCallbacks(telegramSendPollRunnable);
-        mainHandler.postDelayed(telegramSendPollRunnable, telegramFallbackContact.isEmpty() ? 420L : 720L);
+        mainHandler.postDelayed(telegramSendPollRunnable, telegramFallbackContact.isEmpty() ? 280L : 450L);
     }
 
     @Override
@@ -629,10 +629,8 @@ public class JarvisAccessibilityService extends AccessibilityService {
                         isTextChanged,
                         this::captureLightweightContextScreen
                     );
-                    // Wave 4 Guard #2: 0ms early-return for any package outside YouTube/Chrome/Brave
-                    if ("com.google.android.youtube".equals(evtPkg)
-                        || "com.android.chrome".equals(evtPkg)
-                        || "com.brave.browser".equals(evtPkg)) {
+                    // Strict YouTube-only auto-ad-skip lock: 0ms early-return for Chrome, Brave & every other app
+                    if ("com.google.android.youtube".equals(evtPkg)) {
                         com.jarvis.assistant.youtube.YouTubeSmartController.handleAccessibilityEventForAutoAdSkip(
                             getApplicationContext(),
                             evtPkg,

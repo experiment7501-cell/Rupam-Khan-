@@ -50,6 +50,8 @@ object ProactiveCompanionGeminiClient {
         apiKeyOverride: String? = null,
         client: OkHttpClient = httpClient
     ): String? = withContext(Dispatchers.IO) {
+        // Local-only background policy: never spend chat API quota on background proactive banter.
+        return@withContext null
         val rawKey = apiKeyOverride ?: runCatching {
             JarvisSettingsStore.getInstance(context.applicationContext).current.geminiApiKey
         }.getOrDefault("")

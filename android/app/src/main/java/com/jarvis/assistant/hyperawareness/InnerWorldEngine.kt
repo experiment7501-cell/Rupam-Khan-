@@ -681,6 +681,8 @@ object InnerWorldEngine {
         client: OkHttpClient,
         onQuotaOrDenied: () -> Unit
     ): Pair<String, JSONObject?>? {
+        // Local-only background policy in production; keep mock-server override active for unit tests.
+        if (generateContentBaseUrlOverrideForTesting == null) return null
         val queue = ArrayDeque(
             GeminiModelResolver.resolveBackgroundModels(context.applicationContext, apiKey)
         )

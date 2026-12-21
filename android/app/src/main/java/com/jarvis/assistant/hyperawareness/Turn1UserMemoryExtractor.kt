@@ -230,14 +230,7 @@ object Turn1UserMemoryExtractor {
         val clean = scrubSensitiveContent(userText) ?: return@withContext 0
         if (clean.length < 5 || isTransientCommand(clean)) return@withContext 0
 
-        val facts = try {
-            val remote = extractViaGeminiModels(context.applicationContext, clean, apiKey)
-            if (remote.isNotEmpty()) remote else extractDeterministicFacts(clean)
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (_: Exception) {
-            extractDeterministicFacts(clean)
-        }
+        val facts = extractDeterministicFacts(clean)
 
         if (facts.isEmpty()) return@withContext 0
 

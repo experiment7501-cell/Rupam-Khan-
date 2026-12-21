@@ -40,6 +40,8 @@ object YouTubeSmartController {
     const val AUTO_AD_SKIP_POST_TAP_COOLDOWN_MS = 1200L
     const val AUTO_AD_SKIP_GESTURE_FALLBACK_COOLDOWN_MS = 1500L
     const val A11Y_SEARCH_POLL_TIMEOUT_MS = 6_000L
+    const val FAST_A11Y_SEARCH_POLL_TIMEOUT_MS = 4_500L
+    const val FAST_A11Y_SEARCH_POLL_INTERVAL_MS = 200L
 
     private val lastAutoAdScanAtMs = AtomicLong(0L)
     private val lastAutoAdTapAtMs = AtomicLong(0L)
@@ -367,7 +369,15 @@ object YouTubeSmartController {
             low.contains("view channel") ||
             low.contains("subscribed") ||
             (low.contains("subscribe") && !low.contains("minute") && !low.contains("second") && !low.contains("ago"))
-        val isShortsShelf = low.contains("shorts") || low.contains("short video")
+        val queryWantsShorts = Regex("\\bshorts?\\b", RegexOption.IGNORE_CASE).containsMatchIn(query)
+        val isShortsShelf = !queryWantsShorts && (
+            low.contains("shorts") ||
+                low.contains("short video") ||
+                low.contains("#shorts") ||
+                viewIdLow.contains("shorts_shelf") ||
+                viewIdLow.contains("shorts_lockup") ||
+                viewIdLow.contains("reel_item")
+            )
         val isUiChrome = low == "search" ||
             low.contains("voice search") ||
             low.contains("filter") ||
@@ -467,11 +477,18 @@ object YouTubeSmartController {
         val allowReplay = isExplicitReplayQuery(cleanQuery)
         val normalizedQuery = YouTubeSmartResolver.cleanQuery(cleanQuery).ifBlank { cleanQuery }
 
-        val resolved = YouTubeSmartResolver.resolve(
-            rawQuery = cleanQuery,
-            startTimestampSec = startTimestampSec,
-            fetcher = fetcher
-        )
+        // Fast-launch path: on real device calls (default HTTP fetcher, no test override), skip the
+        // blocking 8s pre-launch HTML scrape and open YouTube search immediately with fast A11y tap.
+        val skipPreLaunchScrape = fetcher === HttpUrlConnectionYouTubeFetcher && launcherOverride == null
+        val resolved = if (skipPreLaunchScrape) {
+            ResolvedYouTubeTarget(ok = false, error = "FAST_LAUNCH_NO_SCRAPE")
+        } else {
+            YouTubeSmartResolver.resolve(
+                rawQuery = cleanQuery,
+                startTimestampSec = startTimestampSec,
+                fetcher = fetcher
+            )
+        }
         val pkg = resolveTargetPackage(appCtx, preferredBrowser)
         val browserLabel = when (pkg) {
             YouTubeSmartResolver.PKG_CHROME -> "chrome"
@@ -558,10 +575,10 @@ object YouTubeSmartController {
 
         if (launchedSearch) {
             if (launcherOverride == null && JarvisAccessibilityService.isConnected(appCtx)) {
-                val deadlineMs = System.currentTimeMillis() + A11Y_SEARCH_POLL_TIMEOUT_MS
+                val deadlineMs = System.currentTimeMillis() + FAST_A11Y_SEARCH_POLL_TIMEOUT_MS
                 var confirmed = false
                 while (System.currentTimeMillis() < deadlineMs) {
-                    kotlinx.coroutines.delay(350L)
+                    kotlinx.coroutines.delay(FAST_A11Y_SEARCH_POLL_INTERVAL_MS)
                     if (JarvisAccessibilityService.isYouTubeAutoPlayConfirmed()) {
                         confirmed = true
                         break
@@ -668,7 +685,7 @@ object YouTubeSmartController {
 
     /**
      * Guard #2: Hands-free debounced Auto-Ad-Skip called from `JarvisAccessibilityService.onAccessibilityEvent`.
-     * - Instant `0ms` early-return for non-YouTube/Chrome/Brave packages
+     * - Instant `0ms` early-return for non-YouTube packages
      * - Live read of SharedPreferences toggle (ON by default, controlled by Developer Vault)
      * - `>= 350ms` scan throttle + `>= 1200ms` post-tap cooldown
      * - Strict countdown guard + false-positive rejection
@@ -680,9 +697,8 @@ object YouTubeSmartController {
         rootProvider: () -> AccessibilityNodeInfo?,
         nowMs: Long = System.currentTimeMillis()
     ): Boolean {
-        // 0ms instant exit for all other apps/games
-        val pkg = packageName ?: return false
-        if (pkg !in YouTubeSmartResolver.SUPPORTED_PACKAGES) return false
+        // Strict YouTube-only lock: 0ms instant exit for Chrome, Brave, games, and every other app
+        if (packageName != YouTubeSmartResolver.PKG_YOUTUBE) return false
 
         // Live toggle check (default ON; toggling in Developer Vault applies immediately)
         if (!YouTubeSmartPreferences.isAutoAdSkipEnabled(context)) return false
@@ -696,7 +712,17 @@ object YouTubeSmartController {
         if (!lastAutoAdScanAtMs.compareAndSet(prevScan, nowMs)) return false
 
         val root = rootProvider() ?: return false
-        return skipAdFromTree(root, isAutoTrigger = true, nowMs = nowMs).ok
+        // Double-check active window package matches YouTube before scanning or clicking anything
+        val rootPkg = root.packageName?.toString()
+        if (rootPkg != YouTubeSmartResolver.PKG_YOUTUBE) return false
+
+        // Zero main-thread sleep inside onAccessibilityEvent callback
+        return skipAdFromTree(
+            root = root,
+            isAutoTrigger = true,
+            nowMs = nowMs,
+            verifyDisappearedAfterMs = 0L
+        ).ok
     }
 
     @JvmStatic
@@ -704,6 +730,31 @@ object YouTubeSmartController {
         lastAutoAdScanAtMs.set(0L)
         lastAutoAdTapAtMs.set(0L)
         lastAutoAdGestureTapAtMs.set(0L)
+    }
+
+    private fun isYouTubeWatchPlayerPresent(root: AccessibilityNodeInfo): Boolean {
+        var found = false
+        fun scan(node: AccessibilityNodeInfo?) {
+            if (node == null || found) return
+            val idLow = node.viewIdResourceName?.lowercase(Locale.ROOT).orEmpty()
+            if (node.isVisibleToUser && (
+                    idLow.endsWith(":id/watch_player") ||
+                        idLow.endsWith(":id/player_view") ||
+                        idLow.endsWith(":id/next_gen_watch_layout") ||
+                        idLow.endsWith(":id/ad_overlay") ||
+                        idLow.endsWith(":id/ad_player_overlay")
+                    )
+            ) {
+                found = true
+                return
+            }
+            for (i in 0 until node.childCount) {
+                scan(node.getChild(i))
+                if (found) return
+            }
+        }
+        scan(root)
+        return found
     }
 
     fun skipAdFromTree(
@@ -715,6 +766,12 @@ object YouTubeSmartController {
         if (root == null) {
             return YouTubeControlResult(ok = false, action = "skip_ad", error = "NO_WINDOW_ROOT")
         }
+        val rootPkg = root.packageName?.toString()
+        if (isAutoTrigger && rootPkg != YouTubeSmartResolver.PKG_YOUTUBE) {
+            return YouTubeControlResult(ok = false, action = "skip_ad", error = "NOT_YOUTUBE_WINDOW")
+        }
+        val watchPlayerPresent = if (isAutoTrigger) isYouTubeWatchPlayerPresent(root) else true
+
         var foundCountdown: String? = null
         var candidateSkip: AccessibilityNodeInfo? = null
         val candidateBounds = Rect()
@@ -733,14 +790,30 @@ object YouTubeSmartController {
                 right = rect.right,
                 bottom = rect.bottom
             )
-            when (evaluateAdSkipCandidate(view)) {
+            val eval = evaluateAdSkipCandidate(view)
+            when (eval) {
                 AdSkipEvaluation.COUNTDOWN_ACTIVE -> {
                     foundCountdown = view.label
                 }
                 AdSkipEvaluation.TAP_SKIP -> {
-                    candidateSkip = node
-                    candidateBounds.set(rect)
-                    return
+                    if (isAutoTrigger) {
+                        val idMatched = YouTubeSmartResolver.isSkipAdViewId(view.viewId)
+                        val explicitAdLabel = YouTubeSmartResolver.isExplicitAdSkipLabel(view.label)
+                        // On auto-trigger: require verified YouTube ad-skip view ID OR explicit ad-skip
+                        // label inside a visible YouTube video watch player (never bare "Skip" buttons!).
+                        val safeAutoSkip = idMatched || (watchPlayerPresent && explicitAdLabel)
+                        if (!safeAutoSkip) {
+                            // Keep walking children in case a real ad-skip button sits deeper
+                        } else {
+                            candidateSkip = node
+                            candidateBounds.set(rect)
+                            return
+                        }
+                    } else {
+                        candidateSkip = node
+                        candidateBounds.set(rect)
+                        return
+                    }
                 }
                 AdSkipEvaluation.REJECTED -> Unit
             }

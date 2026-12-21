@@ -4554,6 +4554,81 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             com.jarvis.assistant.automation.LocalFastPathAction.OPEN_APP -> {
                 toolExecutor.execute("open_app", JSONObject().put("app_name", match.target))
             }
+            com.jarvis.assistant.automation.LocalFastPathAction.CLOSE_APP -> {
+                toolExecutor.execute("close_android_app", JSONObject().put("app_name", match.target))
+            }
+            com.jarvis.assistant.automation.LocalFastPathAction.CLEAR_RECENTS -> {
+                toolExecutor.execute("clear_recent_apps", JSONObject())
+            }
+            com.jarvis.assistant.automation.LocalFastPathAction.PHONE_CALL -> {
+                toolExecutor.execute("make_phone_call", JSONObject().put("recipient", match.target))
+            }
+            com.jarvis.assistant.automation.LocalFastPathAction.WHATSAPP_VIDEO_CALL -> {
+                toolExecutor.execute("whatsapp_video_call", JSONObject().put("recipient", match.target))
+            }
+            com.jarvis.assistant.automation.LocalFastPathAction.SEND_MESSAGE -> {
+                toolExecutor.execute(
+                    "send_message",
+                    JSONObject()
+                        .put("platform", match.platform.ifBlank { "whatsapp" })
+                        .put("recipient", match.target)
+                        .put("message", match.messageBody)
+                )
+            }
+            com.jarvis.assistant.automation.LocalFastPathAction.SET_ALARM -> {
+                toolExecutor.execute(
+                    "set_alarm_or_timer",
+                    JSONObject()
+                        .put("mode", "alarm")
+                        .put("hour", match.alarmHour ?: 7)
+                        .put("minute", match.alarmMinute ?: 0)
+                )
+            }
+            com.jarvis.assistant.automation.LocalFastPathAction.SET_TIMER -> {
+                toolExecutor.execute(
+                    "set_alarm_or_timer",
+                    JSONObject()
+                        .put("mode", "timer")
+                        .put("duration_seconds", match.numericValue ?: match.seconds?.toInt() ?: 60)
+                )
+            }
+            com.jarvis.assistant.automation.LocalFastPathAction.SYSTEM_NAV -> {
+                val ge = com.jarvis.assistant.automation.NativeToolExecutor.sharedGestureEngine
+                when (match.controlAction) {
+                    "home" -> {
+                        val res = ge.performHome()
+                        com.jarvis.assistant.automation.GroundedToolResult.wrapToolJsonIfNeeded(
+                            "screen_action",
+                            JSONObject().put("ok", res.ok).put("message", res.message)
+                        )
+                    }
+                    "back" -> {
+                        val res = ge.performBack()
+                        com.jarvis.assistant.automation.GroundedToolResult.wrapToolJsonIfNeeded(
+                            "screen_action",
+                            JSONObject().put("ok", res.ok).put("message", res.message)
+                        )
+                    }
+                    "screenshot" -> {
+                        val ok = com.jarvis.assistant.JarvisAccessibilityService.getInstance()
+                            ?.performGlobalNav("screenshot") ?: false
+                        com.jarvis.assistant.automation.GroundedToolResult.wrapToolJsonIfNeeded(
+                            "screen_action",
+                            JSONObject().put("ok", ok).put(
+                                "message",
+                                if (ok) "Screenshot le liya hai." else "Screenshot ke liye Accessibility Service enable karein."
+                            )
+                        )
+                    }
+                    else -> com.jarvis.assistant.automation.GroundedToolResult.wrapToolJsonIfNeeded(
+                        "screen_action",
+                        JSONObject().put("ok", false).put("message", "Ye navigation action abhi supported nahi hai.")
+                    )
+                }
+            }
+            com.jarvis.assistant.automation.LocalFastPathAction.READ_NOTIFICATIONS -> {
+                toolExecutor.execute("read_notifications", JSONObject().put("active_only", true))
+            }
             com.jarvis.assistant.automation.LocalFastPathAction.REEL_SCROLL -> {
                 val ge = com.jarvis.assistant.automation.NativeToolExecutor.sharedGestureEngine
                 val res = when (match.controlAction) {
@@ -4571,6 +4646,16 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 when (match.controlAction) {
                     "torch_on" -> toolExecutor.execute("toggle_flashlight", JSONObject().put("enabled", true))
                     "torch_off" -> toolExecutor.execute("toggle_flashlight", JSONObject().put("enabled", false))
+                    "dnd_on" -> toolExecutor.execute("set_dnd", JSONObject().put("enabled", true))
+                    "dnd_off" -> toolExecutor.execute("set_dnd", JSONObject().put("enabled", false))
+                    "volume_set" -> toolExecutor.execute(
+                        "set_volume",
+                        JSONObject().put("stream", "media").put("level_percent", (match.numericValue ?: 60).coerceIn(0, 100))
+                    )
+                    "brightness_set" -> toolExecutor.execute(
+                        "set_brightness",
+                        JSONObject().put("level_percent", (match.numericValue ?: 65).coerceIn(5, 100))
+                    )
                     "volume_up", "volume_down" -> {
                         val raise = match.controlAction == "volume_up"
                         val ok = runCatching {

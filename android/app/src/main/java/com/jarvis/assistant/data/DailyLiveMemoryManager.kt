@@ -200,14 +200,10 @@ class DailyLiveMemoryManager(
         }
 
         var usedLlm = false
-        val cleanKey = JarvisSettings.sanitizeGeminiApiKey(apiKey)
-        val canCallLlm = llmCompactorOverride != null ||
-            (isOnline && JarvisSettings.isValidGeminiApiKeyFormat(cleanKey))
-
-        val llmJson = if (canCallLlm && snapshot.recentTurns.isNotEmpty()) {
+        val llmJson = if (llmCompactorOverride != null && snapshot.recentTurns.isNotEmpty()) {
             val prompt = buildCompactionPrompt(snapshot.currentState, snapshot.recentTurns)
             runCatching {
-                llmCompactorOverride?.invoke(prompt) ?: callGeminiFlashCompactor(cleanKey, prompt)
+                llmCompactorOverride.invoke(prompt)
             }.getOrNull()
         } else {
             null

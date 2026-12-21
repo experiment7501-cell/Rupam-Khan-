@@ -1251,7 +1251,7 @@ fun DeveloperVaultSheet(
                                 color = palette.ink
                             )
                             Text(
-                                text = if (ytAutoAdSkipEnabled) "ON · Instant live A11y skip (YouTube/Chrome/Brave)" else "OFF · Manual skip only",
+                                text = if (ytAutoAdSkipEnabled) "ON · Instant live A11y skip (YouTube app only)" else "OFF · Manual skip only",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = palette.inkMuted
                             )

@@ -198,7 +198,7 @@ class NativeDeviceController(private val appContext: Context) {
 
     fun collectLaunchableApps(forceRefresh: Boolean = false): List<InstalledAppEntry> {
         val now = SystemClock.elapsedRealtime()
-        if (!forceRefresh && cachedApps.isNotEmpty() && (now - cachedAppsAtMs) < 12_000L) {
+        if (!forceRefresh && cachedApps.isNotEmpty() && (now - cachedAppsAtMs) < 60_000L) {
             return cachedApps
         }
         val pm = appContext.packageManager
@@ -262,29 +262,31 @@ class NativeDeviceController(private val appContext: Context) {
             }
         }
 
-        // 3. Fallback scan of installed launchable applications (catches OEM utilities missed above)
-        runCatching {
-            val installed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                pm.getInstalledApplications(
-                    PackageManager.ApplicationInfoFlags.of(0L)
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                pm.getInstalledApplications(0)
-            }
-            for (appInfo in installed) {
-                val pkg = appInfo.packageName ?: continue
-                val key = "$pkg|false"
-                if (discovered.containsKey(key)) continue
-                if (pm.getLaunchIntentForPackage(pkg) != null) {
-                    val lbl = runCatching { pm.getApplicationLabel(appInfo)?.toString() }
-                        .getOrNull().orEmpty().ifBlank { pkg }
-                    discovered[key] = InstalledAppEntry(
-                        label = lbl,
-                        packageName = pkg,
-                        componentClassName = "",
-                        isWorkProfile = false
+        // 3. Fallback scan of installed launchable applications only when primary queries came back sparse
+        if (discovered.size < 15) {
+            runCatching {
+                val installed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.getInstalledApplications(
+                        PackageManager.ApplicationInfoFlags.of(0L)
                     )
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getInstalledApplications(0)
+                }
+                for (appInfo in installed) {
+                    val pkg = appInfo.packageName ?: continue
+                    val key = "$pkg|false"
+                    if (discovered.containsKey(key)) continue
+                    if (pm.getLaunchIntentForPackage(pkg) != null) {
+                        val lbl = runCatching { pm.getApplicationLabel(appInfo)?.toString() }
+                            .getOrNull().orEmpty().ifBlank { pkg }
+                        discovered[key] = InstalledAppEntry(
+                            label = lbl,
+                            packageName = pkg,
+                            componentClassName = "",
+                            isWorkProfile = false
+                        )
+                    }
                 }
             }
         }

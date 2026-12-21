@@ -144,11 +144,11 @@ object YouTubeSmartResolver {
     )
 
     private val FILLER_PATTERNS = listOf(
-        Regex("\\b(?:on|in|pe|par|mein|me|te)\\s+(?:pc|laptop|computer|desktop|chrome|brave|edge|youtube|yt)\\b", RegexOption.IGNORE_CASE),
-        Regex("\\b(?:pc|laptop|computer|desktop|chrome|brave|edge|youtube|yt)\\s+(?:pe|par|mein|me|te)\\b", RegexOption.IGNORE_CASE),
+        Regex("\\b(?:on|in|pe|par|per|mein|me|te)\\s+(?:pc|laptop|computer|desktop|chrome|brave|edge|youtube|yt)\\b", RegexOption.IGNORE_CASE),
+        Regex("\\b(?:pc|laptop|computer|desktop|chrome|brave|edge|youtube|yt)\\s+(?:pe|par|per|mein|me|te)\\b", RegexOption.IGNORE_CASE),
         Regex("\\b(?:jarvis|please|plz|bhai|yaar|dost|zara|ek\\s+baar|thoda)\\b", RegexOption.IGNORE_CASE),
         Regex(
-            "\\b(?:youtube\\s+pe|youtube\\s+par|youtube\\s+me|yt\\s+pe|search\\s+and\\s+play|play\\s+on\\s+youtube|" +
+            "\\b(?:youtube\\s+pe|youtube\\s+par|youtube\\s+per|youtube\\s+me|yt\\s+pe|yt\\s+per|search\\s+and\\s+play|play\\s+on\\s+youtube|" +
                 "search\\s+youtube|open\\s+youtube|play|chalao|chala\\s+do|bajao|baja\\s+do|lagao|laga\\s+do|" +
                 "sunao|suna\\s+do|dikhao|dikha\\s+do|kholo|khol\\s+do|shuru\\s+karo|kar\\s+do|daalo)\\b",
             RegexOption.IGNORE_CASE
@@ -249,6 +249,25 @@ object YouTubeSmartResolver {
             norm.startsWith("स्किप") ||
             norm.startsWith("বিজ্ঞাপন এড়") ||
             norm.startsWith("विज्ञापन छोड़")
+    }
+
+    /**
+     * Strict auto-skip label check requiring explicit ad wording (rejects bare "Skip" / "छोड़ें"
+     * / "स्किप" / "এড়িয়ে যান" so dialogs, onboarding flows, and non-ad UI buttons are never tapped).
+     */
+    fun isExplicitAdSkipLabel(label: String?): Boolean {
+        val norm = label?.trim()?.lowercase(Locale.ROOT)?.replace(Regex("\\s+"), " ").orEmpty()
+        if (norm.isEmpty()) return false
+        if (COUNTDOWN_REGEX.containsMatchIn(norm)) return false
+        if (AD_SKIP_REJECT_LABELS.any { norm.contains(it) }) return false
+        return norm == "skip ad" ||
+            norm == "skip ads" ||
+            norm.startsWith("skip ad ") ||
+            norm.startsWith("skip ads ") ||
+            norm.startsWith("विज्ञापन छोड़") ||
+            norm.startsWith("विज्ञापन स्किप") ||
+            norm.startsWith("বিজ্ঞাপন এড়") ||
+            norm.startsWith("বিজ্ঞাপন স্কিপ")
     }
 
     fun buildCanonicalWatchUrl(

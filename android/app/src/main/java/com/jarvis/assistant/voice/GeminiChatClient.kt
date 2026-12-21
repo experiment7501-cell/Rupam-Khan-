@@ -246,11 +246,15 @@ class GeminiChatClient(
             }.take(GeminiModelResolver.MAX_CHAT_MODELS_PER_TURN)
             val modelQueue = ArrayDeque(roundCandidates.distinct())
             val triedThisRound = mutableSetOf<String>()
+            var quotaConsumingAttempts = 0
+            var transient429Count = 0
+            var lastTransient429DelayMs = ModelHealthAndQuotaTracker.DEFAULT_429_COOLDOWN_MS
+            var refillDoneThisRound = false
             var roundOutcome: SingleRoundOutcome? = null
             var lastError = ""
             var lastHttpStatus = 0
 
-            while (modelQueue.isNotEmpty() && triedThisRound.size < GeminiModelResolver.MAX_CHAT_MODELS_PER_TURN) {
+            while (modelQueue.isNotEmpty() && quotaConsumingAttempts < GeminiModelResolver.MAX_CHAT_MODELS_PER_TURN) {
                 coroutineContext.ensureActive()
                 val candidateModel = modelQueue.removeFirst().removePrefix("models/").trim()
                 if (candidateModel.isEmpty() || !triedThisRound.add(candidateModel)) continue
@@ -300,6 +304,10 @@ class GeminiChatClient(
                     } else {
                         null
                     }
+                    val isDeadSlot = res.httpStatus == 404 || (quotaAnalysis?.isTierUnavailable == true)
+                    if (!isDeadSlot) {
+                        quotaConsumingAttempts++
+                    }
                     when {
                         quotaAnalysis != null && quotaAnalysis.isTierUnavailable -> {
                             GeminiModelResolver.recordModelTierUnavailable(
@@ -319,7 +327,8 @@ class GeminiChatClient(
                             if (quotaAnalysis.isDailyQuotaExhausted) {
                                 GeminiModelResolver.markChatDailyQuotaExhausted()
                             } else {
-                                GeminiModelResolver.markChatTransientCooldown(quotaAnalysis.retryDelayMs)
+                                transient429Count++
+                                lastTransient429DelayMs = quotaAnalysis.retryDelayMs
                             }
                         }
                         else -> {
@@ -379,12 +388,27 @@ class GeminiChatClient(
                             error = lastError
                         )
                     }
-                    // On HTTP 404, the model is already marked UNAVAILABLE_404 above — advance strictly
-                    // within the capped 3-model queue (NO full re-prepend cascade!).
+                    // If a dead 404 or limit:0 slot emptied the queue, append healthy replacement
+                    // Flash candidates once so dead slots cannot starve working models.
+                    if (isDeadSlot && modelQueue.isEmpty() && !refillDoneThisRound &&
+                        quotaConsumingAttempts < GeminiModelResolver.MAX_CHAT_MODELS_PER_TURN
+                    ) {
+                        refillDoneThisRound = true
+                        val replacements = GeminiModelResolver.resolveChatModelsForTurn(appContext, cleanKey)
+                        for (rep in replacements) {
+                            val cleanRep = rep.removePrefix("models/").trim()
+                            if (cleanRep.isNotEmpty() && !triedThisRound.contains(cleanRep)) {
+                                modelQueue.addLast(cleanRep)
+                            }
+                        }
+                    }
                 }
             }
 
             if (roundOutcome == null) {
+                if (transient429Count > 0 && lastHttpStatus == 429) {
+                    GeminiModelResolver.markChatTransientCooldown(lastTransient429DelayMs)
+                }
                 return@withContext ChatStreamResult(
                     finalText = accumulatedText.toString(),
                     toolLogs = accumulatedLogs,

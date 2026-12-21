@@ -112,9 +112,8 @@ object AdaptiveHabitAndTasteEngine {
         val appCtx = context.applicationContext
         val db = JarvisAutonomousDatabase.getInstance(appCtx)
 
-        // 4. Background Model Extraction or Deterministic Fallback
+        // 4. Local-only deterministic extraction (mock hook preserved for unit tests; zero remote quota burn)
         val extractedJson = backgroundExtractionMockHook?.invoke(clean)
-            ?: extractRitualViaBackgroundGemini(appCtx, clean, apiKey)
             ?: parseRitualDirectlyOrFallback(clean)
 
         val parsed = parseRitualJson(extractedJson, clean)

@@ -110,6 +110,8 @@ object SessionTitleGenerator {
         assistantReply: String,
         httpClient: OkHttpClient = titleHttpClient
     ): String? = withContext(Dispatchers.IO) {
+        // Local-only background policy: keep fast deterministic local titles and burn zero API quota.
+        return@withContext null
         val cleanKey = JarvisSettings.sanitizeGeminiApiKey(apiKey)
         if (!JarvisSettings.isValidGeminiApiKeyFormat(cleanKey)) return@withContext null
 
