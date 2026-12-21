@@ -14,6 +14,7 @@ from .base import (
     CapabilitySpec,
     ExecutionContext,
     ExecutionResult,
+    windows_com_scope,
 )
 
 DOMAIN = "MEDIA_AUDIO_DISPLAY"
@@ -44,23 +45,87 @@ def handle_media_prev_track(ctx: ExecutionContext, args: Dict[str, Any]) -> Exec
     return ExecutionResult(ok=True, message="Went back to previous media track.", data={"action": "prev_track"})
 
 
+def _get_pycaw_endpoint():
+    """Returns Windows CoreAudio IAudioEndpointVolume interface (must be called inside windows_com_scope)."""
+    from ctypes import POINTER, cast
+    from comtypes import CLSCTX_ALL  # type: ignore
+    from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume  # type: ignore
+
+    devices = AudioUtilities.GetSpeakers()
+    interface = devices.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
+    return cast(interface, POINTER(IAudioEndpointVolume))
+
+
 def handle_audio_set_volume(ctx: ExecutionContext, args: Dict[str, Any]) -> ExecutionResult:
     level = max(0, min(100, int(args.get("level", args.get("volume", 50)))))
     prev = ctx.volume_level
-    ctx.volume_level = level
+    channel = "dry_run"
     if sys.platform == "win32" and not ctx.dry_run_os_effects:
-        steps = abs(level - prev) // 2
-        vk = 0xAF if level >= prev else 0xAE  # VK_VOLUME_UP / VK_VOLUME_DOWN
-        for _ in range(min(steps, 50)):
-            _send_media_vk(ctx, vk)
-    return ExecutionResult(ok=True, message=f"Set PC system volume to {level}%.", data={"volume": level})
+        pycaw_ok = False
+        try:
+            with windows_com_scope():
+                endpoint = _get_pycaw_endpoint()
+                endpoint.SetMasterVolumeLevelScalar(float(level) / 100.0, None)
+                ctx.volume_level = level
+                channel = "pycaw_coreaudio"
+                pycaw_ok = True
+        except ImportError:
+            pycaw_ok = False
+        except Exception as exc:
+            return ExecutionResult(
+                ok=False,
+                message=f"Could not set Windows CoreAudio volume: {exc}",
+                error="AUDIO_VOLUME_FAILED",
+            )
+        if not pycaw_ok:
+            steps = abs(level - prev) // 2
+            vk = 0xAF if level >= prev else 0xAE  # VK_VOLUME_UP / VK_VOLUME_DOWN
+            for _ in range(min(steps, 50)):
+                _send_media_vk(ctx, vk)
+            ctx.volume_level = level
+            channel = "vk_fallback"
+    else:
+        ctx.volume_level = level
+    return ExecutionResult(
+        ok=True,
+        message=f"Set PC system volume to {level}%.",
+        data={"volume": level, "channel": channel},
+    )
 
 
 def handle_audio_toggle_mute(ctx: ExecutionContext, args: Dict[str, Any]) -> ExecutionResult:
-    ctx.is_muted = not ctx.is_muted
-    _send_media_vk(ctx, 0xAD)  # VK_VOLUME_MUTE
+    channel = "dry_run"
+    if sys.platform == "win32" and not ctx.dry_run_os_effects:
+        pycaw_ok = False
+        try:
+            with windows_com_scope():
+                endpoint = _get_pycaw_endpoint()
+                current = bool(endpoint.GetMute())
+                next_state = not current
+                endpoint.SetMute(1 if next_state else 0, None)
+                ctx.is_muted = next_state
+                channel = "pycaw_coreaudio"
+                pycaw_ok = True
+        except ImportError:
+            pycaw_ok = False
+        except Exception as exc:
+            return ExecutionResult(
+                ok=False,
+                message=f"Could not toggle Windows CoreAudio mute: {exc}",
+                error="AUDIO_MUTE_FAILED",
+            )
+        if not pycaw_ok:
+            ctx.is_muted = not ctx.is_muted
+            _send_media_vk(ctx, 0xAD)  # VK_VOLUME_MUTE
+            channel = "vk_fallback"
+    else:
+        ctx.is_muted = not ctx.is_muted
     state = "muted" if ctx.is_muted else "unmuted"
-    return ExecutionResult(ok=True, message=f"System audio {state}.", data={"muted": ctx.is_muted})
+    return ExecutionResult(
+        ok=True,
+        message=f"System audio {state}.",
+        data={"muted": ctx.is_muted, "channel": channel},
+    )
 
 
 def handle_audio_switch_output_device(ctx: ExecutionContext, args: Dict[str, Any]) -> ExecutionResult:
@@ -71,17 +136,24 @@ def handle_audio_switch_output_device(ctx: ExecutionContext, args: Dict[str, Any
 
 def handle_display_set_brightness(ctx: ExecutionContext, args: Dict[str, Any]) -> ExecutionResult:
     level = max(5, min(100, int(args.get("level", args.get("brightness", 75)))))
-    ctx.brightness_level = level
     if sys.platform == "win32" and not ctx.dry_run_os_effects:
-        ctx.run_safe_command(
+        rc, _, stderr = ctx.run_safe_command(
             [
                 "powershell",
                 "-NoProfile",
                 "-Command",
-                f"(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1,{level})",
+                f"(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods -ErrorAction Stop).WmiSetBrightness(1,{level})",
             ],
-            timeout_sec=3.5,
+            timeout_sec=2.0,
         )
+        if rc != 0:
+            detail = (stderr or "").strip()[:160] or f"Exit code {rc}"
+            return ExecutionResult(
+                ok=False,
+                message=f"Could not adjust PC monitor brightness: {detail}",
+                error="BRIGHTNESS_SET_FAILED",
+            )
+    ctx.brightness_level = level
     return ExecutionResult(ok=True, message=f"Adjusted screen brightness to {level}%.", data={"brightness": level})
 
 
@@ -101,26 +173,36 @@ def handle_display_capture_screenshot(ctx: ExecutionContext, args: Dict[str, Any
 
 
 def handle_display_toggle_dark_mode(ctx: ExecutionContext, args: Dict[str, Any]) -> ExecutionResult:
-    ctx.dark_mode_enabled = not ctx.dark_mode_enabled
-    mode = "dark" if ctx.dark_mode_enabled else "light"
+    channel = "dry_run"
     if sys.platform == "win32" and not ctx.dry_run_os_effects:
-        val = "0" if ctx.dark_mode_enabled else "1"
-        ctx.run_safe_command(
-            [
-                "reg",
-                "add",
-                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
-                "/v",
-                "AppsUseLightTheme",
-                "/t",
-                "REG_DWORD",
-                "/d",
-                val,
-                "/f",
-            ],
-            timeout_sec=3.5,
-        )
-    return ExecutionResult(ok=True, message=f"Switched OS theme to {mode} mode.", data={"darkMode": ctx.dark_mode_enabled})
+        try:
+            import winreg  # type: ignore
+
+            reg_path = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, reg_path, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as key:
+                try:
+                    current_light, _ = winreg.QueryValueEx(key, "AppsUseLightTheme")
+                    currently_dark = int(current_light) == 0
+                except OSError:
+                    currently_dark = ctx.dark_mode_enabled
+                next_dark = not currently_dark
+                winreg.SetValueEx(key, "AppsUseLightTheme", 0, winreg.REG_DWORD, 0 if next_dark else 1)
+                ctx.dark_mode_enabled = next_dark
+                channel = "winreg"
+        except OSError as exc:
+            return ExecutionResult(
+                ok=False,
+                message=f"Could not toggle Windows dark/light mode: {exc}",
+                error="THEME_UPDATE_FAILED",
+            )
+    else:
+        ctx.dark_mode_enabled = not ctx.dark_mode_enabled
+    mode = "dark" if ctx.dark_mode_enabled else "light"
+    return ExecutionResult(
+        ok=True,
+        message=f"Switched OS theme to {mode} mode.",
+        data={"darkMode": ctx.dark_mode_enabled, "channel": channel},
+    )
 
 
 SPECS_AND_HANDLERS: List[Tuple[CapabilitySpec, Callable[[ExecutionContext, Dict[str, Any]], ExecutionResult]]] = [

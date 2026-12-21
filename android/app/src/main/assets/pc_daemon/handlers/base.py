@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import ast
 import base64
+import contextlib
 import ctypes
 import operator
 import os
@@ -158,6 +159,38 @@ def is_sensitive_path(path_str: str) -> bool:
     return False
 
 
+@contextlib.contextmanager
+def windows_com_scope():
+    """Safely initializes and uninitializes Windows COM on background worker threads.
+
+    Handles S_OK (0) / S_FALSE (1) cleanly and avoids calling CoUninitialize when the
+    thread already uses a different apartment mode (RPC_E_CHANGED_MODE = 0x80010106).
+    Zero-overhead no-op on non-Windows platforms (e.g., Linux CI).
+    """
+    if sys.platform != "win32":
+        yield
+        return
+    should_uninit = False
+    ole32 = None
+    try:
+        ole32 = ctypes.windll.ole32
+        ole32.CoInitializeEx.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        ole32.CoInitializeEx.restype = ctypes.c_long
+        hr = int(ole32.CoInitializeEx(None, 0x0)) & 0xFFFFFFFF  # COINIT_MULTITHREADED
+        if hr in (0x00000000, 0x00000001):  # S_OK or S_FALSE
+            should_uninit = True
+    except Exception:
+        should_uninit = False
+    try:
+        yield
+    finally:
+        if should_uninit and ole32 is not None:
+            try:
+                ole32.CoUninitialize()
+            except Exception:
+                pass
+
+
 class ExecutionContext:
     """
     Injectable runtime environment for all 108 capability handlers.
@@ -171,10 +204,12 @@ class ExecutionContext:
         workspace_root: Optional[Path] = None,
         dry_run_os_effects: bool = False,
         kill_switch: Any = None,
+        uia_engine: Any = None,
     ) -> None:
         self.workspace_root: Path = (workspace_root or Path.home()).resolve()
         self.dry_run_os_effects: bool = dry_run_os_effects
         self.kill_switch = kill_switch
+        self.uia_engine = uia_engine
         self.clipboard_buffer: str = ""
         self.volume_level: int = 50
         self.is_muted: bool = False

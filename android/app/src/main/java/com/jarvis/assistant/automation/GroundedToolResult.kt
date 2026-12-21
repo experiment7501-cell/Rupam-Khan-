@@ -9,6 +9,7 @@ enum class ToolExecutionStatus(val wireValue: String) {
     VERIFIED_SUCCESS("VERIFIED_SUCCESS"),
     FAILED("FAILED"),
     TIMEOUT("TIMEOUT"),
+    PC_OFFLINE("PC_OFFLINE"),
     QUOTA_BLOCKED("QUOTA_BLOCKED"),
     NEEDS_USER_TAP("NEEDS_USER_TAP")
 }
@@ -58,6 +59,7 @@ data class GroundedToolResult(
                 when (status) {
                     ToolExecutionStatus.VERIFIED_SUCCESS -> "Action verified."
                     ToolExecutionStatus.TIMEOUT -> "Action timed out before verification."
+                    ToolExecutionStatus.PC_OFFLINE -> "PC is offline or disconnected right now."
                     ToolExecutionStatus.QUOTA_BLOCKED -> "API quota or rate limit blocked this step."
                     ToolExecutionStatus.NEEDS_USER_TAP -> "Opened target screen; user tap needed to finish."
                     ToolExecutionStatus.FAILED -> errorReason.ifBlank { "Action could not be verified." }
@@ -73,6 +75,7 @@ data class GroundedToolResult(
                 "VERIFIED_SUCCESS", "COMPLETED", "SUCCESS" -> {
                     return if (raw.optBoolean("ok", true)) ToolExecutionStatus.VERIFIED_SUCCESS else ToolExecutionStatus.FAILED
                 }
+                "PC_OFFLINE", "PC_TUNNEL_UNAVAILABLE", "OFFLINE" -> return ToolExecutionStatus.PC_OFFLINE
                 "NEEDS_USER_TAP", "AWAITING_USER_TAP", "AWAITING_CONFIRMATION" -> return ToolExecutionStatus.NEEDS_USER_TAP
                 "QUOTA_BLOCKED", "RATE_LIMITED", "DAILY_QUOTA_EXHAUSTED" -> return ToolExecutionStatus.QUOTA_BLOCKED
                 "TIMEOUT", "AUTOMATION_TIMEOUT", "TIMED_OUT" -> return ToolExecutionStatus.TIMEOUT
@@ -90,6 +93,12 @@ data class GroundedToolResult(
             }.lowercase(Locale.ROOT)
 
             return when {
+                errCombined.contains("pc_offline") ||
+                    errCombined.contains("pc_tunnel_unavailable") ||
+                    errCombined.contains("pc offline") ||
+                    errCombined.contains("tunnel offline") ||
+                    errCombined.contains("tunnel connect nahi hai") ||
+                    errCombined.contains("pc disconnected") -> ToolExecutionStatus.PC_OFFLINE
                 errCombined.contains("quota") ||
                     errCombined.contains("rate limit") ||
                     errCombined.contains("429") ||

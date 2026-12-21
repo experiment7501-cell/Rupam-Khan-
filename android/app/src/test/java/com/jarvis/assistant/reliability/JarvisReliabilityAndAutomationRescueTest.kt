@@ -570,6 +570,29 @@ class JarvisReliabilityAndAutomationRescueTest {
         assertTrue(vaultUi.contains("YouTube app only"))
     }
 
+    @Test
+    fun pcOfflineGroundedContract_tagsHardFactGuardAndMatchesChatRouting() {
+        val offline = GroundedToolResult.wrapToolJsonIfNeeded(
+            "sky_youtube",
+            JSONObject().put("ok", false).put("error", "PC_TUNNEL_UNAVAILABLE").put("message", "PC se tunnel connect nahi hai.")
+        )
+        assertFalse(offline.getBoolean("ok"))
+        assertEquals(ToolExecutionStatus.PC_OFFLINE.wireValue, offline.getString("status"))
+        assertTrue(offline.getBoolean("hardFactGuard"))
+        assertTrue(offline.getString("message").contains(GroundedToolResult.HARD_FACT_GUARD_TAG))
+
+        val explicitOffline = GroundedToolResult.wrapToolJsonIfNeeded(
+            "pc_automation_goal",
+            JSONObject().put("ok", false).put("status", "PC_OFFLINE").put("message", "PC offline.")
+        )
+        assertEquals(ToolExecutionStatus.PC_OFFLINE.wireValue, explicitOffline.getString("status"))
+        assertTrue(explicitOffline.getString("message").contains(GroundedToolResult.HARD_FACT_GUARD_TAG))
+
+        val vm = readSource("android/app/src/main/java/com/jarvis/assistant/ui/JarvisMainViewModel.kt")
+        assertTrue(vm.contains("chat_direct_pc_offline"))
+        assertTrue(vm.contains("isConnectedNow()"))
+    }
+
     private fun readSource(relativeFromRepoRoot: String): String {
         val candidates = listOf(
             File(relativeFromRepoRoot),

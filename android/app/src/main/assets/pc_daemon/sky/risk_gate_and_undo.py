@@ -211,7 +211,7 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def _atomic_replace_with_retry(src: Path, dst: Path, retries: int = 4, backoff_sec: float = 0.03) -> None:
+def _atomic_replace_with_retry(src: Path, dst: Path, retries: int = 4, backoff_sec: float = 0.01) -> None:
     """`os.replace` wrapper resilient to transient Windows `WinError 32` sharing locks."""
     last_exc: Optional[BaseException] = None
     for attempt in range(max(1, retries)):

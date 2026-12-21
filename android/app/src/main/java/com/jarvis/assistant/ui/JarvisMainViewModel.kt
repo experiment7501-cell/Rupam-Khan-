@@ -3365,33 +3365,61 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 )
                 latestChatBriefingIds.set(chatBriefingPayload?.itemIds.orEmpty())
 
-                // Fast-path V5.6 Direct PC Automation & Tier-B Confirmation routing in Chat when tunnel is online
-                if (!hasAnyMedia && zeroTouchTunnelSnapshot.value.isConnected) {
-                    val directPcOutcome = when {
+                // Fast-path V5.6 Direct PC Automation, PC YouTube & Tier-B Confirmation routing in Chat.
+                // Runs EVEN when PC tunnel is offline so PC commands fail fast (<1s) as PC_OFFLINE
+                // without wasting Chat REST quota or showing HTTP 429 Retry banners.
+                if (!hasAnyMedia) {
+                    val pcConnected = zeroTouchTunnelSnapshot.value.isConnected && zeroTouchPcTunnel.isConnectedNow()
+                    val pcYtCmd = com.jarvis.assistant.youtube.YouTubeSmartResolver.parsePcYouTubeCommand(effectivePrompt)
+                    val isDirectPcCmd = PcAutomationOrchestrator.looksLikeDirectPcCommand(effectivePrompt)
+                    val directPcReply: String? = when {
                         ThreeTierPcSafetyGuard.currentPendingConfirmation() != null &&
                             ThreeTierPcSafetyGuard.matchVoiceApprovalToPendingToken(effectivePrompt) != null -> {
-                            PcAutomationOrchestrator.confirmPendingTierBByVoice(
-                                context = appContext,
-                                utterance = effectivePrompt
-                            )
+                            if (!pcConnected) {
+                                zeroTouchPcTunnel.triggerZeroTouchReconnect("chat_tier_b_offline")
+                                "PC abhi offline hai — connect hote hi ye confirm action chal payega."
+                            } else {
+                                val out = PcAutomationOrchestrator.confirmPendingTierBByVoice(
+                                    context = appContext,
+                                    utterance = effectivePrompt
+                                )
+                                out?.summary?.ifBlank {
+                                    if (out.ok) "Done — executed on your PC." else "Could not complete that PC action."
+                                }
+                            }
                         }
-                        PcAutomationOrchestrator.looksLikeDirectPcCommand(effectivePrompt) -> {
-                            PcAutomationOrchestrator.executeGoal(
+                        pcYtCmd != null -> {
+                            val ytRes = com.jarvis.assistant.youtube.YouTubeSmartController.routePcYouTubeCommand(
+                                context = appContext,
+                                cmd = pcYtCmd,
+                                tunnelOverride = zeroTouchPcTunnel
+                            )
+                            ytRes.optString("message").ifBlank {
+                                if (ytRes.optBoolean("ok", false)) "PC par YouTube command chala diya hai."
+                                else "PC abhi offline hai ya command fail ho gaya."
+                            }.removePrefix(com.jarvis.assistant.automation.GroundedToolResult.HARD_FACT_GUARD_TAG).trim()
+                        }
+                        isDirectPcCmd && !pcConnected -> {
+                            zeroTouchPcTunnel.triggerZeroTouchReconnect("chat_direct_pc_offline")
+                            "PC abhi offline ya disconnected hai — auto-reconnect try kar raha hoon. PC on karke phir bolo."
+                        }
+                        isDirectPcCmd -> {
+                            val directPcOutcome = PcAutomationOrchestrator.executeGoal(
                                 context = appContext,
                                 goalText = effectivePrompt,
                                 ownerId = "jarvis_chat_direct"
                             )
+                            directPcOutcome.summary.ifBlank {
+                                if (directPcOutcome.ok) "Done — executed on your PC." else "Could not complete that PC action."
+                            }
                         }
                         else -> null
                     }
-                    if (directPcOutcome != null) {
-                        val replyText = directPcOutcome.summary.ifBlank {
-                            if (directPcOutcome.ok) "Done — executed on your PC." else "Could not complete that PC action."
-                        }
+                    if (directPcReply != null) {
                         val assistantMsg = ChatMessageItem(
                             id = "a_${UUID.randomUUID().toString().take(8)}",
                             role = "assistant",
-                            text = replyText,
+                            text = directPcReply,
                             timestampMs = System.currentTimeMillis(),
                             sessionId = targetSessionId
                         )

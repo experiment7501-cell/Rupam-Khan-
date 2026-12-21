@@ -706,10 +706,12 @@ class ZeroTouchPcTunnel private constructor(
         activeClient = null
     }
 
+    fun isConnectedNow(): Boolean = activeWebSocket != null && handshakeAuthenticated
+
     private suspend fun sendSignedRpc(
         type: String,
         payloadObj: JSONObject,
-        timeoutMs: Long = 15_000L
+        timeoutMs: Long = 8_000L
     ): JSONObject? {
         val creds = currentCredentials() ?: return null
         val ws = activeWebSocket
@@ -766,6 +768,18 @@ class ZeroTouchPcTunnel private constructor(
                 durationMs = 1L
             )
         }
+        if (!isConnectedNow()) {
+            triggerZeroTouchReconnect("execute_step_offline")
+            return PcStepExecutionResult(
+                capabilityId = step.capability.id,
+                codeName = step.capability.codeName,
+                success = false,
+                channelUsed = channelOverride,
+                outputSummary = "",
+                error = "PC_OFFLINE: PC is offline or disconnected — waiting for auto-reconnect.",
+                durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L)
+            )
+        }
         val payload = JSONObject().apply {
             put("method", "tools/call")
             put("capabilityId", step.capability.id)
@@ -773,16 +787,22 @@ class ZeroTouchPcTunnel private constructor(
             put("channel", channelOverride.wireValue)
             put("arguments", step.toArgumentsJson())
         }
-        val response = sendSignedRpc("rpc_request", payload, step.capability.timeoutMs)
+        val effectiveTimeoutMs = step.capability.timeoutMs.coerceAtMost(8_000L)
+        val response = sendSignedRpc("rpc_request", payload, effectiveTimeoutMs)
         val elapsed = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L)
         if (response == null) {
+            val stillConnected = isConnectedNow()
             return PcStepExecutionResult(
                 capabilityId = step.capability.id,
                 codeName = step.capability.codeName,
                 success = false,
                 channelUsed = channelOverride,
                 outputSummary = "",
-                error = "PC tunnel offline or timed out — waiting for auto-reconnect.",
+                error = if (stillConnected) {
+                    "TIMEOUT: PC did not respond within ${effectiveTimeoutMs}ms."
+                } else {
+                    "PC_OFFLINE: PC disconnected during command execution."
+                },
                 durationMs = elapsed
             )
         }
@@ -931,7 +951,7 @@ class ZeroTouchPcTunnel private constructor(
     suspend fun sendSkyRpc(
         method: String,
         args: JSONObject = JSONObject(),
-        timeoutMs: Long = 15_000L
+        timeoutMs: Long = 8_000L
     ): JSONObject? {
         val payload = JSONObject().apply {
             put("method", method)

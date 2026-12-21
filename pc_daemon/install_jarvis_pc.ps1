@@ -305,7 +305,7 @@ if ($Repair -or ($combinedHash -ne $prevHash)) {
 }
 
 # Step E: Run 14-subsystem preflight check
-Push-Location $InstallRoot
+Push-Location $AppDir
 try {
     & $VenvPython -m sky.preflight_check
 } catch {

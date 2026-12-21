@@ -466,8 +466,11 @@ class JarvisV7AuditBatches1To5RegressionTest {
             assertTrue(res.handled)
             assertNotNull(res.createdOrUpdatedRitual)
             assertEquals("evening chill mode", res.createdOrUpdatedRitual!!.phrase)
-            assertTrue(requestedPaths.any { it.contains(":generateContent") })
-            assertTrue(JarvisPipelineDiagnostics.lastTurnSnapshot.value.layer7OnlineExtractionCalls >= 1L)
+            assertFalse(
+                "Layer 7 offline extraction must stay local-only with zero background Gemini HTTP calls",
+                requestedPaths.any { it.contains(":generateContent") }
+            )
+            assertEquals(0L, JarvisPipelineDiagnostics.lastTurnSnapshot.value.layer7OnlineExtractionCalls)
         } finally {
             GeminiModelResolver.clearCacheForTesting()
             runCatching { server.shutdown() }

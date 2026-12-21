@@ -228,22 +228,29 @@ data class PcOrchestrationOutcome(
     val batchExecuted: Boolean = false,
     val totalDurationMs: Long = 0L
 ) {
-    fun toToolResponseJson(): JSONObject = JSONObject().apply {
-        put("ok", ok)
-        put("planId", planId)
-        put("phase", finalPhase.wireValue)
-        put("message", summary)
-        put("blockedBySafety", blockedBySafety)
-        put("blockedByInjectionFirewall", blockedByInjectionFirewall)
-        put("abortedByKillSwitch", abortedByKillSwitch)
-        put("batchExecuted", batchExecuted)
-        put("durationMs", totalDurationMs)
-        pendingConfirmation?.let { pending ->
-            put("awaitingVoiceConfirmation", true)
-            put("confirmationToken", pending.tokenId)
-            put("confirmationPrompt", pending.promptHinglish)
-            put("confirmationExpiresAtMs", pending.expiresAtMs)
+    fun toToolResponseJson(): JSONObject {
+        val raw = JSONObject().apply {
+            put("ok", ok)
+            put("planId", planId)
+            put("phase", finalPhase.wireValue)
+            put("message", summary)
+            put("blockedBySafety", blockedBySafety)
+            put("blockedByInjectionFirewall", blockedByInjectionFirewall)
+            put("abortedByKillSwitch", abortedByKillSwitch)
+            put("batchExecuted", batchExecuted)
+            put("durationMs", totalDurationMs)
+            pendingConfirmation?.let { pending ->
+                put("status", "AWAITING_CONFIRMATION")
+                put("awaitingVoiceConfirmation", true)
+                put("confirmationToken", pending.tokenId)
+                put("confirmationPrompt", pending.promptHinglish)
+                put("confirmationExpiresAtMs", pending.expiresAtMs)
+            }
         }
+        return com.jarvis.assistant.automation.GroundedToolResult.wrapToolJsonIfNeeded(
+            "pc_automation_goal",
+            raw
+        )
     }
 }
 

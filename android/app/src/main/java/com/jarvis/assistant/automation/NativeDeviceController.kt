@@ -725,7 +725,7 @@ class NativeDeviceController(private val appContext: Context) {
 
             if (locateRes.summary.startsWith("tab:", ignoreCase = true) && pass == 0) {
                 a11y.tapAtCoordinates(locateRes.xNormalized, locateRes.yNormalized, true)
-                delay(750L)
+                delay(450L)
                 val retryOutcome = if (isWhatsApp) {
                     a11y.openWhatsAppStatus(targetQuery)
                 } else {
@@ -747,7 +747,7 @@ class NativeDeviceController(private val appContext: Context) {
             }
 
             // Dual verification via Gemini Vision if accessibility viewer-open heuristics didn't confirm
-            delay(500L)
+            delay(300L)
             val verifyB64 = captureFreshShot() ?: return@runBlocking if (tapRes.success) (true to tapRes.message) else null
             val verifyRes = runCatching {
                 planner.analyzeScreenVision(

@@ -512,7 +512,7 @@ object YouTubeSmartController {
                     var verified = false
                     val deadlineMs = System.currentTimeMillis() + 2_200L
                     while (System.currentTimeMillis() < deadlineMs) {
-                        kotlinx.coroutines.delay(350L)
+                        kotlinx.coroutines.delay(200L)
                         val stNow = extractActiveYouTubeState(appCtx)
                         val isWatch = stNow.ok && stNow.isPlaying
                         if (verifyYouTubeSwitchOutcome(
@@ -1185,11 +1185,39 @@ object YouTubeSmartController {
                 }
             }
         }
-        val resp = tunnel.sendSkyRpc(cmd.rpcMethod, args)
-        return resp ?: JSONObject().apply {
-            put("ok", false)
-            put("error", "PC_TUNNEL_UNAVAILABLE")
-            put("message", "PC se tunnel connect nahi hai.")
+        if (!tunnel.isConnectedNow()) {
+            tunnel.triggerZeroTouchReconnect("pc_youtube_offline")
+            return com.jarvis.assistant.automation.GroundedToolResult.wrapToolJsonIfNeeded(
+                "sky_youtube",
+                JSONObject().apply {
+                    put("ok", false)
+                    put("status", "PC_OFFLINE")
+                    put("error", "PC_TUNNEL_UNAVAILABLE")
+                    put("message", "PC abhi offline ya disconnected hai — pehle PC daemon connect karein.")
+                }
+            )
+        }
+        val resp = tunnel.sendSkyRpc(cmd.rpcMethod, args, timeoutMs = 8_000L)
+        return if (resp != null) {
+            com.jarvis.assistant.automation.GroundedToolResult.wrapToolJsonIfNeeded("sky_youtube", resp)
+        } else {
+            val statusStr = if (tunnel.isConnectedNow()) "TIMEOUT" else "PC_OFFLINE"
+            com.jarvis.assistant.automation.GroundedToolResult.wrapToolJsonIfNeeded(
+                "sky_youtube",
+                JSONObject().apply {
+                    put("ok", false)
+                    put("status", statusStr)
+                    put("error", if (statusStr == "TIMEOUT") "TIMEOUT" else "PC_TUNNEL_UNAVAILABLE")
+                    put(
+                        "message",
+                        if (statusStr == "TIMEOUT") {
+                            "PC ne time par response nahi diya."
+                        } else {
+                            "PC se tunnel connect nahi hai."
+                        }
+                    )
+                }
+            )
         }
     }
 }

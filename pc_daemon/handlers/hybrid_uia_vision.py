@@ -23,9 +23,90 @@ from .base import (
 DOMAIN = "HYBRID_UIA_VISION_SKILL"
 
 
+def _find_uia_node_by_label(node: Any, needle_lower: str) -> Any:
+    if node is None:
+        return None
+    name = str(getattr(node, "name", "") or "").strip().lower()
+    if needle_lower and needle_lower in name:
+        return node
+    for child in getattr(node, "children", ()) or ():
+        found = _find_uia_node_by_label(child, needle_lower)
+        if found is not None:
+            return found
+    return None
+
+
+def _flatten_uia_nodes(nodes: Any, out: List[Dict[str, Any]], limit: int = 80) -> None:
+    if not nodes or len(out) >= limit:
+        return
+    for node in nodes:
+        if len(out) >= limit:
+            break
+        if node is None:
+            continue
+        name = str(getattr(node, "name", "") or "").strip()
+        ctrl_type = str(getattr(node, "control_type", "") or "Element")
+        enabled = bool(getattr(node, "enabled", True))
+        if name or ctrl_type:
+            out.append({"controlType": ctrl_type, "name": name[:120], "enabled": enabled})
+        children = getattr(node, "children", ()) or ()
+        if children:
+            _flatten_uia_nodes(children, out, limit)
+
+
+def _find_uia_node_in_list(nodes: Any, needle_lower: str) -> Any:
+    for node in nodes or ():
+        found = _find_uia_node_by_label(node, needle_lower)
+        if found is not None:
+            return found
+    return None
+
+
 def handle_uia_inspect_accessibility_tree(ctx: ExecutionContext, args: Dict[str, Any]) -> ExecutionResult:
     title, flagged = sanitize_untrusted_text(ctx.get_foreground_window_title())
     windows = ctx.list_windows_os()
+    controls: List[Dict[str, Any]] = []
+    uia_engine = getattr(ctx, "uia_engine", None)
+    if uia_engine is not None and not ctx.dry_run_os_effects:
+        try:
+            snap = uia_engine.inspect_window()
+            if not getattr(snap, "ok", True):
+                err_code = str(getattr(snap, "error", "") or "UIA_INSPECT_FAILED")
+                return ExecutionResult(
+                    ok=False,
+                    message=f"Live UIA inspection blocked or failed ({err_code}).",
+                    error=err_code,
+                    blocked_by_safety=bool(getattr(snap, "privacy_blocked", False) or getattr(snap, "elevated_blocked", False)),
+                )
+            _flatten_uia_nodes(getattr(snap, "nodes", ()) or (), controls, limit=80)
+            snap_title = str(getattr(snap, "window_title", "") or "").strip()
+            if snap_title:
+                title, snap_flag = sanitize_untrusted_text(snap_title)
+                flagged = flagged or snap_flag
+            return ExecutionResult(
+                ok=True,
+                message=f"Inspected live UIA tree for '{title}' ({len(controls)} node(s)).",
+                data={
+                    "foregroundWindow": title,
+                    "openWindowCount": len(windows),
+                    "controls": controls,
+                    "injectionFiltered": flagged,
+                    "channel": "UIA_LIVE",
+                },
+            )
+        except Exception as exc:
+            if sys.platform == "win32":
+                return ExecutionResult(
+                    ok=False,
+                    message=f"Live UIA inspection failed: {exc}",
+                    error="UIA_INSPECT_FAILED",
+                )
+    if sys.platform == "win32" and not ctx.dry_run_os_effects:
+        return ExecutionResult(
+            ok=False,
+            message="Windows UIA engine is unavailable for live tree inspection.",
+            error="UIA_UNAVAILABLE",
+        )
     controls = [
         {"controlType": "Window", "name": title, "enabled": True},
         {"controlType": "Pane", "name": "WorkspaceCanvas", "enabled": True},
@@ -33,7 +114,7 @@ def handle_uia_inspect_accessibility_tree(ctx: ExecutionContext, args: Dict[str,
     return ExecutionResult(
         ok=True,
         message=f"Inspected foreground UIA tree for '{title}' ({len(controls)} nodes).",
-        data={"foregroundWindow": title, "openWindowCount": len(windows), "controls": controls, "injectionFiltered": flagged},
+        data={"foregroundWindow": title, "openWindowCount": len(windows), "controls": controls, "injectionFiltered": flagged, "channel": "DRY_RUN"},
     )
 
 
@@ -43,7 +124,54 @@ def handle_uia_click_element_by_name(ctx: ExecutionContext, args: Dict[str, Any]
         return ExecutionResult(ok=False, message="Element label is required.", error="MISSING_LABEL")
     if is_secret_or_otp_context(label):
         return ExecutionResult(ok=False, message="Blocked UIA interaction with security/OTP control.", error="SECRET_CONTROL_BLOCKED", blocked_by_safety=True)
-    return ExecutionResult(ok=True, message=f"Invoked UIA control '{label}'.", data={"label": label, "channel": "UIA_HYBRID"})
+    uia_engine = getattr(ctx, "uia_engine", None)
+    if uia_engine is not None and not ctx.dry_run_os_effects:
+        try:
+            snap = uia_engine.inspect_window()
+            if not getattr(snap, "ok", True):
+                err_code = str(getattr(snap, "error", "") or "UIA_INSPECT_FAILED")
+                return ExecutionResult(
+                    ok=False,
+                    message=f"Could not inspect active window for '{label}' ({err_code}).",
+                    error=err_code,
+                    blocked_by_safety=bool(getattr(snap, "privacy_blocked", False) or getattr(snap, "elevated_blocked", False)),
+                )
+            target_hwnd = int(getattr(snap, "hwnd", 0) or 0)
+            target_node = _find_uia_node_in_list(getattr(snap, "nodes", ()) or (), label.lower())
+            if target_node is None:
+                return ExecutionResult(
+                    ok=False,
+                    message=f"UIA element '{label}' was not found in the active window.",
+                    error="UIA_NOT_FOUND",
+                )
+            res = uia_engine.execute_semantic_action(
+                target_hwnd=target_hwnd,
+                node=target_node,
+                desired_action="invoke",
+            )
+            ok = bool(getattr(res, "ok", False))
+            err = str(getattr(res, "error", "") or "")
+            msg = str(getattr(res, "message", "") or (f"Invoked UIA control '{label}'." if ok else f"Failed to invoke '{label}'."))
+            return ExecutionResult(
+                ok=ok,
+                message=msg,
+                error=err if not ok else "",
+                blocked_by_safety=bool(getattr(res, "privacy_blocked", False)),
+                data={"label": label, "channel": "UIA_LIVE"},
+            )
+        except Exception as exc:
+            return ExecutionResult(
+                ok=False,
+                message=f"UIA click failed for '{label}': {exc}",
+                error="UIA_INVOKE_FAILED",
+            )
+    if sys.platform == "win32" and not ctx.dry_run_os_effects:
+        return ExecutionResult(
+            ok=False,
+            message="Windows UIA engine is unavailable to invoke UI controls.",
+            error="UIA_UNAVAILABLE",
+        )
+    return ExecutionResult(ok=True, message=f"Invoked UIA control '{label}'.", data={"label": label, "channel": "DRY_RUN"})
 
 
 def handle_uia_set_field_value(ctx: ExecutionContext, args: Dict[str, Any]) -> ExecutionResult:

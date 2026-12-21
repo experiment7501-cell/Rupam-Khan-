@@ -773,6 +773,7 @@ class JarvisPcDaemonServer:
         self.privacy_firewall = privacy_firewall or PcPrivacyFirewall()
         self.model_resolver = model_resolver or PcGeminiModelResolver()
         self.uia_engine = uia_engine or WindowsUiaEngine(firewall=self.privacy_firewall)
+        self.exec_ctx.uia_engine = self.uia_engine
         state_file = Path(self.exec_ctx.workspace_root or os.getcwd()) / ".jarvis_one_soul_state.json"
         self.continuity_engine = continuity_engine or PcContinuityEngine(
             state_path=state_file,

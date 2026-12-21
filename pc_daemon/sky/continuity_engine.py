@@ -238,7 +238,7 @@ def _atomic_write_json(path: Path, payload: Any, retries: int = 5) -> bool:
             if attempt + 1 >= retries:
                 LOGGER.warning("Atomic write failed after %d retries (%s): %s", retries, path, exc)
                 return False
-            time.sleep(0.02 * (attempt + 1))
+            time.sleep(0.01 * (attempt + 1))
         except Exception as exc:
             if tmp_path and os.path.exists(tmp_path):
                 try:

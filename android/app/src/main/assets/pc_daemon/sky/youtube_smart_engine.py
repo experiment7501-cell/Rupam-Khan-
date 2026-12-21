@@ -854,20 +854,37 @@ class YouTubeSmartEngine:
         explicit_intent: Optional[str] = None,
         reuse_tab: bool = True,
     ) -> Dict[str, Any]:
-        try:
-            target = await asyncio.wait_for(
-                asyncio.to_thread(
-                    self.resolve_query,
-                    query_or_url,
-                    start_timestamp_sec=start_timestamp_sec,
-                    explicit_intent=explicit_intent,
-                ),
-                timeout=self.resolve_timeout_sec,
+        raw_q = (query_or_url or "").strip()
+        is_direct_url = raw_q.startswith(("http://", "https://")) or "youtube.com/" in raw_q or "youtu.be/" in raw_q
+        skip_scrape = isinstance(self.resolver, UrllibYouTubeResolverBackend) and not is_direct_url and bool(raw_q)
+        if skip_scrape:
+            search_url = f"https://www.youtube.com/results?search_query={urllib.parse.quote_plus(raw_q)}"
+            target = ResolvedYouTubeTarget(
+                ok=True,
+                video_id="",
+                watch_url=search_url,
+                title=raw_q,
+                intent_mode=explicit_intent or "search_fast",
+                playlist_id="",
+                start_timestamp_sec=int(start_timestamp_sec or 0),
+                playlist_hijacks_rejected=0,
+                resolver_source="fast_search_launch",
             )
-        except asyncio.TimeoutError:
-            return {"ok": False, "error": "RESOLVE_TIMEOUT", "message": "YouTube resolution timed out."}
-        if not target.ok:
-            return target.to_dict() | {"message": f"Could not resolve YouTube video ({target.error})."}
+        else:
+            try:
+                target = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        self.resolve_query,
+                        query_or_url,
+                        start_timestamp_sec=start_timestamp_sec,
+                        explicit_intent=explicit_intent,
+                    ),
+                    timeout=self.resolve_timeout_sec,
+                )
+            except asyncio.TimeoutError:
+                return {"ok": False, "error": "RESOLVE_TIMEOUT", "message": "YouTube resolution timed out."}
+            if not target.ok:
+                return target.to_dict() | {"message": f"Could not resolve YouTube video ({target.error})."}
 
         chosen_browser = self.select_target_browser(browser)
         # Prefer CDP tab reuse if available
