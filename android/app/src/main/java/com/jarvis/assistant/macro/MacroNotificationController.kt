@@ -109,7 +109,6 @@ class MacroNotificationController(private val appContext: Context) {
             )
 
             val builder = NotificationCompat.Builder(appContext, PROGRESS_CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.ic_media_play)
                 .setContentTitle(title)
                 .setContentText(body)
                 .setContentIntent(openPi)
@@ -137,7 +136,10 @@ class MacroNotificationController(private val appContext: Context) {
                 builder.setProgress(0, 0, true)
             }
 
-            nm.notify(PROGRESS_NOTIFICATION_ID, builder.build())
+            nm.notify(
+                PROGRESS_NOTIFICATION_ID,
+                com.jarvis.assistant.ui.JarvisNotificationBranding.apply(appContext, builder).build()
+            )
         }
     }
 
@@ -201,7 +203,6 @@ class MacroNotificationController(private val appContext: Context) {
             }
 
             val builder = NotificationCompat.Builder(appContext, CONFIRM_CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.ic_dialog_alert)
                 .setContentTitle(title)
                 .setContentText(summaryLine)
                 .setSubText("Tap to edit draft")
@@ -215,7 +216,10 @@ class MacroNotificationController(private val appContext: Context) {
                 .addAction(android.R.drawable.ic_media_next, "Skip", skipPi)
                 .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel All", cancelPi)
 
-            nm.notify(CONFIRMATION_NOTIFICATION_ID, builder.build())
+            nm.notify(
+                CONFIRMATION_NOTIFICATION_ID,
+                com.jarvis.assistant.ui.JarvisNotificationBranding.apply(appContext, builder).build()
+            )
         }
     }
 

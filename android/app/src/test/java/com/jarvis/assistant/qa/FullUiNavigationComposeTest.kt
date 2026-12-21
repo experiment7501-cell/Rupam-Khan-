@@ -87,6 +87,7 @@ class FullUiNavigationComposeTest {
         JarvisVaultDatabase.getInstance(appCtx).clearAllVaultData()
         JarvisAutonomousDatabase.getInstance(appCtx).clearAllData()
         JarvisNotificationListenerService.clearAllCaches()
+        com.jarvis.assistant.ui.onboarding.FirstInstallWelcomeGate.markWelcomeSeen(appCtx)
     }
 
     private fun viewModel(): JarvisMainViewModel =

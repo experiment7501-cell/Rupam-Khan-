@@ -144,7 +144,6 @@ object ReminderNotificationHelper {
 
         val titlePrefix = if (reminder.priority == ReminderPriority.URGENT) "Urgent · " else ""
         val builder = NotificationCompat.Builder(appCtx, channelId)
-            .setSmallIcon(android.R.drawable.ic_popup_reminder)
             .setContentTitle("$titlePrefix${reminder.title}")
             .setContentText(bodyText)
             .setStyle(NotificationCompat.BigTextStyle().bigText(bodyText))
@@ -179,8 +178,10 @@ object ReminderNotificationHelper {
         }
 
         try {
-            NotificationManagerCompat.from(appCtx)
-                .notify(notificationIdForReminder(reminder.id, isLeadAlert = false), builder.build())
+            NotificationManagerCompat.from(appCtx).notify(
+                notificationIdForReminder(reminder.id, isLeadAlert = false),
+                com.jarvis.assistant.ui.JarvisNotificationBranding.apply(appCtx, builder).build()
+            )
         } catch (se: SecurityException) {
             Log.w(TAG, "POST_NOTIFICATIONS denied while posting reminder ${reminder.id}: ${se.message}")
         }
@@ -201,8 +202,7 @@ object ReminderNotificationHelper {
         val body = "Coming up in $mins min$dueText" +
             if (reminder.notes.isNotBlank()) " · ${reminder.notes.trim()}" else ""
 
-        val notification = NotificationCompat.Builder(appCtx, CHANNEL_LEAD)
-            .setSmallIcon(android.R.drawable.ic_popup_reminder)
+        val leadBuilder = NotificationCompat.Builder(appCtx, CHANNEL_LEAD)
             .setContentTitle("Upcoming: ${reminder.title}")
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -211,7 +211,7 @@ object ReminderNotificationHelper {
             .setSilent(true)
             .setAutoCancel(true)
             .setContentIntent(buildOpenRemindersIntent(appCtx, reminder.id))
-            .build()
+        val notification = com.jarvis.assistant.ui.JarvisNotificationBranding.apply(appCtx, leadBuilder).build()
 
         try {
             NotificationManagerCompat.from(appCtx)
@@ -239,8 +239,7 @@ object ReminderNotificationHelper {
             missedTitles.take(4).joinToString(" · ")
         }
 
-        val notification = NotificationCompat.Builder(appCtx, CHANNEL_MISSED)
-            .setSmallIcon(android.R.drawable.ic_popup_reminder)
+        val missedBuilder = NotificationCompat.Builder(appCtx, CHANNEL_MISSED)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -248,7 +247,7 @@ object ReminderNotificationHelper {
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setAutoCancel(true)
             .setContentIntent(buildOpenRemindersIntent(appCtx, "missed_summary"))
-            .build()
+        val notification = com.jarvis.assistant.ui.JarvisNotificationBranding.apply(appCtx, missedBuilder).build()
 
         try {
             NotificationManagerCompat.from(appCtx).notify(MISSED_SUMMARY_NOTIFICATION_ID, notification)
@@ -261,8 +260,7 @@ object ReminderNotificationHelper {
         val appCtx = context.applicationContext
         ensureChannels(appCtx)
         val cleanTitle = reminderTitle.trim().ifEmpty { "Scheduled reminder" }
-        return NotificationCompat.Builder(appCtx, CHANNEL_PLAYBACK_FGS)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+        val playbackBuilder = NotificationCompat.Builder(appCtx, CHANNEL_PLAYBACK_FGS)
             .setContentTitle("JARVIS is announcing your reminder")
             .setContentText(cleanTitle)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -270,7 +268,7 @@ object ReminderNotificationHelper {
             .setOngoing(true)
             .setSilent(true)
             .setContentIntent(buildOpenRemindersIntent(appCtx, "playback"))
-            .build()
+        return com.jarvis.assistant.ui.JarvisNotificationBranding.apply(appCtx, playbackBuilder).build()
     }
 
     fun cancelReminderNotification(context: Context, reminderId: String) {

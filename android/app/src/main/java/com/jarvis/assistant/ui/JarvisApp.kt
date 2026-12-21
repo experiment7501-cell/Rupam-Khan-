@@ -1,9 +1,11 @@
 package com.jarvis.assistant.ui
 
 import android.app.Activity
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -54,6 +56,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -88,6 +93,8 @@ import com.jarvis.assistant.ui.sheets.RemindersSheet
 import com.jarvis.assistant.ui.sheets.SecuritySentinelSheet
 import com.jarvis.assistant.ui.sheets.SettingsSheet
 import com.jarvis.assistant.ui.sheets.UndoDeleteSessionBanner
+import com.jarvis.assistant.ui.onboarding.FirstInstallWelcomeOverlay
+import com.jarvis.assistant.ui.onboarding.WelcomeGateState
 import com.jarvis.assistant.studio.ExecutiveStudioController
 import com.jarvis.assistant.ui.theme.ClayTone
 import com.jarvis.assistant.ui.theme.HapticStyle
@@ -182,6 +189,9 @@ fun JarvisApp(
     val silentHoldState by viewModel.silentHoldState.collectAsStateWithLifecycle()
     val proactiveFollowUpState by viewModel.proactiveFollowUpState.collectAsStateWithLifecycle()
     val latestStudioCard by ExecutiveStudioController.latestCard.collectAsStateWithLifecycle()
+    val welcomeGateState by viewModel.welcomeGateState.collectAsStateWithLifecycle()
+    val settingsFocusTarget by viewModel.settingsFocusTarget.collectAsStateWithLifecycle()
+    val manualQuickGuideOpen by viewModel.manualQuickGuideOpen.collectAsStateWithLifecycle()
 
     // Single synchronized cold-launch 4-beat boot choreography + studio sound + haptics
     val bootIntroPhase = rememberBootIntroPhase()
@@ -297,13 +307,34 @@ fun JarvisApp(
         }
 
         val isPagerWorkspace = selectedTab == MainTab.HOME || selectedTab == MainTab.CHAT
+        val showWelcomeOverlay = manualQuickGuideOpen || welcomeGateState == WelcomeGateState.SHOW
+        val supportsRuntimeBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        val targetBlurDp = if (showWelcomeOverlay && supportsRuntimeBlur) 14.dp else 0.dp
+        val blurDp by animateDpAsState(
+            targetValue = targetBlurDp,
+            animationSpec = tween(durationMillis = 260),
+            label = "welcomeBackdropBlur"
+        )
+        val backdropBlurModifier = if (supportsRuntimeBlur && blurDp > 0.dp) {
+            Modifier.blur(radius = blurDp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+        } else {
+            Modifier
+        }
 
+        Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds()
+                .then(backdropBlurModifier)
+        ) {
         ModalNavigationDrawer(
             drawerState = drawerState,
             gesturesEnabled = isPagerWorkspace &&
                 (pagerState.currentPage == 0 || drawerState.isOpen) &&
                 activeSheet == ActiveModalSheet.NONE &&
-                !showChatCameraOverlay,
+                !showChatCameraOverlay &&
+                !showWelcomeOverlay,
             scrimColor = if (palette.isDark) Color(0xA6080605) else Color(0x5A342618),
             drawerContent = {
                 ModalDrawerSheet(
@@ -849,7 +880,10 @@ fun JarvisApp(
                             onCopyDiagnostics = {
                                 viewModel.showToast("Redacted diagnostics copied.")
                                 viewModel.buildRedactedDiagnosticsReport()
-                            }
+                            },
+                            focusTarget = settingsFocusTarget,
+                            onFocusTargetConsumed = viewModel::consumeSettingsFocusTarget,
+                            onOpenQuickGuide = viewModel::openQuickGuideFromAbout
                         )
 
                         ActiveModalSheet.CONTACTS -> ContactsSheet(
@@ -1067,6 +1101,22 @@ fun JarvisApp(
                     }
                 )
             }
+        }
+        }
+        }
+
+        AnimatedVisibility(
+            visible = showWelcomeOverlay,
+            enter = fadeIn(animationSpec = tween(220)),
+            exit = fadeOut(animationSpec = tween(220))
+        ) {
+            FirstInstallWelcomeOverlay(
+                isManualQuickGuide = manualQuickGuideOpen && welcomeGateState != WelcomeGateState.SHOW,
+                useDeepFallbackScrim = !supportsRuntimeBlur,
+                onExploreApp = viewModel::completeWelcomeExploreApp,
+                onAddKey = viewModel::completeWelcomeAddKey,
+                onCloseManual = viewModel::closeQuickGuide
+            )
         }
         }
     }

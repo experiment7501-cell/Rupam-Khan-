@@ -82,6 +82,9 @@ object JarvisFreshStartWiper {
                     appCtx.getSharedPreferences(prefName, Context.MODE_PRIVATE).edit().clear().commit()
                 }
             }
+            runCatching {
+                com.jarvis.assistant.ui.onboarding.FirstInstallWelcomeGate.clearWelcomeSeenPref(appCtx)
+            }
 
             // 4. Reset personalization config AND saved Gemini API key + PC pairing credentials
             configRepo.resetForFreshDay0Sync()

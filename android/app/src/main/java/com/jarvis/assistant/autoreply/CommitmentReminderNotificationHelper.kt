@@ -68,8 +68,7 @@ object CommitmentReminderNotificationHelper {
     fun buildFgsNotification(context: Context, subtitle: String = "Speaking follow-up reminder..."): Notification {
         val appCtx = context.applicationContext
         ensureChannels(appCtx)
-        return NotificationCompat.Builder(appCtx, CHANNEL_COMMITMENT_FGS)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+        val builder = NotificationCompat.Builder(appCtx, CHANNEL_COMMITMENT_FGS)
             .setContentTitle("J.A.R.V.I.S. Follow-Up Reminder")
             .setContentText(subtitle)
             .setOngoing(true)
@@ -77,7 +76,7 @@ object CommitmentReminderNotificationHelper {
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setContentIntent(buildOpenMsgsPendingIntent(appCtx, "fgs"))
-            .build()
+        return com.jarvis.assistant.ui.JarvisNotificationBranding.apply(appCtx, builder).build()
     }
 
     @SuppressLint("MissingPermission")
@@ -103,11 +102,12 @@ object CommitmentReminderNotificationHelper {
             }
         }
 
-        val publicFallback = NotificationCompat.Builder(appCtx, CHANNEL_COMMITMENT_REMINDERS)
-            .setSmallIcon(android.R.drawable.ic_popup_reminder)
+        val publicFallbackBuilder = NotificationCompat.Builder(appCtx, CHANNEL_COMMITMENT_REMINDERS)
             .setContentTitle("J.A.R.V.I.S. Follow-Up Reminder")
             .setContentText("You have a pending follow-up reminder ready.")
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+        val publicFallback = com.jarvis.assistant.ui.JarvisNotificationBranding
+            .apply(appCtx, publicFallbackBuilder)
             .build()
 
         val openMsgsPi = buildOpenMsgsPendingIntent(appCtx, followUp.id)
@@ -128,7 +128,6 @@ object CommitmentReminderNotificationHelper {
         )
 
         val builder = NotificationCompat.Builder(appCtx, CHANNEL_COMMITMENT_REMINDERS)
-            .setSmallIcon(android.R.drawable.ic_popup_reminder)
             .setContentTitle(if (redactLockscreen) "J.A.R.V.I.S. Follow-Up Reminder" else title)
             .setContentText(if (redactLockscreen) "Unlock to view details or tap Open Msgs." else body)
             .setStyle(
@@ -148,7 +147,10 @@ object CommitmentReminderNotificationHelper {
             .addAction(android.R.drawable.ic_menu_recent_history, "Snooze 30m", snooze30Pi)
 
         return runCatching {
-            NotificationManagerCompat.from(appCtx).notify(notificationIdFor(followUp.id), builder.build())
+            NotificationManagerCompat.from(appCtx).notify(
+                notificationIdFor(followUp.id),
+                com.jarvis.assistant.ui.JarvisNotificationBranding.apply(appCtx, builder).build()
+            )
             true
         }.getOrDefault(false)
     }
@@ -175,8 +177,7 @@ object CommitmentReminderNotificationHelper {
             }
         }
 
-        val notif = NotificationCompat.Builder(appCtx, CHANNEL_COMMITMENT_REMINDERS)
-            .setSmallIcon(android.R.drawable.ic_popup_reminder)
+        val notifBuilder = NotificationCompat.Builder(appCtx, CHANNEL_COMMITMENT_REMINDERS)
             .setContentTitle("$count Pending Follow-Up Reminders")
             .setContentText(summaryLines)
             .setStyle(NotificationCompat.BigTextStyle().bigText(summaryLines))
@@ -191,7 +192,7 @@ object CommitmentReminderNotificationHelper {
                 "Open Msgs",
                 buildOpenMsgsPendingIntent(appCtx, "catchup_btn")
             )
-            .build()
+        val notif = com.jarvis.assistant.ui.JarvisNotificationBranding.apply(appCtx, notifBuilder).build()
 
         return runCatching {
             NotificationManagerCompat.from(appCtx).notify(notificationIdFor("consolidated_catchup"), notif)

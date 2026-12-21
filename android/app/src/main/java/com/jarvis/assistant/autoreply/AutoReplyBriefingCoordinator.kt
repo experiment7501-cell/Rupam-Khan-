@@ -238,7 +238,6 @@ object AutoReplyBriefingCoordinator {
             val publicText: String
 
             val builder = NotificationCompat.Builder(appCtx, ACTIVITY_SUMMARY_CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.ic_dialog_info)
                 .setCategory(NotificationCompat.CATEGORY_STATUS)
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .setSilent(true)
@@ -293,18 +292,22 @@ object AutoReplyBriefingCoordinator {
             }
 
             // Lockscreen-safe public version hides actual reply text on locked devices
-            val publicNotif: Notification = NotificationCompat.Builder(appCtx, ACTIVITY_SUMMARY_CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.ic_dialog_info)
+            val publicBuilder = NotificationCompat.Builder(appCtx, ACTIVITY_SUMMARY_CHANNEL_ID)
                 .setContentTitle(title)
                 .setContentText(publicText)
                 .setSilent(true)
+            val publicNotif: Notification = com.jarvis.assistant.ui.JarvisNotificationBranding
+                .apply(appCtx, publicBuilder)
                 .build()
 
             builder
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setPublicVersion(publicNotif)
 
-            nm.notify(ACTIVITY_SUMMARY_NOTIFICATION_ID, builder.build())
+            nm.notify(
+                ACTIVITY_SUMMARY_NOTIFICATION_ID,
+                com.jarvis.assistant.ui.JarvisNotificationBranding.apply(appCtx, builder).build()
+            )
         }
     }
 

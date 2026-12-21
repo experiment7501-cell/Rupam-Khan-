@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Full circular layered dark-teal clay crest -->
+    <path android:pathData="M54,4 A50,50 0 1,0 54,104 A50,50 0 1,0 54,4 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="16"
+                android:startY="16"
+                android:endX="92"
+                android:endY="92"
+                android:type="linear">
+                <item android:color="#FF21706B" android:offset="0.0" />
+                <item android:color="#FF185A56" android:offset="0.55" />
+                <item android:color="#FF0F3D3A" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle outer rim highlight -->
+    <path
+        android:pathData="M54,4.8 A49.2,49.2 0 1,0 54,103.2 A49.2,49.2 0 1,0 54,4.8 Z"
+        android:strokeColor="#33FFFFFF"
+        android:strokeWidth="1.2" />
+
+    <!-- Warm gold-copper inner ring -->
+    <path
+        android:pathData="M54,17 A37,37 0 1,0 54,91 A37,37 0 1,0 54,17 Z"
+        android:strokeWidth="4.8">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:startX="22"
+                android:startY="22"
+                android:endX="86"
+                android:endY="86"
+                android:type="linear">
+                <item android:color="#FFE8A464" android:offset="0.0" />
+                <item android:color="#FFC86F43" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Soft top-left bevel arc highlight -->
+    <path
+        android:pathData="M22.8,36.0 A36,36 0 0,1 85.2,36.0"
+        android:strokeColor="#38FFFFFF"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round" />
+
+    <!-- Canonical geometric white J monogram -->
+    <path
+        android:pathData="M60,34 L60,62 C60,76 40,77 40,62"
+        android:strokeColor="#FFFAF7F2"
+        android:strokeWidth="9.0"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- Warm neural spark arc & dot -->
+    <path
+        android:pathData="M47,34 C54,29 64,30 71,36"
+        android:strokeColor="#FFF6C68D"
+        android:strokeWidth="4.5"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M72,32.8 A4.2,4.2 0 1,0 72,41.2 A4.2,4.2 0 1,0 72,32.8 Z"
+        android:fillColor="#FFFFFFFF" />
+</vector>

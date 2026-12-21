@@ -180,10 +180,9 @@ class JarvisLiveForegroundService : Service() {
         }
         val stopPending = PendingIntent.getService(this, 102, stopIntent, immutableFlag)
 
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("J.A.R.V.I.S. Live Voice Active")
             .setContentText(if (muted) "Microphone muted · Tap to resume" else statusText)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_CALL)
@@ -198,7 +197,7 @@ class JarvisLiveForegroundService : Service() {
                 "End Live",
                 stopPending
             )
-            .build()
+        return com.jarvis.assistant.ui.JarvisNotificationBranding.apply(this, builder).build()
     }
 
     private fun ensureChannel() {

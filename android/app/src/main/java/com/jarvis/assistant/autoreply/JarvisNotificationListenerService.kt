@@ -4031,7 +4031,6 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 val bodyText = "\"${draft.messageText.take(90)}\"\nDraft: ${draft.generatedReply}"
 
                 val builder = NotificationCompat.Builder(context, DRAFT_ALERT_CHANNEL_ID)
-                    .setSmallIcon(android.R.drawable.ic_dialog_email)
                     .setContentTitle("Approve Reply · ${draft.appLabel} (${draft.senderName})$riskBadge")
                     .setContentText(draft.generatedReply)
                     .setStyle(NotificationCompat.BigTextStyle().bigText(bodyText))
@@ -4040,7 +4039,10 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                     .addAction(android.R.drawable.ic_menu_send, "Approve & Send", approvePi)
                     .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Dismiss", dismissPi)
 
-                nm.notify(notifId, builder.build())
+                nm.notify(
+                    notifId,
+                    com.jarvis.assistant.ui.JarvisNotificationBranding.apply(context, builder).build()
+                )
             }
         }
 

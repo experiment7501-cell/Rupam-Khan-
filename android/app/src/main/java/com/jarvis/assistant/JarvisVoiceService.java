@@ -973,17 +973,16 @@ public class JarvisVoiceService extends Service {
         listenNowIntent.setAction(ACTION_LISTEN_NOW);
         PendingIntent pendingListenNow = PendingIntent.getService(this, 1, listenNowIntent, flags);
 
-        return new NotificationCompat.Builder(this, CHANNEL_ID)
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("JARVIS — Live Voice Call Active")
             .setContentText(contentText)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(pendingOpen)
             .setOngoing(true)
             .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .addAction(android.R.drawable.ic_btn_speak_now, "Speak Now", pendingListenNow)
-            .build();
+            .addAction(android.R.drawable.ic_btn_speak_now, "Speak Now", pendingListenNow);
+        return com.jarvis.assistant.ui.JarvisNotificationBranding.apply(this, builder).build();
     }
 }

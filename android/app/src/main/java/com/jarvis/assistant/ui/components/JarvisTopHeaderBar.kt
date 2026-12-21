@@ -57,7 +57,6 @@ import com.jarvis.assistant.ui.theme.BricolageFontFamily
 import com.jarvis.assistant.ui.theme.ClayButtonContainer
 import com.jarvis.assistant.ui.theme.ClayTone
 import com.jarvis.assistant.ui.theme.IconReminderBellVector
-import com.jarvis.assistant.ui.theme.JarvisBrandBadge
 import com.jarvis.assistant.ui.theme.JarvisTheme
 import com.jarvis.assistant.ui.theme.clayIconTile
 import com.jarvis.assistant.ui.theme.clayInset
@@ -147,7 +146,7 @@ fun JarvisTopHeaderBar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(if (narrow) 8.dp else 10.dp)
                 ) {
-                    JarvisBrandBadge(size = brandBadgeSize, cornerRadius = 11.dp)
+                    JarvisBrandCrest(size = brandBadgeSize, showOuterBezel = false)
                     Text(
                         text = companionName.trim().ifBlank { "JARVIS" }.uppercase(),
                         style = MaterialTheme.typography.titleMedium.copy(

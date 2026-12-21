@@ -281,7 +281,6 @@ object UrgencyClassifier {
 
             val notifId = 91_400 + ((cleanSender.hashCode() and 0x7FF))
             val builder = NotificationCompat.Builder(context, EMERGENCY_CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.ic_dialog_alert)
                 .setContentTitle("EMERGENCY · $cleanApp ($cleanSender)")
                 .setContentText(snippet)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(snippet))
@@ -291,7 +290,10 @@ object UrgencyClassifier {
                 .setAutoCancel(true)
                 .setContentIntent(openIntent)
 
-            nm.notify(notifId, builder.build())
+            nm.notify(
+                notifId,
+                com.jarvis.assistant.ui.JarvisNotificationBranding.apply(context, builder).build()
+            )
         }
     }
 }

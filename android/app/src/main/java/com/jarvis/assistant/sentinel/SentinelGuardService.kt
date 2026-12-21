@@ -240,14 +240,13 @@ class SentinelGuardService : Service(), SensorEventListener {
                 "Smart Guards armed (${snap.enabledModes.size} active · target ${snap.chargerTargetPercent}%)"
             else -> "Smart Phone Guards standing by"
         }
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("JARVIS Smart Guards")
             .setContentText(contentText)
             .setOngoing(snap.lifecycleState == SentinelLifecycleState.ARMED)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(pi)
-            .build()
+        return com.jarvis.assistant.ui.JarvisNotificationBranding.apply(this, builder).build()
     }
 
     private fun registerSafeSystemReceivers() {

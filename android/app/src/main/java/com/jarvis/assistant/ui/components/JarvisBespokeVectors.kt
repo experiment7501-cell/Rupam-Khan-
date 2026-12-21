@@ -170,95 +170,131 @@ val QrPadlockScannerVector: ImageVector by lazy {
 }
 
 /**
- * Bespoke layered `#185A56` dark-teal clay crest with warm terracotta-gold inner ring
- * and crisp geometric white `J` + neural spark arc monogram for the Settings ABOUT card.
+ * Single canonical layered `#185A56` dark-teal clay crest with warm gold-copper inner ring
+ * and exact geometric white `J` + neural spark arc & dot monogram.
+ * Shared 1:1 across Settings ABOUT, Top Header Bar, and First-Install Welcome Note.
  */
+@Composable
+fun JarvisBrandCrest(
+    size: Dp = 44.dp,
+    showOuterBezel: Boolean = true,
+    modifier: Modifier = Modifier
+) {
+    val outerShape = if (showOuterBezel) RoundedCornerShape(size * 0.28f) else CircleShape
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(outerShape)
+            .then(
+                if (showOuterBezel) {
+                    Modifier
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(Color(0xFF1F2B2C), Color(0xFF141C1D))
+                            )
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = Color(0x30FFFFFF),
+                            shape = outerShape
+                        )
+                } else {
+                    Modifier
+                }
+            )
+            .semantics { contentDescription = "JARVIS Official Crest" },
+        contentAlignment = Alignment.Center
+    ) {
+        val crestSize = if (showOuterBezel) size * 0.80f else size
+        Box(
+            modifier = Modifier
+                .size(crestSize)
+                .clip(CircleShape)
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(Color(0xFF21706B), Color(0xFF185A56), Color(0xFF0F3D3A))
+                    )
+                )
+                .border(
+                    width = 1.dp,
+                    color = Color(0x33FFFFFF),
+                    shape = CircleShape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.size(crestSize)) {
+                val w = this.size.width
+                val h = this.size.height
+                val cx = w / 2f
+                val cy = h / 2f
+                // Warm gold-copper inner ring
+                drawCircle(
+                    brush = Brush.linearGradient(
+                        colors = listOf(Color(0xFFE8A464), Color(0xFFC86F43))
+                    ),
+                    radius = w * 0.37f,
+                    center = Offset(cx, cy),
+                    style = Stroke(width = w * 0.048f)
+                )
+                // Soft top-left bevel highlight inside crest
+                drawArc(
+                    color = Color(0x38FFFFFF),
+                    startAngle = 210f,
+                    sweepAngle = 120f,
+                    useCenter = false,
+                    topLeft = Offset(w * 0.14f, h * 0.14f),
+                    size = Size(w * 0.72f, h * 0.72f),
+                    style = Stroke(width = w * 0.025f, cap = StrokeCap.Round)
+                )
+                // Crisp canonical geometric white "J" monogram
+                val jPath = Path().apply {
+                    moveTo(w * 0.56f, h * 0.30f)
+                    lineTo(w * 0.56f, h * 0.58f)
+                    cubicTo(
+                        w * 0.56f, h * 0.72f,
+                        w * 0.36f, h * 0.73f,
+                        w * 0.36f, h * 0.58f
+                    )
+                }
+                drawPath(
+                    path = jPath,
+                    color = Color(0xFFFAF7F2),
+                    style = Stroke(width = w * 0.09f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+                // Warm neural spark arc & dot at top-right of J
+                val sparkArc = Path().apply {
+                    moveTo(w * 0.43f, h * 0.30f)
+                    cubicTo(w * 0.50f, h * 0.25f, w * 0.60f, h * 0.26f, w * 0.67f, h * 0.32f)
+                }
+                drawPath(
+                    path = sparkArc,
+                    color = Color(0xFFF6C68D),
+                    style = Stroke(width = w * 0.045f, cap = StrokeCap.Round)
+                )
+                drawCircle(
+                    color = Color.White,
+                    radius = w * 0.042f,
+                    center = Offset(w * 0.68f, h * 0.33f)
+                )
+                // Subtle bottom clay rim shadow
+                drawRoundRect(
+                    color = Color(0x18000000),
+                    topLeft = Offset(0f, 0f),
+                    size = this.size,
+                    cornerRadius = CornerRadius(w / 2f, h / 2f),
+                    style = Stroke(width = w * 0.02f)
+                )
+            }
+        }
+    }
+}
+
 @Composable
 fun JarvisOfficialAboutCrest(
     size: Dp = 44.dp,
     modifier: Modifier = Modifier
 ) {
-    Box(
-        modifier = modifier
-            .size(size)
-            .clip(CircleShape)
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(Color(0xFF21706B), Color(0xFF185A56), Color(0xFF0F3D3A))
-                )
-            )
-            .border(
-                width = 1.dp,
-                color = Color(0x33FFFFFF),
-                shape = CircleShape
-            )
-            .semantics { contentDescription = "JARVIS Official Crest" },
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(modifier = Modifier.size(size)) {
-            val w = this.size.width
-            val h = this.size.height
-            val cx = w / 2f
-            val cy = h / 2f
-            // Warm terracotta-gold inner ring
-            drawCircle(
-                brush = Brush.linearGradient(
-                    colors = listOf(Color(0xFFE8A464), Color(0xFFC86F43))
-                ),
-                radius = w * 0.37f,
-                center = Offset(cx, cy),
-                style = Stroke(width = w * 0.048f)
-            )
-            // Soft bottom bevel highlight inside crest
-            drawArc(
-                color = Color(0x38FFFFFF),
-                startAngle = 210f,
-                sweepAngle = 120f,
-                useCenter = false,
-                topLeft = Offset(w * 0.14f, h * 0.14f),
-                size = Size(w * 0.72f, h * 0.72f),
-                style = Stroke(width = w * 0.025f, cap = StrokeCap.Round)
-            )
-            // Crisp geometric white "J" monogram
-            val jPath = Path().apply {
-                moveTo(w * 0.56f, h * 0.30f)
-                lineTo(w * 0.56f, h * 0.58f)
-                cubicTo(
-                    w * 0.56f, h * 0.72f,
-                    w * 0.36f, h * 0.73f,
-                    w * 0.36f, h * 0.58f
-                )
-            }
-            drawPath(
-                path = jPath,
-                color = Color.White,
-                style = Stroke(width = w * 0.09f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-            )
-            // Neural spark arc & dot at top-right of J
-            val sparkArc = Path().apply {
-                moveTo(w * 0.43f, h * 0.30f)
-                cubicTo(w * 0.50f, h * 0.25f, w * 0.60f, h * 0.26f, w * 0.67f, h * 0.32f)
-            }
-            drawPath(
-                path = sparkArc,
-                color = Color(0xFFF6C68D),
-                style = Stroke(width = w * 0.045f, cap = StrokeCap.Round)
-            )
-            drawCircle(
-                color = Color.White,
-                radius = w * 0.042f,
-                center = Offset(w * 0.68f, h * 0.33f)
-            )
-            // Subtle bottom clay rim shadow
-            drawRoundRect(
-                color = Color(0x18000000),
-                topLeft = Offset(0f, 0f),
-                size = this.size,
-                cornerRadius = CornerRadius(w / 2f, h / 2f),
-                style = Stroke(width = w * 0.02f)
-            )
-        }
-    }
+    JarvisBrandCrest(size = size, showOuterBezel = false, modifier = modifier)
 }
 
 /**

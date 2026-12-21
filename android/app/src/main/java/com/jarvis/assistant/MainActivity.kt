@@ -27,6 +27,9 @@ import com.jarvis.assistant.macro.MacroNotificationController
 import com.jarvis.assistant.ui.JarvisApp
 import com.jarvis.assistant.ui.JarvisMainViewModel
 import com.jarvis.assistant.ui.components.BootIntroSessionGuard
+import com.jarvis.assistant.ui.onboarding.FirstInstallWelcomeGate
+import com.jarvis.assistant.ui.onboarding.WelcomeGateState
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
@@ -39,6 +42,7 @@ import kotlinx.coroutines.launch
 class MainActivity : FragmentActivity() {
 
     private val viewModel: JarvisMainViewModel by viewModels()
+    private val deferredStartupChecksReleased = AtomicBoolean(false)
 
     private val permissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -86,6 +90,12 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
+        // Frame-0 synchronous welcome gate read (zero flicker, zero blur RenderNode on returning users)
+        FirstInstallWelcomeGate.initializeSync(applicationContext)
+        lifecycleScope.launch {
+            FirstInstallWelcomeGate.evaluateAsync(applicationContext)
+        }
+
         // Pre-warm the Tactile Clay & Quartz PCM synthesis buffer on a worker thread
         com.jarvis.assistant.audio.JarvisBootSoundEngine.preloadAsync()
 
@@ -93,22 +103,12 @@ class MainActivity : FragmentActivity() {
         BootIntroSessionGuard.onActivityCreated(isFreshLaunch = savedInstanceState == null)
         com.jarvis.assistant.hyperawareness.BackgroundSurvivalLocks.registerLifecycleCallbacksOnce(application)
 
-        // Keep Message Auto-Reply service alive after first frame & window focus settle
-        window.decorView.post {
-            if (!isDestroyed) {
-                lifecycleScope.launch(Dispatchers.IO) {
-                    runCatching {
-                        com.jarvis.assistant.voice.GeminiModelResolver
-                            .sanitizePoisonedCachedAndManualModels(applicationContext)
-                    }
-                    runCatching {
-                        com.jarvis.assistant.data.JarvisSqliteMaintenanceWorker
-                            .scheduleDaily(applicationContext)
-                    }
-                    runCatching { JarvisAutoReplyService.ensureRunning(applicationContext) }
-                    runCatching {
-                        com.jarvis.assistant.hyperawareness.ProactiveCompanionWorker
-                            .schedulePeriodicHeartbeat(applicationContext)
+        // Defer in-Activity startup checks until Welcome Note is DISMISSED (never gates BootReceiver/alarms/workers)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                FirstInstallWelcomeGate.state.collect { gateState ->
+                    if (gateState == WelcomeGateState.DISMISSED) {
+                        releaseDeferredStartupChecksOnce()
                     }
                 }
             }
@@ -259,5 +259,28 @@ class MainActivity : FragmentActivity() {
             mediaProjectionManager.createScreenCaptureIntent()
         }
         screenShareLauncher.launch(captureIntent)
+    }
+
+    private fun releaseDeferredStartupChecksOnce() {
+        if (!deferredStartupChecksReleased.compareAndSet(false, true)) return
+        window.decorView.post {
+            if (!isDestroyed) {
+                lifecycleScope.launch(Dispatchers.IO) {
+                    runCatching {
+                        com.jarvis.assistant.voice.GeminiModelResolver
+                            .sanitizePoisonedCachedAndManualModels(applicationContext)
+                    }
+                    runCatching {
+                        com.jarvis.assistant.data.JarvisSqliteMaintenanceWorker
+                            .scheduleDaily(applicationContext)
+                    }
+                    runCatching { JarvisAutoReplyService.ensureRunning(applicationContext) }
+                    runCatching {
+                        com.jarvis.assistant.hyperawareness.ProactiveCompanionWorker
+                            .schedulePeriodicHeartbeat(applicationContext)
+                    }
+                }
+            }
+        }
     }
 }

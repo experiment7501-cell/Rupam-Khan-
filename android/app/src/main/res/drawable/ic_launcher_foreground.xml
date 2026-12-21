@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Warm gold-copper inner ring strictly inside Android 66dp safe zone -->
+    <path
+        android:pathData="M54,26 A28,28 0 1,0 54,82 A28,28 0 1,0 54,26 Z"
+        android:strokeWidth="3.6">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:startX="30"
+                android:startY="30"
+                android:endX="78"
+                android:endY="78"
+                android:type="linear">
+                <item android:color="#FFE8A464" android:offset="0.0" />
+                <item android:color="#FFC86F43" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Soft top-left bevel arc highlight -->
+    <path
+        android:pathData="M31.0,40.7 A26.5,26.5 0 0,1 77.0,40.7"
+        android:strokeColor="#38FFFFFF"
+        android:strokeWidth="1.9"
+        android:strokeLineCap="round" />
+
+    <!-- Canonical geometric white J monogram -->
+    <path
+        android:pathData="M58.4,39.2 L58.4,59.5 C58.4,69.6 44.0,70.2 44.0,59.5"
+        android:strokeColor="#FFFAF7F2"
+        android:strokeWidth="6.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- Warm neural spark arc & dot -->
+    <path
+        android:pathData="M49.0,39.2 C54.0,35.6 61.2,36.3 66.2,40.6"
+        android:strokeColor="#FFF6C68D"
+        android:strokeWidth="3.3"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M67.0,38.4 A3.1,3.1 0 1,0 67.0,44.6 A3.1,3.1 0 1,0 67.0,38.4 Z"
+        android:fillColor="#FFFFFFFF" />
+</vector>

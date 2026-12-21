@@ -539,15 +539,14 @@ public class JarvisScreenShareService extends Service {
         stopIntent.setAction(ACTION_STOP);
         PendingIntent pendingStop = PendingIntent.getService(this, 11, stopIntent, pendingFlags);
 
-        return new NotificationCompat.Builder(this, CHANNEL_ID)
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("J.A.R.V.I.S. Screen Vision Active")
             .setContentText("Watching screen to assist with accurate taps & actions")
-            .setSmallIcon(android.R.drawable.ic_menu_view)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setContentIntent(pendingOpen)
-            .addAction(android.R.drawable.ic_media_pause, "Stop Sharing", pendingStop)
-            .build();
+            .addAction(android.R.drawable.ic_media_pause, "Stop Sharing", pendingStop);
+        return com.jarvis.assistant.ui.JarvisNotificationBranding.apply(this, builder).build();
     }
 }

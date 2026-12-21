@@ -474,6 +474,19 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     private val _activeSheet = MutableStateFlow(ActiveModalSheet.NONE)
     val activeSheet: StateFlow<ActiveModalSheet> = _activeSheet.asStateFlow()
 
+    val welcomeGateState: StateFlow<com.jarvis.assistant.ui.onboarding.WelcomeGateState> =
+        com.jarvis.assistant.ui.onboarding.FirstInstallWelcomeGate.state
+
+    private val _settingsFocusTarget = MutableStateFlow(com.jarvis.assistant.ui.onboarding.SettingsFocusTarget.NONE)
+    val settingsFocusTarget: StateFlow<com.jarvis.assistant.ui.onboarding.SettingsFocusTarget> =
+        _settingsFocusTarget.asStateFlow()
+
+    private val _manualQuickGuideOpen = MutableStateFlow(false)
+    val manualQuickGuideOpen: StateFlow<Boolean> = _manualQuickGuideOpen.asStateFlow()
+
+    private val _reopenSettingsAfterQuickGuide = MutableStateFlow(false)
+    val reopenSettingsAfterQuickGuide: StateFlow<Boolean> = _reopenSettingsAfterQuickGuide.asStateFlow()
+
     private val _autonomousCommInitialTab = MutableStateFlow(0)
     val autonomousCommInitialTab: StateFlow<Int> = _autonomousCommInitialTab.asStateFlow()
 
@@ -2113,6 +2126,39 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
     fun dismissSheet() {
         _activeSheet.value = ActiveModalSheet.NONE
+    }
+
+    fun consumeSettingsFocusTarget() {
+        _settingsFocusTarget.value = com.jarvis.assistant.ui.onboarding.SettingsFocusTarget.NONE
+    }
+
+    fun openQuickGuideFromAbout() {
+        _reopenSettingsAfterQuickGuide.value = true
+        _activeSheet.value = ActiveModalSheet.NONE
+        _manualQuickGuideOpen.value = true
+    }
+
+    fun closeQuickGuide() {
+        val shouldReopenSettings = _reopenSettingsAfterQuickGuide.value
+        _reopenSettingsAfterQuickGuide.value = false
+        _manualQuickGuideOpen.value = false
+        if (shouldReopenSettings) {
+            openSheet(ActiveModalSheet.SETTINGS)
+        }
+    }
+
+    fun completeWelcomeExploreApp() {
+        _manualQuickGuideOpen.value = false
+        _reopenSettingsAfterQuickGuide.value = false
+        com.jarvis.assistant.ui.onboarding.FirstInstallWelcomeGate.markWelcomeSeen(appContext)
+    }
+
+    fun completeWelcomeAddKey() {
+        _manualQuickGuideOpen.value = false
+        _reopenSettingsAfterQuickGuide.value = false
+        _settingsFocusTarget.value = com.jarvis.assistant.ui.onboarding.SettingsFocusTarget.API_KEY
+        com.jarvis.assistant.ui.onboarding.FirstInstallWelcomeGate.markWelcomeSeen(appContext)
+        openSheet(ActiveModalSheet.SETTINGS)
     }
 
     fun showToast(message: String) {
@@ -5145,6 +5191,10 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         cancelInFlightWorkAndClearTransientUi()
         _apiKeyValidationStatus.value = ""
         _isValidatingApiKey.value = false
+        _activeSheet.value = ActiveModalSheet.NONE
+        _manualQuickGuideOpen.value = false
+        _reopenSettingsAfterQuickGuide.value = false
+        _settingsFocusTarget.value = com.jarvis.assistant.ui.onboarding.SettingsFocusTarget.NONE
 
         viewModelScope.launch(Dispatchers.IO) {
             com.jarvis.assistant.hyperawareness.JarvisFreshStartWiper
@@ -5155,6 +5205,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             unifiedMemoryRepo.refresh()
             _recentIncomingChats.value = emptyList()
             _autoReplyHistoryState.value = AutoReplyHistoryUiState()
+            com.jarvis.assistant.ui.onboarding.FirstInstallWelcomeGate.resetAfterFreshStart(appContext)
             refreshPermissionsHealth()
             refreshV3AffectiveDiagnostics()
             refreshV5Diagnostics()
@@ -5764,6 +5815,10 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
      */
     fun executeCompleteFreshStartWipe() {
         cancelInFlightWorkAndClearTransientUi()
+        _activeSheet.value = ActiveModalSheet.NONE
+        _manualQuickGuideOpen.value = false
+        _reopenSettingsAfterQuickGuide.value = false
+        _settingsFocusTarget.value = com.jarvis.assistant.ui.onboarding.SettingsFocusTarget.NONE
         viewModelScope.launch(Dispatchers.IO) {
             val result = com.jarvis.assistant.hyperawareness.JarvisFreshStartWiper
                 .executeCompleteFreshStartWipe(appContext)
@@ -5771,6 +5826,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             unifiedMemoryRepo.refresh()
             _recentIncomingChats.value = emptyList()
             _autoReplyHistoryState.value = AutoReplyHistoryUiState()
+            com.jarvis.assistant.ui.onboarding.FirstInstallWelcomeGate.resetAfterFreshStart(appContext)
             withContext(Dispatchers.Main) {
                 showToast(
                     if (result.success) {

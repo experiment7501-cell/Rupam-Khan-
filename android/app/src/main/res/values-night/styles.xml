@@ -48,8 +48,9 @@
     <!-- Never use android:background on a Theme style (it leaks splash drawable into WebView handle PopupWindows) -->
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/cottonBackground</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_jarvis_splash_crest</item>
         <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
-        <item name="android:windowBackground">@drawable/splash</item>
+        <item name="android:windowBackground">@drawable/bg_jarvis_splash_legacy</item>
         <item name="android:statusBarColor">@color/cottonBackground</item>
         <item name="android:navigationBarColor">@color/cottonBackground</item>
     </style>

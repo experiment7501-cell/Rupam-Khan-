@@ -116,8 +116,7 @@ class JarvisAutoReplyService : Service() {
             append(cfg.whitelistedPackages.size)
         }
 
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_dialog_email)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(title)
             .setContentText(body)
             .setOngoing(true)
@@ -130,7 +129,7 @@ class JarvisAutoReplyService : Service() {
                 "Auto-Reply Settings",
                 settingsPending
             )
-            .build()
+        return com.jarvis.assistant.ui.JarvisNotificationBranding.apply(this, builder).build()
     }
 
     private fun createNotificationChannel() {

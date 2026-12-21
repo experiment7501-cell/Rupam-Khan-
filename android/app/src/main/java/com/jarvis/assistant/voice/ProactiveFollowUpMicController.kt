@@ -569,8 +569,7 @@ object ProactiveFollowUpMicController {
             val pending = PendingIntent.getActivity(appCtx, NOTIFICATION_ID, launchIntent, pendingFlags)
 
             val preview = spokenText.trim().ifBlank { "Tap to speak with JARVIS" }.take(140)
-            val notification = NotificationCompat.Builder(appCtx, CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            val builder = NotificationCompat.Builder(appCtx, CHANNEL_ID)
                 .setContentTitle("J.A.R.V.I.S.")
                 .setContentText(preview)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(preview))
@@ -583,7 +582,7 @@ object ProactiveFollowUpMicController {
                     "Reply to JARVIS",
                     pending
                 )
-                .build()
+            val notification = com.jarvis.assistant.ui.JarvisNotificationBranding.apply(appCtx, builder).build()
 
             nm.notify(NOTIFICATION_ID, notification)
             true

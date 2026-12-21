@@ -359,7 +359,7 @@
         <service
             android:name=".sentinel.SentinelTileService"
             android:label="Smart Guards"
-            android:icon="@mipmap/ic_launcher"
+            android:icon="@drawable/ic_stat_jarvis_j"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
             android:exported="true">
             <intent-filter>
