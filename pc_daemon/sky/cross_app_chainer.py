@@ -122,14 +122,48 @@ def get_canonical_executable_actions() -> List[str]:
 def build_canonical_planner_schema_prompt(
     sanitized_context_xml: str = "",
     hud_context: Optional[Dict[str, Any]] = None,
+    goal: str = "",
 ) -> str:
     """
-    Injects the exact canonical JSON schema and real executable action names into the online
-    `planning` lane prompt so Gemini never emits mismatched action identifiers in production.
+    Injects the exact canonical JSON schema, real executable action names, and top-K goal-relevant
+    capability metadata/argument hints into the online `planning` lane prompt so Gemini never guesses
+    mismatched action names or argument keys.
     """
+    specs_by_code, _ = _ensure_capability_specs_loaded()
     actions = get_canonical_executable_actions()
     lang = str((hud_context or {}).get("active_language") or "HINGLISH")
     actions_csv = ", ".join(actions)
+
+    # Top-K goal-relevant capability detail hints (compact, Free-Tier friendly)
+    goal_tokens = {tok for tok in re.findall(r"[a-z0-9]{3,}", (goal or "").lower()) if tok not in {"the", "and", "for", "karo", "with", "from", "this", "that"}}
+    scored_caps: List[Tuple[int, str, Any]] = []
+    if goal_tokens:
+        for code_name, spec in specs_by_code.items():
+            hay = " ".join(
+                filter(
+                    None,
+                    [
+                        code_name,
+                        str(getattr(spec, "domain", "") or ""),
+                        str(getattr(spec, "title", "") or ""),
+                        str(getattr(spec, "description", "") or ""),
+                    ],
+                )
+            ).lower()
+            hits = sum(1 for tok in goal_tokens if tok in hay)
+            if hits > 0:
+                scored_caps.append((hits, code_name, spec))
+        scored_caps.sort(key=lambda x: (-x[0], x[1]))
+    top_k_lines: List[str] = []
+    for _, code_name, spec in scored_caps[:12]:
+        desc = str(getattr(spec, "description", "") or getattr(spec, "title", "") or "").strip()[:100]
+        params = getattr(spec, "parameters", None) or getattr(spec, "arg_schema", None) or getattr(spec, "required_args", None)
+        if params:
+            top_k_lines.append(f"- {code_name}: {desc} | args={params}")
+        else:
+            top_k_lines.append(f"- {code_name}: {desc}")
+    relevant_block = ("\nMost relevant capabilities for this goal:\n" + "\n".join(top_k_lines) + "\n") if top_k_lines else ""
+
     prompt = (
         "You are the JARVIS PC Cross-App Step Planner.\n"
         f"Return STRICT JSON ONLY (max {MAX_CHAIN_STEPS} steps) matching this exact schema:\n"
@@ -137,7 +171,8 @@ def build_canonical_planner_schema_prompt(
         '"arguments":{},"window_title":"","process_name":"","node_label":"","automation_id":"",'
         '"url":"","expected_state":""}]}\n\n'
         "Allowed exact `action` values (NEVER invent unknown names):\n"
-        f"{actions_csv}\n\n"
+        f"{actions_csv}\n"
+        f"{relevant_block}\n"
         "Sky primitive argument shapes:\n"
         '- file_rename: {"src": "<abs_path>", "dst": "<abs_path>"}\n'
         '- file_move: {"src": "<abs_path>", "dst": "<abs_path>"}\n'
@@ -613,6 +648,7 @@ class CrossAppPlanActVerifyEngine:
         self._step_progress_cb = step_progress_cb
         self._vision_heal_cb = vision_heal_cb
         self.active_window_cache = active_window_cache
+        self.uia_engine = getattr(self.default_executor, "uia_engine", None)
         self._spotlight_cb = spotlight_cb
 
         self._active_chain_id: Optional[str] = None
@@ -755,6 +791,35 @@ class CrossAppPlanActVerifyEngine:
                 steps.append(ChainStepSpec.from_dict(item, idx))
         return steps
 
+    def _capture_live_ui_context_if_missing(self, initial_ui_context: str) -> str:
+        clean = (initial_ui_context or "").strip()
+        if clean:
+            return clean
+        parts: List[str] = []
+        if self.active_window_cache is not None:
+            try:
+                fg = self.active_window_cache.get(force_refresh=True)
+                fg_title = str(getattr(fg, "window_title", "") or "")
+                fg_proc = str(getattr(fg, "process_name", "") or "")
+                if fg_title or fg_proc:
+                    parts.append(f"ActiveWindow: {fg_title} ({fg_proc})")
+            except Exception:
+                pass
+        uia_eng = getattr(self, "uia_engine", None) or getattr(self.default_executor, "uia_engine", None)
+        if uia_eng is not None:
+            try:
+                snap = uia_eng.inspect_window(None, "", False)
+                if getattr(snap, "ok", False) and not getattr(snap, "privacy_blocked", False):
+                    compact = [
+                        f"[{n.node_id}] {n.control_type} \"{str(n.name or '')[:32]}\""
+                        for n in list(getattr(snap, "nodes", []) or [])[:40]
+                    ]
+                    if compact:
+                        parts.append("UIElements:\n" + "\n".join(compact))
+            except Exception:
+                pass
+        return "\n".join(parts)
+
     def _plan_steps_online(
         self,
         goal: str,
@@ -762,23 +827,56 @@ class CrossAppPlanActVerifyEngine:
         sanitized_context_xml: str,
     ) -> Tuple[List[ChainStepSpec], str]:
         hud_ctx = self.continuity_engine.build_sky_hud_context() if self.continuity_engine else {}
+        candidates: List[Any] = []
         try:
-            chosen = self.model_resolver.resolve_lane(LANE_PLANNING, api_key=api_key)[0]
+            candidates.extend(self.model_resolver.resolve_lane(LANE_PLANNING, api_key=api_key))
         except PcModelOfflineError:
-            chosen = self.model_resolver.resolve_lane(LANE_FAST, api_key=api_key)[0]
+            pass
+        if len(candidates) < 2:
+            try:
+                for c in self.model_resolver.resolve_lane(LANE_FAST, api_key=api_key):
+                    if all(getattr(x, "model_id", "") != getattr(c, "model_id", "") for x in candidates):
+                        candidates.append(c)
+            except PcModelOfflineError:
+                pass
+        if not candidates:
+            raise PcModelOfflineError("No healthy planning model available right now.", reason="NO_HEALTHY_MODEL")
+
         sys_prompt = build_canonical_planner_schema_prompt(
             sanitized_context_xml=sanitized_context_xml,
             hud_context=hud_ctx,
+            goal=goal,
         )
-        raw = self.planner_transport.generate_content(
-            api_key=api_key,
-            api_version=chosen.preferred_api_version,
-            model_id=chosen.model_id,
-            prompt=f"Goal: {goal}",
-            system_instruction=sys_prompt,
-        )
-        steps = self._parse_plan_json(raw)
-        return (steps, chosen.model_id)
+        last_exc: Optional[Exception] = None
+        for chosen in candidates[:2]:
+            model_id = getattr(chosen, "model_id", "")
+            api_ver = getattr(chosen, "preferred_api_version", "v1beta")
+            try:
+                raw = self.planner_transport.generate_content(
+                    api_key=api_key,
+                    api_version=api_ver,
+                    model_id=model_id,
+                    prompt=f"Goal: {goal}",
+                    system_instruction=sys_prompt,
+                )
+                steps = self._parse_plan_json(raw)
+                if steps:
+                    if hasattr(self.model_resolver, "mark_model_success"):
+                        self.model_resolver.mark_model_success(model_id)
+                    return (steps, model_id)
+                last_exc = ValueError("Empty plan JSON")
+            except PcModelOfflineError as exc:
+                last_exc = exc
+                if hasattr(self.model_resolver, "mark_model_failed"):
+                    cooldown = 60.0 if "429" in str(exc.reason) else 120.0
+                    self.model_resolver.mark_model_failed(model_id, cooldown_sec=cooldown)
+            except Exception as exc:
+                last_exc = exc
+                if hasattr(self.model_resolver, "mark_model_failed"):
+                    self.model_resolver.mark_model_failed(model_id, cooldown_sec=30.0)
+        if isinstance(last_exc, PcModelOfflineError):
+            raise last_exc
+        raise PcModelOfflineError(str(last_exc or "Planning unavailable."), reason="PLANNER_FAILED")
 
     async def execute_chain(
         self,
@@ -824,8 +922,10 @@ class CrossAppPlanActVerifyEngine:
         self_heals_this_chain = 0
 
         try:
+            # Capture live UI context automatically when caller omitted it so PC never plans blind
+            effective_ui_ctx = await asyncio.to_thread(self._capture_live_ui_context_if_missing, initial_ui_context)
             # Sanitize initial UI context BEFORE planning -> sticky taint if injection spotted
-            san_init = self.sanitizer.sanitize(initial_ui_context) if initial_ui_context else None
+            san_init = self.sanitizer.sanitize(effective_ui_ctx) if effective_ui_ctx else None
             if san_init is not None and san_init.injection_detected:
                 plan_tainted = True
 
@@ -1003,6 +1103,10 @@ class CrossAppPlanActVerifyEngine:
                         fg_snap = self.active_window_cache.get(force_refresh=False)
                         fg_proc = str(getattr(fg_snap, "process_name", "") or "").strip().lower()
                         exp_proc = step.process_name.strip().lower()
+                        if fg_proc and exp_proc and fg_proc != exp_proc and exp_proc not in fg_proc:
+                            # Re-check live foreground once before hard-pausing (handles transient child dialogs)
+                            fg_snap = self.active_window_cache.get(force_refresh=True)
+                            fg_proc = str(getattr(fg_snap, "process_name", "") or "").strip().lower()
                         if fg_proc and exp_proc and fg_proc != exp_proc and exp_proc not in fg_proc:
                             _flush_speculative_streak()
                             with self._lock:

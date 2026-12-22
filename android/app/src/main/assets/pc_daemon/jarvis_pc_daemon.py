@@ -79,6 +79,7 @@ from sky import (
     PcLiveVoiceEngine,
     PcModelOfflineError,
     PcOneSoulHandoffEngine,
+    PcPendingRetryQueue,
     PcPrivacyFirewall,
     PcRitualBridge,
     PcWasapiDuckController,
@@ -917,6 +918,7 @@ class JarvisPcDaemonServer:
         self._sky_router_commands_dispatched: int = 0
         self._wave3_router_dispatches: int = 0
         self._wave5_router_dispatches: int = 0
+        self.pending_retry_queue: PcPendingRetryQueue = PcPendingRetryQueue()
         self._sky_wave2_started: bool = False
         self._sky_wave3_started: bool = False
         self._sky_wave5_started: bool = False
@@ -1182,6 +1184,7 @@ class JarvisPcDaemonServer:
         self.shortcut_turbo.mark_ready(False)
         self.yield_monitor.cancel_yield()
         self.unified_undo_stack.clear()
+        self.pending_retry_queue.clear()
         self.hotkey_hub.stop()
         self.floating_overlay.stop()
         self.uia_engine.stop()
@@ -1324,6 +1327,19 @@ class JarvisPcDaemonServer:
         except Exception:
             return False
 
+    def _try_reset_abort_token_for_new_turn(self, *, require_no_active_chain: bool = False) -> Tuple[bool, str]:
+        """Safely clears stale abort state only when kill-switch cooldown expired and no conflicting chain runs."""
+        self.kill_switch.clear_abort_if_cooldown_expired()
+        if self.kill_switch.is_aborted():
+            return False, "KILL_SWITCH_ACTIVE"
+        chain_active = getattr(self.cross_app_chainer, "is_chain_active", False) is True
+        if chain_active:
+            if require_no_active_chain:
+                return False, "CHAIN_ALREADY_ACTIVE"
+            return True, ""
+        self.abort_token.reset()
+        return True, ""
+
     def _route_pc_live_voice_tool(self, tool_name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         """Real capability & Sky router for PC Live Voice (enforces TIER_C, Firewall, abort_token)."""
         clean_tool = str(tool_name or "").strip()
@@ -1443,16 +1459,24 @@ class JarvisPcDaemonServer:
             )
             return {"ok": True, "tool": clean_tool, "spotlight": spot}
         if clean_tool in ("sky_execute_chain", "sky_cross_app_chain"):
-            self.abort_token.reset()
+            allowed, block_reason = self._try_reset_abort_token_for_new_turn(require_no_active_chain=True)
+            if not allowed:
+                return {
+                    "ok": False,
+                    "tool": clean_tool,
+                    "status": block_reason,
+                    "error": block_reason,
+                }
             api_key = str(clean_args.get("apiKey") or self.secure_key_vault.get_api_key() or "")
             raw_steps = clean_args.get("steps")
+            req_chain_id = clean_args.get("chainId") or clean_args.get("chain_id")
             coro = self.cross_app_chainer.execute_chain(
                 goal=str(clean_args.get("goal") or ""),
                 steps=raw_steps if isinstance(raw_steps, list) else None,
                 initial_ui_context=str(clean_args.get("initialUiContext") or clean_args.get("initial_ui_context") or ""),
                 api_key=api_key,
                 max_allowed_tier=str(clean_args.get("maxAllowedTier") or clean_args.get("max_allowed_tier") or "TIER_C"),
-                chain_id=clean_args.get("chainId") or clean_args.get("chain_id"),
+                chain_id=req_chain_id,
                 approval_timeout_sec=(
                     float(clean_args["approvalTimeoutSec"]) if clean_args.get("approvalTimeoutSec") is not None else None
                 ),
@@ -1466,7 +1490,18 @@ class JarvisPcDaemonServer:
                 if not running_here:
                     chain_res = asyncio.run(coro)
                 elif self._loop is not None and not self._loop.is_closed():
-                    chain_res = asyncio.run_coroutine_threadsafe(coro, self._loop).result(timeout=12.0)
+                    fut = asyncio.run_coroutine_threadsafe(coro, self._loop)
+                    try:
+                        chain_res = fut.result(timeout=12.0)
+                    except TimeoutError:
+                        return {
+                            "ok": True,
+                            "tool": clean_tool,
+                            "status": "RUNNING_ASYNC",
+                            "async": True,
+                            "chainId": str(req_chain_id or self.cross_app_chainer.active_chain_id or ""),
+                            "message": "Still working on that on the computer in the background.",
+                        }
                 else:
                     coro.close()
                     return {"ok": False, "tool": clean_tool, "error": "EVENT_LOOP_UNAVAILABLE"}
@@ -2414,7 +2449,15 @@ class JarvisPcDaemonServer:
 
         if method == "sky_zero_copy_transform":
             self._sky_router_commands_dispatched += 1
-            self.abort_token.reset()
+            allowed, block_reason = self._try_reset_abort_token_for_new_turn(require_no_active_chain=False)
+            if not allowed:
+                return {
+                    "type": "rpc_response",
+                    "requestId": req_id,
+                    "ok": False,
+                    "status": block_reason,
+                    "error": block_reason,
+                }
             api_key = str(payload.get("apiKey") or self.secure_key_vault.get_api_key() or "")
             raw_hwnd = payload.get("hwnd")
             raw_node = payload.get("nodeId") or payload.get("targetNodeId")
@@ -2444,7 +2487,15 @@ class JarvisPcDaemonServer:
 
         if method == "sky_vision_fallback":
             self._sky_router_commands_dispatched += 1
-            self.abort_token.reset()
+            allowed, block_reason = self._try_reset_abort_token_for_new_turn(require_no_active_chain=False)
+            if not allowed:
+                return {
+                    "type": "rpc_response",
+                    "requestId": req_id,
+                    "ok": False,
+                    "status": block_reason,
+                    "error": block_reason,
+                }
             api_key = str(payload.get("apiKey") or self.secure_key_vault.get_api_key() or "")
             raw_rect = payload.get("captureRect") or {}
             cap_rect = Rect(
@@ -2585,7 +2636,16 @@ class JarvisPcDaemonServer:
         if method in ("sky_execute_chain", "sky_cross_app_chain"):
             self._sky_router_commands_dispatched += 1
             self._wave3_router_dispatches += 1
-            self.abort_token.reset()
+            allowed, block_reason = self._try_reset_abort_token_for_new_turn(require_no_active_chain=True)
+            if not allowed:
+                return {
+                    "type": "rpc_response",
+                    "requestId": req_id,
+                    "ok": False,
+                    "status": block_reason,
+                    "error": block_reason,
+                    "skyWave3Heartbeat": self.get_wave3_heartbeat(),
+                }
             api_key = str(payload.get("apiKey") or self.secure_key_vault.get_api_key() or "")
             raw_steps = payload.get("steps")
             self.dead_man_switch.set_automation_active(True)
@@ -2678,7 +2738,15 @@ class JarvisPcDaemonServer:
         if method == "sky_youtube_play":
             self._sky_router_commands_dispatched += 1
             self.youtube_engine.record_router_dispatch()
-            self.abort_token.reset()
+            allowed, block_reason = self._try_reset_abort_token_for_new_turn(require_no_active_chain=False)
+            if not allowed:
+                return {
+                    "type": "rpc_response",
+                    "requestId": req_id,
+                    "ok": False,
+                    "status": block_reason,
+                    "error": block_reason,
+                }
             query = str(payload.get("query") or payload.get("url") or "").strip()
             browser_pref = payload.get("browser")
             raw_ts = payload.get("startTimestampSec")

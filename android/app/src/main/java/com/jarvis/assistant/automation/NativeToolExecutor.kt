@@ -53,6 +53,15 @@ class NativeToolExecutor(
     }
     private val automationDispatcher = automationExecutor.asCoroutineDispatcher()
 
+    private val persistentAutonomousAgent: AndroidAutonomousAgent by lazy {
+        val skillFile = java.io.File(appContext.filesDir, "jarvis_android_skills.json")
+        AndroidAutonomousAgent(
+            gestureEngine = sharedGestureEngine,
+            planner = GeminiAgentActionPlanner(appContext = appContext),
+            skillCache = ProceduralSkillCache(persistenceFile = skillFile)
+        )
+    }
+
     companion object {
         val sharedGestureEngine: UniversalGestureEngine by lazy { UniversalGestureEngine() }
         val sharedAutonomousAgent: AndroidAutonomousAgent by lazy {
@@ -742,17 +751,30 @@ class NativeToolExecutor(
                 val goal = args.optString("goal", "").trim()
                 val appHint = args.optString("app_hint", "").trim()
                 val taskEpoch = args.optLong("task_epoch", TaskEpochCoordinator.beginNewEpoch())
+                val resolvedApiKey = com.jarvis.assistant.autoreply.CallerIntelligencePipeline
+                    .resolveConfiguredGeminiApiKey(appContext)
+                    .ifBlank { settingsStore.current.geminiApiKey }
+                val goalLower = goal.lowercase(Locale.ROOT)
+                val appHintLower = appHint.lowercase(Locale.ROOT)
+                val optionalHints = vault.navigationGuides.value
+                    .filter { g ->
+                        (appHintLower.isNotBlank() && g.appName.lowercase(Locale.ROOT).contains(appHintLower)) ||
+                            (g.trigger.isNotBlank() && goalLower.contains(g.trigger.lowercase(Locale.ROOT)))
+                    }
+                    .take(3)
+                    .map { "${it.appName}: ${it.steps}" }
                 when (
                     val leased = VisionFrameArbitrator.withAutomationLease(
                         reason = "Autonomous goal: ${goal.take(40)}"
                     ) {
                         withContext(automationDispatcher) {
-                            sharedAutonomousAgent.runGoal(
+                            persistentAutonomousAgent.runGoal(
                                 goal = goal,
                                 appHint = appHint,
-                                apiKey = settingsStore.current.geminiApiKey,
+                                apiKey = resolvedApiKey,
                                 taskEpoch = taskEpoch,
-                                allowExtendedSteps = args.optBoolean("allow_extended_steps", false)
+                                allowExtendedSteps = args.optBoolean("allow_extended_steps", false),
+                                optionalGuideHints = optionalHints
                             )
                         }
                     }
@@ -880,19 +902,41 @@ class NativeToolExecutor(
                 val direction = args.optString("direction", "down").trim()
                 val tapOnFound = args.optBoolean("tap_on_found", false)
                 val maxScrolls = args.optInt("max_scrolls", 5)
-                val res = withContext(automationDispatcher) {
-                    sharedGestureEngine.boundedScrollAndFind(
-                        query = query,
-                        direction = direction,
-                        tapOnFound = tapOnFound,
-                        maxScrolls = maxScrolls
-                    )
+                when (
+                    val leased = VisionFrameArbitrator.withAutomationLease(
+                        reason = "Scroll and find: ${query.take(32)}"
+                    ) {
+                        withContext(automationDispatcher) {
+                            sharedGestureEngine.boundedScrollAndFind(
+                                query = query,
+                                direction = direction,
+                                tapOnFound = tapOnFound,
+                                maxScrolls = maxScrolls
+                            )
+                        }
+                    }
+                ) {
+                    is AutomationLeaseOutcome.Completed -> {
+                        val res = leased.value
+                        JSONObject()
+                            .put("ok", res.ok)
+                            .put("method", res.method)
+                            .put("changed", res.changed)
+                            .put("message", res.message)
+                    }
+                    is AutomationLeaseOutcome.Blocked -> JSONObject()
+                        .put("ok", false)
+                        .put("error", leased.code)
+                        .put("message", leased.message)
+                    AutomationLeaseOutcome.TimedOut -> JSONObject()
+                        .put("ok", false)
+                        .put("error", "AUTOMATION_TIMEOUT")
+                        .put("message", com.jarvis.assistant.voice.HumanSpokenErrorFormatter.toPlainSpokenMessage("TIMEOUT", "hinglish"))
+                    AutomationLeaseOutcome.CancelledByReplacement -> JSONObject()
+                        .put("ok", false)
+                        .put("error", "AUTOMATION_REPLACED")
+                        .put("message", "Naye command ke liye pichla kaam rok diya.")
                 }
-                JSONObject()
-                    .put("ok", res.ok)
-                    .put("method", res.method)
-                    .put("changed", res.changed)
-                    .put("message", res.message)
             }
 
             "android_screen_inspect" -> {
@@ -974,10 +1018,7 @@ class NativeToolExecutor(
             "android_visual_spotlight" -> {
                 val label = args.optString("label", "Here").trim().ifBlank { "Here" }
                 val targetDevice = args.optString("target_device", "pc").trim().lowercase(Locale.ROOT)
-                val left = args.optInt("left", 160)
-                val top = args.optInt("top", 320)
-                val right = args.optInt("right", left + 260)
-                val bottom = args.optInt("bottom", top + 120)
+                val hasExplicitBounds = args.has("left") && args.has("top") && args.has("right") && args.has("bottom")
                 if (targetDevice != "pc") {
                     JSONObject()
                         .put("ok", false)
@@ -985,7 +1026,18 @@ class NativeToolExecutor(
                         .put("label", label)
                         .put("error", "PC_ONLY_HUD")
                         .put("message", "Visual spotlight HUD is Windows PC-only; Android automation runs cleanly with zero screen overlays.")
+                } else if (!hasExplicitBounds) {
+                    JSONObject()
+                        .put("ok", false)
+                        .put("target_device", "pc")
+                        .put("label", label)
+                        .put("error", "MISSING_SPOTLIGHT_BOUNDS")
+                        .put("message", "PC screen par highlight karne ke liye exact element location nahi mili.")
                 } else {
+                    val left = args.optInt("left", 0)
+                    val top = args.optInt("top", 0)
+                    val right = args.optInt("right", 0)
+                    val bottom = args.optInt("bottom", 0)
                     val payload = com.jarvis.assistant.sky.SkyVisualSpotlightPayload(
                         spotlightId = "sp_${System.currentTimeMillis()}",
                         left = left,
@@ -1030,38 +1082,53 @@ class NativeToolExecutor(
                 val editedPayload = args.optString("edited_payload", args.optString("payload", "")).trim()
                 when (inferred) {
                     "cancel", "stop", "abort", "cancel_all" -> {
-                        val cancelled = orchestrator.cancelActiveMacro("Cancelled by assistant tool")
+                        val pendingAgent = persistentAutonomousAgent.currentPendingConfirmation()
+                        val agentCancelled = if (pendingAgent != null) {
+                            persistentAutonomousAgent.resolvePendingConfirmation(approved = false).ok
+                        } else {
+                            false
+                        }
+                        val cancelled = orchestrator.cancelActiveMacro("Cancelled by assistant tool") || agentCancelled
                         JSONObject()
                             .put("ok", true)
                             .put("cancelled", cancelled)
-                            .put("message", if (cancelled) "Macro cancelled immediately." else "No active macro was running.")
+                            .put("message", if (cancelled) "Theek hai, turant rok diya." else "Abhi koi kaam nahi chal raha tha.")
                     }
 
                     "pause" -> {
                         orchestrator.pause()
-                        JSONObject().put("ok", true).put("message", "Macro paused.")
+                        JSONObject().put("ok", true).put("message", "Theek hai, pause kar diya.")
                     }
 
                     "resume", "continue" -> {
                         orchestrator.resume()
-                        JSONObject().put("ok", true).put("message", "Macro resumed.")
+                        JSONObject().put("ok", true).put("message", "Aage badh raha hoon.")
                     }
 
                     "confirm", "approve" -> {
-                        val submitted = orchestrator.submitConfirmation(
-                            decision = MacroConfirmationDecision.CONFIRM,
-                            editedPayload = editedPayload.takeIf { it.isNotEmpty() }
-                        )
-                        JSONObject()
-                            .put("ok", submitted)
-                            .put("message", if (submitted) "Confirmed current macro step." else "No macro step is awaiting confirmation.")
+                        val pendingAgent = persistentAutonomousAgent.currentPendingConfirmation()
+                        if (pendingAgent != null) {
+                            val res = persistentAutonomousAgent.resolvePendingConfirmation(approved = true)
+                            JSONObject()
+                                .put("ok", res.ok)
+                                .put("status", res.status)
+                                .put("message", res.message)
+                        } else {
+                            val submitted = orchestrator.submitConfirmation(
+                                decision = MacroConfirmationDecision.CONFIRM,
+                                editedPayload = editedPayload.takeIf { it.isNotEmpty() }
+                            )
+                            JSONObject()
+                                .put("ok", submitted)
+                                .put("message", if (submitted) "Confirm ho gaya, aage kar raha hoon." else "Abhi kuch confirm karne ke liye nahi tha.")
+                        }
                     }
 
                     "skip" -> {
                         val submitted = orchestrator.submitConfirmation(MacroConfirmationDecision.SKIP)
                         JSONObject()
                             .put("ok", submitted)
-                            .put("message", if (submitted) "Skipped current macro step." else "No macro step is awaiting confirmation.")
+                            .put("message", if (submitted) "Is step ko skip kar diya." else "Abhi kuch skip karne ke liye nahi tha.")
                     }
 
                     else -> JSONObject().put("ok", false).put("error", "Unknown control_macro_execution action: $inferred")

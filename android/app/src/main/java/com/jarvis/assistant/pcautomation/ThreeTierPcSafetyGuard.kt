@@ -17,7 +17,7 @@ import java.util.UUID
  */
 object ThreeTierPcSafetyGuard {
 
-    const val CONFIRMATION_TTL_MS = 45_000L
+    const val CONFIRMATION_TTL_MS = 120_000L
 
     private val TIER_C_HARD_BLOCK_REGEX = Regex(
         "(?:\\b(?:rm\\s+-rf|format\\s+[a-z]:|diskpart|cipher\\s+/w|sdelete|disable\\s+defender|set-mppreference|turn\\s+off\\s+firewall|netsh\\s+advfirewall\\s+set.*off|lsass|mimikatz|sam\\s+hive|vaultcmd|dump\\s+passwords|export\\s+passwords|chrome\\s+login\\s+data|id_rsa|reverse\\s+shell|nc\\s+-e|encodedcommand|bypass\\s+uac|reg\\s+delete\\s+hklm)\\b)",
@@ -150,7 +150,10 @@ object ThreeTierPcSafetyGuard {
         nowMs: Long = System.currentTimeMillis()
     ): PendingTierBConfirmation? {
         val clean = utterance.trim().lowercase(Locale.ROOT)
-        if (clean.isEmpty() || !AFFIRMATIVE_VOICE_REGEX.containsMatchIn(clean)) return null
+        if (clean.isEmpty()) return null
+        val approved = AFFIRMATIVE_VOICE_REGEX.containsMatchIn(clean) ||
+            com.jarvis.assistant.voice.HumanSpokenErrorFormatter.isAffirmativeVoiceConfirmation(clean)
+        if (!approved) return null
         return currentPendingConfirmation(nowMs)
     }
 

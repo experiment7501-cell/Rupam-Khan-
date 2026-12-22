@@ -90,7 +90,7 @@ data class GroundedScreenSnapshot(
  */
 object UniversalScreenGrounder {
 
-    const val MAX_ELEMENTS = 45
+    const val MAX_ELEMENTS = 120
 
     private val SENSITIVE_PACKAGES = setOf(
         "com.google.android.apps.nbu.paisa.user",

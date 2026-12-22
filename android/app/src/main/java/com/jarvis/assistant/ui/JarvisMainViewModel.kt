@@ -128,8 +128,14 @@ import com.jarvis.assistant.voice.JarvisLiveForegroundService
 import com.jarvis.assistant.voice.LiveWebSearchEngine
 import com.jarvis.assistant.voice.NativeAudioEngine
 import com.jarvis.assistant.voice.OnlineConnectivityMonitor
+import com.jarvis.assistant.voice.PendingRetryKind
+import com.jarvis.assistant.voice.PendingRetryQueue
+import com.jarvis.assistant.voice.PendingRetryTrigger
 import com.jarvis.assistant.voice.ReturnContextBuilder
+import com.jarvis.assistant.voice.SearchDepth
+import com.jarvis.assistant.voice.SearchResult
 import com.jarvis.assistant.voice.SituationalGreetingEngine
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -246,6 +252,19 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     private var lastObservedWebSearchEnabled: Boolean = settingsStore.webSearchEnabled.value
 
     private val sharedWebSearchEngine = LiveWebSearchEngine(appContext = appContext)
+    private var pendingRetryWakeJob: Job? = null
+    val pendingRetryQueue: PendingRetryQueue = PendingRetryQueue(
+        persistenceFile = File(appContext.filesDir, "jarvis_pending_retries.json"),
+        onScheduleWake = { trigger, delayMs ->
+            if (trigger == PendingRetryTrigger.COOLDOWN_END) {
+                pendingRetryWakeJob?.cancel()
+                pendingRetryWakeJob = viewModelScope.launch(Dispatchers.IO) {
+                    delay(delayMs.coerceAtLeast(1_000L))
+                    drainPendingReadOnlyRetries(PendingRetryTrigger.COOLDOWN_END)
+                }
+            }
+        }
+    )
     private val chatClient: GeminiChatClient = GeminiChatClient(
         appContext = appContext,
         sharedWebSearchEngine = sharedWebSearchEngine
@@ -1562,6 +1581,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     )
 
     init {
+        sharedWebSearchEngine.retryQueue = pendingRetryQueue
         // Re-bind live vision state / active context immediately after a goAway session resumption
         liveClient.onSessionResumedCallback = {
             val screenOn = _liveState.value.screenVisionActive || com.jarvis.assistant.JarvisScreenShareService.isRunning()
@@ -2066,7 +2086,50 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    private fun drainPendingReadOnlyRetries(trigger: PendingRetryTrigger) {
+        val due = pendingRetryQueue.drainDueEntries(trigger)
+        if (due.isEmpty()) return
+        val curSettings = settings.value
+        if (!curSettings.webSearchEnabled || curSettings.geminiApiKey.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            for (entry in due) {
+                if (entry.kind != PendingRetryKind.WEB_SEARCH) continue
+                val res = sharedWebSearchEngine.search(
+                    query = entry.query,
+                    apiKey = curSettings.geminiApiKey,
+                    isEnabled = true,
+                    locationHint = entry.locationHint,
+                    depth = SearchDepth.QUICK,
+                    isRetryAttempt = true
+                )
+                if (res is SearchResult.Success) {
+                    val replyText = "Here is what I found for \"${entry.query}\":\n${res.summary}"
+                    val targetSessionId = _activeSessionId.value?.takeIf { it.isNotBlank() }
+                        ?: "hub_${JarvisVaultDatabase.formatDayKey()}"
+                    vault.insertMessageAndTouchSession(
+                        sessionId = targetSessionId,
+                        item = ChatMessageItem(
+                            id = "retry_${UUID.randomUUID().toString().take(8)}",
+                            role = "assistant",
+                            text = replyText,
+                            timestampMs = System.currentTimeMillis(),
+                            sessionId = targetSessionId
+                        ),
+                        fallbackMode = ChatSessionMode.CHAT
+                    )
+                    if (_activeSessionId.value == targetSessionId) {
+                        _activeSessionMessages.value = vault.queryMessagesForSession(targetSessionId)
+                    }
+                    showToast("Finished looking up \"${entry.query}\".")
+                }
+            }
+        }
+    }
+
     private fun handleConnectivityTransition(isOnline: Boolean) {
+        if (isOnline) {
+            drainPendingReadOnlyRetries(PendingRetryTrigger.NETWORK_ONLINE)
+        }
         if (!voiceSessionRequested.get()) return
         if (!isOnline) {
             if (_liveState.value.connectionState != LiveConnectionState.NETWORK_ERROR) {

@@ -125,6 +125,11 @@ from .cross_app_chainer import (
     build_canonical_planner_schema_prompt,
     get_canonical_executable_actions,
 )
+from .pending_retry_queue import (
+    PcPendingRetryEntry,
+    PcPendingRetryQueue,
+    READ_ONLY_SAFE_KINDS,
+)
 from .youtube_smart_engine import (
     ActiveYouTubeState,
     BROWSER_USER_AGENT,
@@ -428,7 +433,10 @@ __all__ = [
     "PcActivitySensor",
     "PcActivitySnapshot",
     "PcOneSoulHandoffEngine",
+    "PcPendingRetryEntry",
+    "PcPendingRetryQueue",
     "PcRitualBridge",
+    "READ_ONLY_SAFE_KINDS",
     "TEMP_PARTIAL_SUFFIXES",
     "VALID_WATCH_MODES",
     "WASAPI_ACTIVE_STATE",

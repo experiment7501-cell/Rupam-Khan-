@@ -44,6 +44,8 @@ _VERSION_NUMBERS_RE = re.compile(r"(\d+(?:\.\d+)?)")
 _PRIMARY_FAMILY_VERSION_RE = re.compile(r"^(gemini|synth)-(\d+)(?:\.(\d+))?(?:-|$)")
 _ALLOWED_FAMILY_PREFIXES = ("gemini-", "synth-")
 _RETIRED_LIVE_TOKEN = "2.0-" + "flash-live"
+_PRUNED_REST_SUFFIX_TOKENS = ("-argon",)
+_LEGACY_REST_VARIANTS = frozenset({"flash", "pro", "flash-lite"})
 
 _EXCLUDED_CHAT_TOKENS = (
     "antigravity",
@@ -471,13 +473,13 @@ class PcGeminiModelResolver:
                 elif "hydrogen" in lower:
                     score += 900
                 if "pro" in lower:
-                    score += 700
+                    score += 650
                 if "thinking" in lower:
-                    score += 500
-                if "flash" in lower:
-                    score += 250
-                if "lite" in lower:
-                    score -= 100
+                    score += 220
+                if "flash" in lower and "flash-lite" not in lower and "lite" not in lower:
+                    score += 550
+                elif "flash-lite" in lower or "lite" in lower:
+                    score += 150
                 if "preview" not in short and "exp" not in short:
                     score += 25
             elif lane == LANE_TRANSFORM:
@@ -495,6 +497,19 @@ class PcGeminiModelResolver:
                     score += 25
             else:
                 return None
+
+            # Dynamic pruning/demotion of retired REST models (never affects LANE_LIVE_AFFECTIVE or LANE_FAST lite)
+            is_manual_exact = bool(manual_override_id and model_id.lower() == manual_override_id.lower())
+            if not is_manual_exact:
+                if any(short.endswith(tok) for tok in _PRUNED_REST_SUFFIX_TOKENS):
+                    return None
+                fam_match = _PRIMARY_FAMILY_VERSION_RE.match(short)
+                if fam_match and lane in (LANE_PLANNING, LANE_TRANSFORM):
+                    maj = int(fam_match.group(2))
+                    min_v = int(fam_match.group(3) or 0)
+                    tail = short[fam_match.end():]
+                    if (maj, min_v) == (2, 5) and tail in _LEGACY_REST_VARIANTS:
+                        score -= 5_000
 
         is_override = bool(manual_override_id and model_id.lower() == manual_override_id.lower())
         if is_override:

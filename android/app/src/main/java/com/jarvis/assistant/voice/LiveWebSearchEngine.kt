@@ -27,8 +27,8 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicLong
 
 enum class SearchDepth(val wireValue: String) {
     QUICK("quick"),
@@ -64,7 +64,7 @@ sealed class SearchResult(val diagnosticCode: String) {
     ) : SearchResult("NETWORK_OFFLINE")
 
     data class InvalidApiKey(
-        val message: String = "API key is missing or invalid."
+        val message: String = HumanSpokenErrorFormatter.toPlainSpokenMessage("INVALID_API_KEY", "english")
     ) : SearchResult("INVALID_API_KEY")
 
     data class BadRequestOrModel(
@@ -73,11 +73,12 @@ sealed class SearchResult(val diagnosticCode: String) {
     ) : SearchResult("BAD_REQUEST_HTTP_$httpCode")
 
     data class QuotaExceeded(
-        val message: String = "API quota limit hit (HTTP 429) — wait 1 minute and try again."
+        val message: String = HumanSpokenErrorFormatter.toPlainSpokenMessage("QUOTA_429", "english"),
+        val retryAfterMs: Long = LiveWebSearchEngine.QUOTA_CIRCUIT_BREAKER_MS
     ) : SearchResult("QUOTA_EXCEEDED")
 
     data class NetworkTimeout(
-        val message: String = "Web search timed out. Please try again."
+        val message: String = HumanSpokenErrorFormatter.toPlainSpokenMessage("TIMEOUT", "english")
     ) : SearchResult("NETWORK_TIMEOUT")
 
     data class EmptyResults(
@@ -213,6 +214,10 @@ class LiveWebSearchEngine(
         }
     }
 
+    /** Optional event-driven retry queue (strictly read-only WEB_SEARCH; max 1 attempt, 0 polling). */
+    @Volatile
+    var retryQueue: PendingRetryQueue? = null
+
     fun clearCache() {
         synchronized(cacheLock) {
             lruCache.clear()
@@ -226,7 +231,8 @@ class LiveWebSearchEngine(
         apiKey: String,
         isEnabled: Boolean,
         locationHint: String = "",
-        depth: SearchDepth = SearchDepth.QUICK
+        depth: SearchDepth = SearchDepth.QUICK,
+        isRetryAttempt: Boolean = false
     ): SearchResult {
         if (!isEnabled) {
             return record(SearchResult.DisabledInSettings())
@@ -270,16 +276,18 @@ class LiveWebSearchEngine(
             }
         }
 
-        // Fast 60s HTTP 429 circuit-breaker (prevents quota-burning retry storms)
-        val blockedUntil = sharedQuotaBlockedUntilMs.get()
-        if (nowMs < blockedUntil) {
-            val waitSec = ((blockedUntil - nowMs + 999L) / 1000L).coerceAtLeast(1L)
-            return record(SearchResult.QuotaExceeded("API quota limit active — wait ~${waitSec}s and try again."))
-        }
-
         // Fast offline pre-check (<100ms) before firing OkHttp
         val isOnline = runCatching { connectivityChecker() }.getOrDefault(true)
         if (!isOnline) {
+            if (!isRetryAttempt) {
+                retryQueue?.enqueueIfAllowed(
+                    kind = PendingRetryKind.WEB_SEARCH,
+                    query = cleanQuery,
+                    trigger = PendingRetryTrigger.NETWORK_ONLINE,
+                    locationHint = cleanLocation,
+                    nowMs = nowMs
+                )
+            }
             return record(SearchResult.NetworkOffline())
         }
 
@@ -294,9 +302,9 @@ class LiveWebSearchEngine(
             val bodyString = requestBody.toString()
             val useDynamicResolver = baseUrl == DEFAULT_BASE_URL && models.isEmpty()
             val initialCandidates = if (useDynamicResolver) {
-                GeminiModelResolver.resolveBackgroundModels(appContext, cleanKey)
+                GeminiModelResolver.resolveForegroundToolModels(appContext, cleanKey)
             } else {
-                models.ifEmpty { GeminiModelResolver.resolveBackgroundModels(appContext, cleanKey) }.distinct()
+                models.ifEmpty { GeminiModelResolver.resolveForegroundToolModels(appContext, cleanKey) }.distinct()
             }.filterNot { it.equals("gemini-2.5-flash", ignoreCase = true) }
                 .ifEmpty {
                     if (useDynamicResolver) {
@@ -309,13 +317,44 @@ class LiveWebSearchEngine(
             if (initialCandidates.isEmpty()) {
                 return@withContext record(
                     if (GeminiModelResolver.isChatQuotaBlockedNow(nowMsProvider())) {
-                        SearchResult.QuotaExceeded("API quota limit hit — wait 1 minute and try again.")
+                        SearchResult.QuotaExceeded(
+                            message = HumanSpokenErrorFormatter.toPlainSpokenMessage("QUOTA_429", "english"),
+                            retryAfterMs = QUOTA_CIRCUIT_BREAKER_MS
+                        )
                     } else {
-                        SearchResult.EmptyResults("No healthy search model available right now.")
+                        SearchResult.EmptyResults(HumanSpokenErrorFormatter.toPlainSpokenMessage("UNAVAILABLE", "english"))
                     }
                 )
             }
-            val queue = ArrayDeque(initialCandidates.take(MAX_SEARCH_ATTEMPTS))
+            val curNow = nowMsProvider()
+            val healthyCandidates = initialCandidates.filter { cand ->
+                val until = perModelQuotaBlockedUntilMs[cand.lowercase(Locale.ROOT)] ?: 0L
+                curNow >= until
+            }
+            if (healthyCandidates.isEmpty()) {
+                val earliestUntil = initialCandidates.minOfOrNull { cand ->
+                    perModelQuotaBlockedUntilMs[cand.lowercase(Locale.ROOT)] ?: curNow
+                } ?: (curNow + QUOTA_CIRCUIT_BREAKER_MS)
+                val waitMs = (earliestUntil - curNow).coerceAtLeast(1_000L)
+                val waitSec = ((waitMs + 999L) / 1000L).coerceAtLeast(1L).toInt()
+                if (!isRetryAttempt) {
+                    retryQueue?.enqueueIfAllowed(
+                        kind = PendingRetryKind.WEB_SEARCH,
+                        query = cleanQuery,
+                        trigger = PendingRetryTrigger.COOLDOWN_END,
+                        locationHint = cleanLocation,
+                        cooldownDelayMs = waitMs,
+                        nowMs = curNow
+                    )
+                }
+                return@withContext record(
+                    SearchResult.QuotaExceeded(
+                        message = HumanSpokenErrorFormatter.toPlainSpokenMessage("QUOTA_429", "english", waitSec = waitSec),
+                        retryAfterMs = waitMs
+                    )
+                )
+            }
+            val queue = ArrayDeque(healthyCandidates.take(MAX_SEARCH_ATTEMPTS))
             val attempted = mutableSetOf<String>()
             var totalAttempts = 0
             var refreshedAfter404 = false
@@ -334,6 +373,7 @@ class LiveWebSearchEngine(
                 )
                 when (attemptResult) {
                     is SearchResult.Success -> {
+                        perModelQuotaBlockedUntilMs.remove(model.lowercase(Locale.ROOT))
                         if (useDynamicResolver) {
                             GeminiModelResolver.recordModelSuccess(ModelLane.BACKGROUND, model)
                         }
@@ -354,20 +394,20 @@ class LiveWebSearchEngine(
                     }
 
                     is SearchResult.QuotaExceeded -> {
-                        // Strict 60s circuit-breaker: stop IMMEDIATELY on first HTTP 429 (ZERO retry storm!)
+                        // Per-model 60s cooldown isolation: cool down ONLY this model so a healthy fallback can try once (max 2 attempts total).
                         val nowAfter = nowMsProvider()
-                        sharedQuotaBlockedUntilMs.set(nowAfter + QUOTA_CIRCUIT_BREAKER_MS)
+                        perModelQuotaBlockedUntilMs[model.lowercase(Locale.ROOT)] = nowAfter + QUOTA_CIRCUIT_BREAKER_MS
+                        lastFailure = attemptResult
                         if (useDynamicResolver) {
                             GeminiModelResolver.recordModelFailure(
                                 lane = ModelLane.BACKGROUND,
                                 modelId = model,
                                 httpOrWsCode = 429,
-                                detail = attemptResult.message,
+                                detail = "Per-model search cooldown 60s",
                                 cooldownMsOverride = QUOTA_CIRCUIT_BREAKER_MS,
                                 nowMs = nowAfter
                             )
                         }
-                        return@withContext record(attemptResult)
                     }
 
                     is SearchResult.BadRequestOrModel -> {
@@ -399,6 +439,17 @@ class LiveWebSearchEngine(
                 }
             }
 
+            if (!isRetryAttempt && lastFailure is SearchResult.QuotaExceeded) {
+                val quotaFailure = lastFailure as SearchResult.QuotaExceeded
+                retryQueue?.enqueueIfAllowed(
+                    kind = PendingRetryKind.WEB_SEARCH,
+                    query = cleanQuery,
+                    trigger = PendingRetryTrigger.COOLDOWN_END,
+                    locationHint = cleanLocation,
+                    cooldownDelayMs = quotaFailure.retryAfterMs,
+                    nowMs = nowMsProvider()
+                )
+            }
             record(lastFailure)
         }
     }
@@ -481,17 +532,24 @@ class LiveWebSearchEngine(
     private fun classifyHttpError(code: Int, sanitizedErr: String): SearchResult {
         val lower = sanitizedErr.lowercase(Locale.ROOT)
         return when {
-            code == 401 || code == 403 -> SearchResult.InvalidApiKey("API key rejected (HTTP $code).")
+            code == 401 || code == 403 -> SearchResult.InvalidApiKey(
+                HumanSpokenErrorFormatter.toPlainSpokenMessage("INVALID_API_KEY", "english")
+            )
             code == 400 && (lower.contains("api_key_invalid") || lower.contains("api key not valid") || lower.contains("invalid api key")) ->
-                SearchResult.InvalidApiKey("Invalid API key (HTTP 400).")
+                SearchResult.InvalidApiKey(
+                    HumanSpokenErrorFormatter.toPlainSpokenMessage("INVALID_API_KEY", "english")
+                )
             code == 429 -> SearchResult.QuotaExceeded()
-            code == 503 -> SearchResult.BadRequestOrModel(503, "Search service temporarily busy (HTTP 503).")
+            code == 503 -> SearchResult.BadRequestOrModel(
+                503,
+                HumanSpokenErrorFormatter.toPlainSpokenMessage("BUSY_503", "english")
+            )
             code == 400 || code == 404 -> SearchResult.BadRequestOrModel(
                 code,
-                sanitizedErr.ifBlank { "Search model/request rejected (HTTP $code)." }
+                sanitizedErr.ifBlank { HumanSpokenErrorFormatter.toPlainSpokenMessage("UNAVAILABLE", "english") }
             )
             else -> SearchResult.UnexpectedError(
-                sanitizedErr.ifBlank { "Web search failed (HTTP $code)." }
+                HumanSpokenErrorFormatter.toPlainSpokenMessage("UNEXPECTED", "english")
             )
         }
     }
@@ -541,7 +599,7 @@ class LiveWebSearchEngine(
 
         val DEFAULT_SEARCH_MODELS: List<String> = emptyList()
 
-        private val sharedQuotaBlockedUntilMs = AtomicLong(0L)
+        private val perModelQuotaBlockedUntilMs = ConcurrentHashMap<String, Long>()
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val LOCAL_DATE_TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm z", Locale.US)
 
@@ -550,11 +608,11 @@ class LiveWebSearchEngine(
 
         fun resetLastResultCode() {
             _lastResultCode.value = "NONE"
-            sharedQuotaBlockedUntilMs.set(0L)
+            perModelQuotaBlockedUntilMs.clear()
         }
 
         fun resetQuotaCircuitBreakerForTesting() {
-            sharedQuotaBlockedUntilMs.set(0L)
+            perModelQuotaBlockedUntilMs.clear()
         }
 
         fun normalizeCacheToken(raw: String): String {

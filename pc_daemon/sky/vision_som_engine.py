@@ -205,6 +205,21 @@ class UrllibGeminiGenerateTransport:
         return "".join(str(p.get("text") or "") for p in out_parts if isinstance(p, dict)).strip()
 
 
+def bgra_to_rgba_fast(bgra_bytes: bytes, width: int, height: int) -> bytes:
+    """Fast BGRA->RGBA conversion with zero per-pixel Python loops (Pillow raw decode or slice swap)."""
+    if not bgra_bytes:
+        return b""
+    try:
+        from PIL import Image  # Optional fast C-level decoder
+
+        img = Image.frombytes("RGBA", (int(width), int(height)), bgra_bytes, "raw", "BGRA")
+        return img.tobytes()
+    except Exception:
+        rgba = bytearray(bgra_bytes)
+        rgba[0::4], rgba[2::4] = rgba[2::4], rgba[0::4]
+        return bytes(rgba)
+
+
 class LazyMssScreenCaptureBackend:
     """Lazy `mss` RAM-only screen capture backend (zero disk temp files)."""
 
@@ -226,11 +241,8 @@ class LazyMssScreenCaptureBackend:
             else:
                 mon = sct.monitors[0]
             shot = sct.grab(mon)
-            # Convert BGRA -> RGBA in memory without touching disk
-            bgra = bytearray(shot.bgra)
-            for i in range(0, len(bgra), 4):
-                bgra[i], bgra[i + 2] = bgra[i + 2], bgra[i]
-            return (bytes(bgra), int(shot.width), int(shot.height))
+            rgba = bgra_to_rgba_fast(bytes(shot.bgra), int(shot.width), int(shot.height))
+            return (rgba, int(shot.width), int(shot.height))
 
 
 def should_auto_trigger_vision(

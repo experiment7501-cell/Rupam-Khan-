@@ -254,10 +254,12 @@ class JarvisV75DynamicOsAgentAndVoiceTest {
         assertEquals(1, tapCount)
         assertNull(agent.currentPendingConfirmation())
 
-        // Expiry guard: after > 45s, confirmation expires cleanly with zero taps
+        // Accessibility window: remains alive at 46s for slow/elderly speakers, expires after TIER_C_TTL_MS (120s)
         val paused2 = agent.runGoal("order sneakers again")
         assertEquals("AWAITING_CONFIRMATION", paused2.status)
         nowMs += 46_000L
+        assertNotNull(agent.currentPendingConfirmation())
+        nowMs += (AndroidAutonomousAgent.TIER_C_TTL_MS - 46_000L) + 1_000L
         assertNull(agent.currentPendingConfirmation())
         val expired = agent.resolvePendingConfirmation(approved = true)
         assertFalse(expired.ok)

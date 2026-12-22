@@ -63,11 +63,14 @@ class AndroidVisionSomEngine(
         if (GeminiModelResolver.isChatQuotaBlockedNow()) {
             return VisionSomTapTarget(false, reason = "QUOTA_EXCEEDED_429")
         }
-        val candidateModel = GeminiModelResolver.resolveChatModels(
+        val candidates = GeminiModelResolver.resolveForegroundToolModels(
             context = service,
             apiKey = apiKey,
             forceRefresh = false
-        ).firstOrNull() ?: return VisionSomTapTarget(false, reason = "NO_VISION_MODEL_RESOLVED")
+        ).take(2)
+        if (candidates.isEmpty()) {
+            return VisionSomTapTarget(false, reason = "NO_VISION_MODEL_RESOLVED")
+        }
 
         val rawBitmap = captureRamBitmap(service)
             ?: return VisionSomTapTarget(false, reason = "SCREENSHOT_FAILED")
@@ -134,53 +137,53 @@ class AndroidVisionSomEngine(
             )
             put("generationConfig", JSONObject().put("responseMimeType", "application/json").put("temperature", 0.1))
         }
-        val req = Request.Builder()
-            .url("https://generativelanguage.googleapis.com/v1beta/models/$candidateModel:generateContent?key=$apiKey")
-            .post(payload.toString().toRequestBody("application/json".toMediaType()))
-            .build()
-
         JarvisPipelineDiagnostics.recordAndroidVisionSomFallback()
-        return try {
-            var failReason = "HTTP_ERROR"
-            val body = withContext(Dispatchers.IO) {
-                httpClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) {
-                        if (resp.code == 429) {
-                            failReason = "QUOTA_EXCEEDED_429"
-                            GeminiModelResolver.recordModelFailure(
-                                lane = com.jarvis.assistant.voice.ModelLane.CHAT,
-                                modelId = candidateModel,
-                                httpOrWsCode = 429,
-                                detail = "VisionSoM HTTP 429",
-                                cooldownMsOverride = 60_000L
-                            )
-                        } else if (resp.code == 404) {
-                            failReason = "MODEL_404"
-                            GeminiModelResolver.recordModelFailure(
-                                lane = com.jarvis.assistant.voice.ModelLane.CHAT,
-                                modelId = candidateModel,
-                                httpOrWsCode = 404,
-                                detail = "VisionSoM HTTP 404"
-                            )
+        var failReason = "HTTP_ERROR"
+        for (candidateModel in candidates) {
+            val req = Request.Builder()
+                .url("https://generativelanguage.googleapis.com/v1beta/models/$candidateModel:generateContent?key=$apiKey")
+                .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+            try {
+                val body = withContext(Dispatchers.IO) {
+                    httpClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) {
+                            val code = resp.code
+                            failReason = when (code) {
+                                429 -> "QUOTA_EXCEEDED_429"
+                                404 -> "MODEL_404"
+                                503 -> "SERVICE_BUSY_503"
+                                else -> "HTTP_ERROR_$code"
+                            }
+                            if (code == 429 || code == 404 || code == 503) {
+                                GeminiModelResolver.recordModelFailure(
+                                    lane = com.jarvis.assistant.voice.ModelLane.BACKGROUND,
+                                    modelId = candidateModel,
+                                    httpOrWsCode = code,
+                                    detail = "VisionSoM HTTP $code",
+                                    cooldownMsOverride = if (code == 429) 60_000L else null
+                                )
+                            }
+                            null
+                        } else {
+                            resp.body?.string().orEmpty()
                         }
-                        null
-                    } else {
-                        resp.body?.string().orEmpty()
                     }
+                } ?: continue
+
+                val text = JSONObject(body)
+                    .optJSONArray("candidates")
+                    ?.optJSONObject(0)
+                    ?.optJSONObject("content")
+                    ?.optJSONArray("parts")
+                    ?.optJSONObject(0)
+                    ?.optString("text", "")
+                    .orEmpty()
+                val parsed = JSONObject(text)
+                GeminiModelResolver.recordModelSuccess(com.jarvis.assistant.voice.ModelLane.BACKGROUND, candidateModel)
+                if (!parsed.optBoolean("found", false)) {
+                    return VisionSomTapTarget(false, reason = "NOT_FOUND")
                 }
-            } ?: return VisionSomTapTarget(false, reason = failReason)
-            val text = JSONObject(body)
-                .optJSONArray("candidates")
-                ?.optJSONObject(0)
-                ?.optJSONObject("content")
-                ?.optJSONArray("parts")
-                ?.optJSONObject(0)
-                ?.optString("text", "")
-                .orEmpty()
-            val parsed = JSONObject(text)
-            if (!parsed.optBoolean("found", false)) {
-                VisionSomTapTarget(false, reason = "NOT_FOUND")
-            } else {
                 val markIdx = parsed.optInt("mark_id", 0) - 1
                 val chosenEl = if (markIdx in safeMarks.indices) safeMarks[markIdx] else null
                 val resolvedX = if (chosenEl != null) {
@@ -193,16 +196,17 @@ class AndroidVisionSomEngine(
                 } else {
                     parsed.optDouble("y_pct", 50.0).toFloat()
                 }.coerceIn(6f, 94f)
-                VisionSomTapTarget(
+                return VisionSomTapTarget(
                     ok = true,
                     xPct = resolvedX,
                     yPct = resolvedY,
                     label = chosenEl?.label?.ifBlank { parsed.optString("label", "") } ?: parsed.optString("label", "")
                 )
+            } catch (_: Exception) {
+                failReason = "VISION_PARSE_ERROR"
             }
-        } catch (_: Exception) {
-            VisionSomTapTarget(false, reason = "VISION_PARSE_ERROR")
         }
+        return VisionSomTapTarget(false, reason = failReason)
     }
 
     /**
@@ -236,7 +240,7 @@ class AndroidVisionSomEngine(
     }
 
     companion object {
-        const val MAX_SOM_TAGS = 16
+        const val MAX_SOM_TAGS = 32
     }
 
     private suspend fun captureRamBitmap(service: JarvisAccessibilityService): Bitmap? {

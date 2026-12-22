@@ -237,7 +237,7 @@ class GeminiChatClient(
 
         GeminiModelResolver.beginUserChatTurn()
         try {
-        for (round in 0 until 4) {
+        for (round in 0 until 8) {
             coroutineContext.ensureActive()
             val roundCandidates = if (round == 0) {
                 modelsToTry

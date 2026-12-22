@@ -1,8 +1,11 @@
 package com.jarvis.assistant.automation
 
+import android.content.Context
 import androidx.annotation.Keep
 import com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics
 import com.jarvis.assistant.voice.GeminiModelResolver
+import com.jarvis.assistant.voice.HumanSpokenErrorFormatter
+import com.jarvis.assistant.voice.ModelLane
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -53,13 +56,22 @@ interface AgentActionPlanner {
         history: List<String>,
         apiKey: String
     ): PlannedAgentAction?
+
+    suspend fun planNextActionWithHints(
+        goal: String,
+        screen: GroundedScreenSnapshot,
+        history: List<String>,
+        apiKey: String,
+        optionalGuideHints: List<String> = emptyList()
+    ): PlannedAgentAction? = planNextAction(goal, screen, history, apiKey)
 }
 
 /**
  * Real online dynamic Gemini action planner resolving models via [GeminiModelResolver]
- * (zero hardcoded model IDs).
+ * (foreground tool lane, zero hardcoded model IDs, up to 2 healthy candidates with failover).
  */
 class GeminiAgentActionPlanner(
+    private val appContext: Context? = null,
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
@@ -71,17 +83,32 @@ class GeminiAgentActionPlanner(
         screen: GroundedScreenSnapshot,
         history: List<String>,
         apiKey: String
+    ): PlannedAgentAction? = planNextActionWithHints(goal, screen, history, apiKey, emptyList())
+
+    override suspend fun planNextActionWithHints(
+        goal: String,
+        screen: GroundedScreenSnapshot,
+        history: List<String>,
+        apiKey: String,
+        optionalGuideHints: List<String>
     ): PlannedAgentAction? {
         if (apiKey.trim().length < 16 || screen.privacyBlocked) return null
-        val modelId = GeminiModelResolver.resolveChatModels(
-            context = null,
+        val candidates = GeminiModelResolver.resolveForegroundToolModels(
+            context = appContext,
             apiKey = apiKey,
             forceRefresh = false
-        ).firstOrNull() ?: return null
+        ).take(2)
+        if (candidates.isEmpty()) return null
 
+        val hintsBlock = if (optionalGuideHints.isNotEmpty()) {
+            "\nOptional Past Hints (adapt freely if UI changed):\n" +
+                optionalGuideHints.take(3).joinToString("\n") { "- ${it.take(140)}" }
+        } else {
+            ""
+        }
         val prompt = """
             You are an Android UI navigation planner.
-            Goal: "$goal"
+            Goal: "$goal"$hintsBlock
             Current Screen Tree:
             ${screen.toPromptTree()}
             Prior Actions: ${history.joinToString(" -> ").ifBlank { "none" }}
@@ -97,52 +124,59 @@ class GeminiAgentActionPlanner(
             )
             put("generationConfig", JSONObject().put("responseMimeType", "application/json").put("temperature", 0.1))
         }
-        val req = Request.Builder()
-            .url("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$apiKey")
-            .post(payload.toString().toRequestBody("application/json".toMediaType()))
-            .build()
-        return try {
-            val body = withContext(Dispatchers.IO) {
-                httpClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) {
-                        if (resp.code == 429 || resp.code == 404) {
-                            GeminiModelResolver.recordModelFailure(
-                                lane = com.jarvis.assistant.voice.ModelLane.CHAT,
-                                modelId = modelId,
-                                httpOrWsCode = resp.code,
-                                detail = "Agent planner HTTP ${resp.code}",
-                                cooldownMsOverride = if (resp.code == 429) 60_000L else null
-                            )
+        for (modelId in candidates) {
+            val req = Request.Builder()
+                .url("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$apiKey")
+                .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+            try {
+                val body = withContext(Dispatchers.IO) {
+                    httpClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) {
+                            if (resp.code == 429 || resp.code == 404 || resp.code == 503) {
+                                GeminiModelResolver.recordModelFailure(
+                                    lane = ModelLane.BACKGROUND,
+                                    modelId = modelId,
+                                    httpOrWsCode = resp.code,
+                                    detail = "Agent planner HTTP ${resp.code}",
+                                    cooldownMsOverride = if (resp.code == 429) 60_000L else null
+                                )
+                            }
+                            null
+                        } else {
+                            resp.body?.string().orEmpty()
                         }
-                        null
-                    } else {
-                        resp.body?.string().orEmpty()
                     }
+                } ?: continue
+                val text = JSONObject(body)
+                    .optJSONArray("candidates")
+                    ?.optJSONObject(0)
+                    ?.optJSONObject("content")
+                    ?.optJSONArray("parts")
+                    ?.optJSONObject(0)
+                    ?.optString("text", "")
+                    .orEmpty()
+                val obj = JSONObject(text)
+                val parsed = PlannedAgentAction(
+                    action = obj.optString("action", "").trim().lowercase(),
+                    targetId = obj.optInt("target_id", 0),
+                    targetText = obj.optString("target_text", ""),
+                    direction = obj.optString("direction", "down"),
+                    xPct = obj.optDouble("x_pct", 50.0).toFloat(),
+                    yPct = obj.optDouble("y_pct", 50.0).toFloat(),
+                    text = obj.optString("text", ""),
+                    zoomIn = obj.optBoolean("zoom_in", true),
+                    rationale = obj.optString("rationale", "")
+                ).takeIf { it.action.isNotBlank() }
+                if (parsed != null) {
+                    GeminiModelResolver.recordModelSuccess(ModelLane.BACKGROUND, modelId)
+                    return parsed
                 }
-            } ?: return null
-            val text = JSONObject(body)
-                .optJSONArray("candidates")
-                ?.optJSONObject(0)
-                ?.optJSONObject("content")
-                ?.optJSONArray("parts")
-                ?.optJSONObject(0)
-                ?.optString("text", "")
-                .orEmpty()
-            val obj = JSONObject(text)
-            PlannedAgentAction(
-                action = obj.optString("action", "").trim().lowercase(),
-                targetId = obj.optInt("target_id", 0),
-                targetText = obj.optString("target_text", ""),
-                direction = obj.optString("direction", "down"),
-                xPct = obj.optDouble("x_pct", 50.0).toFloat(),
-                yPct = obj.optDouble("y_pct", 50.0).toFloat(),
-                text = obj.optString("text", ""),
-                zoomIn = obj.optBoolean("zoom_in", true),
-                rationale = obj.optString("rationale", "")
-            ).takeIf { it.action.isNotBlank() }
-        } catch (_: Exception) {
-            null
+            } catch (_: Exception) {
+                // Fail over to next healthy candidate once
+            }
         }
+        return null
     }
 }
 
@@ -203,12 +237,13 @@ class AndroidAutonomousAgent(
         apiKey: String = "",
         maxSteps: Int = 5,
         taskEpoch: Long = 0L,
-        allowExtendedSteps: Boolean = false
+        allowExtendedSteps: Boolean = false,
+        optionalGuideHints: List<String> = emptyList()
     ): AutonomousAgentOutcome {
         JarvisPipelineDiagnostics.recordAndroidAutonomousGoalRun()
         val cleanGoal = goal.trim()
         if (cleanGoal.isEmpty()) {
-            return AutonomousAgentOutcome(false, "BLOCKED", "Goal khaali tha.")
+            return AutonomousAgentOutcome(false, "BLOCKED", "Aapne bataya nahi kya karna hai. Kya aap ek baar phir se bol sakte hain?")
         }
         val effEpoch = if (taskEpoch > 0L) taskEpoch else TaskEpochCoordinator.beginNewEpoch()
 
@@ -223,15 +258,6 @@ class AndroidAutonomousAgent(
         var zeroLieRetries = 0
         val cachedSteps = skillCache.lookup(cleanGoal, appHint)
         val stepLimit = maxSteps.coerceIn(1, 8)
-
-        if (cachedSteps == null && GeminiModelResolver.isChatQuotaBlockedNow(clockMs())) {
-            return AutonomousAgentOutcome(
-                ok = false,
-                status = "QUOTA_BLOCKED",
-                message = "${GroundedToolResult.HARD_FACT_GUARD_TAG} Abhi API quota limit active hai, isliye multi-step screen agent start nahi ho saka. Basic YouTube/app commands bina API ke kaam karte rahenge.",
-                stepsExecuted = 0
-            )
-        }
 
         for (step in 0 until stepLimit) {
             if (!TaskEpochCoordinator.isCurrent(effEpoch)) {
@@ -256,7 +282,7 @@ class AndroidAutonomousAgent(
                 return AutonomousAgentOutcome(
                     ok = false,
                     status = "BLOCKED",
-                    message = "Accessibility permission is OFF — please turn on JARVIS Accessibility in Settings so I can tap and navigate apps.",
+                    message = HumanSpokenErrorFormatter.toPlainSpokenMessage("ACCESSIBILITY_OFFLINE", "hinglish"),
                     stepsExecuted = step
                 )
             }
@@ -287,7 +313,8 @@ class AndroidAutonomousAgent(
             }
 
             val planned = cachedSteps?.getOrNull(step)
-                ?: planner.planNextAction(cleanGoal, before, history, apiKey)
+                ?: findLocalAccessibilityFallbackAction(cleanGoal, before, history).takeIf { apiKey.trim().length < 16 || GeminiModelResolver.isChatQuotaBlockedNow(clockMs()) }
+                ?: planner.planNextActionWithHints(cleanGoal, before, history, apiKey, optionalGuideHints)
                 ?: findLocalAccessibilityFallbackAction(cleanGoal, before, history)
                 ?: run {
                     // Tier 3: Vision SoM fallback ONLY when Accessibility is online & quota is NOT blocked
@@ -296,7 +323,7 @@ class AndroidAutonomousAgent(
                         return AutonomousAgentOutcome(
                             ok = false,
                             status = "QUOTA_BLOCKED",
-                            message = "API quota limit hit — wait 1 minute and try again.",
+                            message = HumanSpokenErrorFormatter.toPlainSpokenMessage("QUOTA_429", "hinglish"),
                             stepsExecuted = step
                         )
                     }
@@ -312,10 +339,15 @@ class AndroidAutonomousAgent(
                         TaskEpochCoordinator.completeEpoch(effEpoch)
                         val honestMsg = when (vis.reason) {
                             "SCREENSHOT_API_UNAVAILABLE", "SCREENSHOT_FAILED" ->
-                                "Could not inspect screen via Accessibility or screenshot. Check Accessibility permission in Settings."
-                            "MISSING_API_KEY" -> "API key is missing — add your key in Settings to use multi-step planning."
-                            "QUOTA_EXCEEDED_429" -> "API quota limit hit — wait 1 minute and try again."
-                            else -> "Could not verify the next safe step on this screen (${vis.reason})."
+                                HumanSpokenErrorFormatter.toPlainSpokenMessage("ACCESSIBILITY_OFFLINE", "hinglish")
+                            "MISSING_API_KEY" ->
+                                HumanSpokenErrorFormatter.toPlainSpokenMessage("MISSING_API_KEY", "hinglish")
+                            "QUOTA_EXCEEDED_429" ->
+                                HumanSpokenErrorFormatter.toPlainSpokenMessage("QUOTA_429", "hinglish")
+                            "PRIVACY_FIREWALL_BLOCKED" ->
+                                HumanSpokenErrorFormatter.toPlainSpokenMessage("BANK_PROTECTED_SCREEN", "hinglish")
+                            else ->
+                                HumanSpokenErrorFormatter.toPlainSpokenMessage("UNAVAILABLE", "hinglish")
                         }
                         return AutonomousAgentOutcome(
                             ok = false,
@@ -359,7 +391,12 @@ class AndroidAutonomousAgent(
             }
 
             val res = executeSingleAction(planned, before, effEpoch)
-            history.add("${planned.action}:${if (res.ok) "ok" else "fail"}")
+            val actionSig = if (planned.action == "tap_element") {
+                "tap_element:${before.fingerprint.signatureHash}:${planned.targetId}:${if (res.ok) "ok" else "fail"}"
+            } else {
+                "${planned.action}:${if (res.ok) "ok" else "fail"}"
+            }
+            history.add(actionSig)
             if (res.ok) {
                 executedActions.add(planned)
                 val after = backend.captureSnapshot()
@@ -383,7 +420,7 @@ class AndroidAutonomousAgent(
                         return AutonomousAgentOutcome(
                             ok = false,
                             status = "EXHAUSTED",
-                            message = "Action ka screen pe asar confirm nahi hua, isliye ruk gaya.",
+                            message = "Screen par aage ka asar confirm nahi hua, isliye main suraksha se ruk gaya hoon.",
                             stepsExecuted = step + 1
                         )
                     }
@@ -392,10 +429,14 @@ class AndroidAutonomousAgent(
         }
         TaskEpochCoordinator.completeEpoch(effEpoch)
         if (executedActions.isNotEmpty()) {
-            skillCache.putVerified(cleanGoal, appHint, executedActions)
-            return AutonomousAgentOutcome(true, "COMPLETED", "Steps chal gaye.", stepsExecuted = executedActions.size)
+            return AutonomousAgentOutcome(
+                ok = false,
+                status = "PARTIAL",
+                message = "Maine ${executedActions.size} steps kar liye hain, lekin poora kaam abhi confirm nahi hua. Kya main aage badhoon?",
+                stepsExecuted = executedActions.size
+            )
         }
-        return AutonomousAgentOutcome(false, "EXHAUSTED", "Action verify nahi ho paya.")
+        return AutonomousAgentOutcome(false, "EXHAUSTED", "Main is screen par sahi agla step confirm nahi kar paya.")
     }
 
     suspend fun resolvePendingConfirmation(approved: Boolean): AutonomousAgentOutcome {
@@ -419,9 +460,20 @@ class AndroidAutonomousAgent(
         return AutonomousAgentOutcome(
             ok = res.ok,
             status = if (res.ok) "COMPLETED" else "EXHAUSTED",
-            message = if (res.ok) "Confirmed, kar diya." else res.message,
+            message = if (res.ok) "Confirm ho gaya, maine kar diya." else res.message,
             stepsExecuted = if (res.ok) 1 else 0
         )
+    }
+
+    suspend fun resolvePendingConfirmationByVoice(utterance: String): AutonomousAgentOutcome? {
+        if (currentPendingConfirmation() == null) return null
+        return when {
+            HumanSpokenErrorFormatter.isAffirmativeVoiceConfirmation(utterance) ->
+                resolvePendingConfirmation(approved = true)
+            HumanSpokenErrorFormatter.isNegativeVoiceConfirmation(utterance) ->
+                resolvePendingConfirmation(approved = false)
+            else -> null
+        }
     }
 
     private suspend fun executeSingleAction(
@@ -472,11 +524,16 @@ class AndroidAutonomousAgent(
         val tokens = g.split(Regex("[^a-z0-9]+"))
             .filter { it.length >= 3 && it !in STOP_WORDS }
         val clickable = screen.elements.filter { it.isClickable && !it.isPassword && it.label.isNotBlank() }
+        val screenSig = screen.fingerprint.signatureHash
         val bestHit = clickable.firstOrNull { el ->
             val lbl = el.label.lowercase()
-            tokens.any { tok -> lbl == tok || (tok.length >= 4 && lbl.contains(tok)) }
+            val alreadyTappedHere = history.any {
+                it == "tap_element:$screenSig:${el.id}:ok" ||
+                    it == "tap_element:$screenSig:${el.id}:fail"
+            }
+            !alreadyTappedHere && tokens.any { tok -> lbl == tok || (tok.length >= 4 && lbl.contains(tok)) }
         }
-        if (bestHit != null && history.none { it.startsWith("tap_element:") && it.contains("ok") }) {
+        if (bestHit != null) {
             return PlannedAgentAction(
                 action = "tap_element",
                 targetId = bestHit.id,
@@ -494,7 +551,7 @@ class AndroidAutonomousAgent(
     }
 
     companion object {
-        const val TIER_C_TTL_MS = 45_000L
+        const val TIER_C_TTL_MS = 120_000L
         const val MAX_AUTONOMOUS_CHECKIN_STEPS = 8
         private val TIER_C_REGEX = Regex(
             "\\b(?:pay|pay\\s+now|place\\s+order|buy\\s+now|checkout|proceed\\s+to\\s+pay|send\\s+money|send\\s+message|delete|remove\\s+permanently|uninstall|confirm\\s+order|transfer)\\b",

@@ -254,15 +254,24 @@ class LiveWebSearchEngineTest {
         assertTrue(unauthorized is SearchResult.InvalidApiKey)
         assertEquals(3, server.requestCount)
 
-        // 429 -> immediate 60s circuit-breaker (ZERO retry storm) and follow-up search stays blocked for 60s
+        // 429 on model 1 cools down ONLY model 1 and falls back cleanly once to healthy model 2 (max 2 attempts)
         server.enqueue(MockResponse().setResponseCode(429).setBody("""{"error":{"message":"Rate limit"}}"""))
-        val quota = engine.search("quota test", validTestApiKey, true)
-        assertTrue(quota is SearchResult.QuotaExceeded)
-        assertEquals(4, server.requestCount)
+        server.enqueue(MockResponse().setResponseCode(200).setBody(groundedResponseJson("Recovered on fallback model")))
+        val isolated = engine.search("per model isolation test", validTestApiKey, true)
+        assertTrue(isolated is SearchResult.Success)
+        assertEquals("Recovered on fallback model", (isolated as SearchResult.Success).summary)
+        assertEquals(5, server.requestCount)
+
+        // When remaining healthy model ALSO hits 429, follow-up search fails fast with 0 HTTP calls and plain language
+        server.enqueue(MockResponse().setResponseCode(429).setBody("""{"error":{"message":"Rate limit"}}"""))
+        val allBlocked = engine.search("quota exhaust test", validTestApiKey, true)
+        assertTrue(allBlocked is SearchResult.QuotaExceeded)
+        assertEquals(6, server.requestCount)
+        assertFalse((allBlocked as SearchResult.QuotaExceeded).message.contains("429"))
 
         val blockedFollowUp = engine.search("quota follow up", validTestApiKey, true)
         assertTrue(blockedFollowUp is SearchResult.QuotaExceeded)
-        assertEquals(4, server.requestCount)
+        assertEquals(6, server.requestCount)
     }
 
     @Test

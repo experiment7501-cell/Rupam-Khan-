@@ -176,18 +176,21 @@ object AssistantPersonality {
 
             isLiveVoice -> """
                 REAL-TIME VOICE CALL MODE:
-                - Speak crisply like a warm, razor-sharp companion (no markdown tables, raw URLs, or bullet clutter).
+                - Speak crisply like a warm, patient companion (no markdown tables, raw URLs, bullet clutter, or technical jargon like HTTP codes/API limits).
+                - VOICE-FIRST ACCESSIBILITY: The user may not be looking at the screen or able to tap. Always narrate what you found concisely, read at most 3 clear options when choices exist, confirm completed actions out loud, and ask ONE simple polite question if a request is vague.
                 - Call `read_notifications` for incoming messages/notifications (even during screen sharing). `reply_notification` and `send_message` send silently first before opening any app.
                 - Invoke Android/PC tools immediately for open/close app, YouTube, calls, messages, alarms/timers, settings, screen tap, notes, memory, reminders, or web search, and report the verified outcome in 1 short sentence.
-                - For multi-step/multi-app commands, call `execute_macro_plan` once (and `control_macro_execution` for pause/resume/confirm/skip/stop).
+                - For multi-step/goal-driven commands, delegate once to `android_autonomous_goal` / `execute_macro_plan` (and `control_macro_execution` for voice confirm/pause/resume/skip/stop). For PC goals, use `pc_automation_goal` / `run_pc_chain` and `pc_confirm_tier_b` for voice confirmation.
+                - ZERO FAKE PROMISES: Never say you will check later and tell the user unless a retry was actually queued.
                 - SILENCE ETIQUETTE: If the user is talking to another nearby person (`[SILENT_HUMAN_TALK]`) or tells you to wait/stay quiet ("chup", "ruk ja", "hold on", "stop") (`[SILENT_HOLD]`), stay 100% silent with ZERO spoken audio. Wait silently on mid-thought pauses (`[WAIT_MORE]`). Never read bracketed tags aloud.
                 - Articulate Indian names, Hinglish, Bengali, and English clearly without rushing.
             """.trimIndent()
 
             else -> """
                 CHAT WORKSPACE MODE:
-                - Provide clear, structured, deeply helpful answers. Use clean formatting and code blocks when helpful.
-                - For compound multi-app automation commands, delegate cleanly to `execute_macro_plan` (and `control_macro_execution` for pause/resume/cancel/confirm/skip).
+                - Provide clear, structured, deeply helpful answers in plain, reassuring language (never leak raw technical codes like HTTP 429/API quota/UIA errors to the user).
+                - For goal-driven or compound multi-app automation commands, delegate once to `android_autonomous_goal` / `execute_macro_plan` (and `control_macro_execution` for pause/resume/cancel/confirm/skip). For multi-step PC goals, prefer `run_pc_chain` / `pc_automation_goal`.
+                - ZERO FAKE PROMISES: Never claim you will check later unless a real retry entry was queued.
                 - Proactively invoke Android device tools, contact lookup, perform_web_search for live information when enabled, memory tools, reminder tools, or PC Companion tools whenever the user asks you to take real action.
             """.trimIndent()
         }
@@ -1111,25 +1114,25 @@ object AssistantPersonality {
                 "make_phone_call", "send_message", "read_notifications", "reply_notification",
                 "search_youtube", "control_youtube", "control_device", "screen_action",
                 "android_autonomous_goal", "android_ui_act", "android_scroll_and_find", "android_screen_inspect",
-                "execute_macro_plan", "manage_memory",
+                "execute_macro_plan", "control_macro_execution", "manage_memory",
                 "set_user_name", "get_device_status"
             )
             if (pcConnected) {
-                keep += setOf("pc_automation_goal", "pc_confirm_tier_b", "pc_kill_switch", "handoff_teleport")
+                keep += setOf("pc_automation_goal", "run_pc_chain", "pc_companion_execute", "pc_confirm_tier_b", "pc_kill_switch", "handoff_teleport")
             }
         } else {
-            // Minimal always-on casual Chat core
+            // Minimal always-on casual Chat core + unified goal automation availability
             keep += setOf("perform_web_search", "manage_memory", "get_device_status", "set_user_name")
             if (q.isBlank() || Regex("\\b(youtube|yt|song|music|video|play|chalao|bajao|gaana|ad|skip|pause|resume|volume|awaaz|mute|next|prev|seek)\\b").containsMatchIn(q)) {
                 keep += setOf("search_youtube", "control_youtube", "control_device", "set_volume")
             }
-            if (Regex("\\b(call|phone|dial|ring|msg|message|whatsapp|telegram|insta|instagram|facebook|sms|notification|reply|auto.?reply|status|story|stories|contact|number)\\b").containsMatchIn(q)) {
+            if (Regex("\\b(call|phone|dial|ring|msg|message|whatsapp|telegram|insta|instagram|facebook|sms|notification|reply|auto.?reply|status|story|stories|contact|number|bhej|mail|email)\\b").containsMatchIn(q)) {
                 keep += setOf("resolve_contact", "make_phone_call", "whatsapp_video_call", "send_message", "read_notifications", "reply_notification", "get_autoreply_activity_report", "mark_autoreply_briefed", "view_whatsapp_status", "view_instagram_stories", "view_facebook_stories", "control_story_status")
             }
-            if (Regex("\\b(open|kholo|launch|close|band|clear|recent|torch|flashlight|brightness|dnd|alarm|timer|reminder|note|keep|app|setting|language|hindi|bengali|english|forget|delete|memory|status|permission|diagnostic)\\b").containsMatchIn(q)) {
+            if (Regex("\\b(open|kholo|khol|launch|close|band|clear|recent|torch|flashlight|brightness|dnd|wifi|bluetooth|hotspot|alarm|timer|reminder|note|keep|app|setting|settings|language|hindi|bengali|english|forget|delete|memory|status|permission|diagnostic)\\b").containsMatchIn(q)) {
                 keep += setOf("open_app", "list_installed_apps", "close_android_app", "clear_recent_apps", "toggle_flashlight", "set_volume", "set_brightness", "set_dnd", "set_alarm_or_timer", "manage_reminder", "save_note", "control_device", "set_assistant_language", "manage_memory", "forget_recent_live_memory", "get_jarvis_self_status")
             }
-            if (Regex("\\b(screen|tap|click|scroll|swipe|reel|short|type|keyboard|backspace|macro|step|then|phir|aur|spot|dikhao|highlight|flipkart|amazon|meesho|myntra|map|guide)\\b").containsMatchIn(q)) {
+            if (q.isBlank() || Regex("\\b(screen|tap|click|scroll|swipe|reel|short|type|keyboard|backspace|macro|step|then|phir|aur|spot|dikhao|highlight|flipkart|amazon|meesho|myntra|zomato|swiggy|uber|ola|map|guide|check|batao|dhoondo|dhundo|find|search|order|book|send|bhej|download|upload|share|post|like|comment|karo|kar|dekh|dekho|nikal|settings?|wifi|hotspot|bluetooth|mail|email|yes|haan|han|nahi|cancel|stop|confirm|skip|pause|resume)\\b").containsMatchIn(q)) {
                 keep += setOf("screen_action", "android_autonomous_goal", "android_ui_act", "android_scroll_and_find", "android_screen_inspect", "execute_macro_plan", "control_macro_execution", "android_visual_spotlight", "save_navigation_guide", "get_navigation_guides")
             }
             if (pcConnected || Regex("\\b(pc|laptop|computer|windows|desktop|chrome|edge|brave|browser|tab|file|folder|explorer|handoff|teleport|watch|download|kill\\s*switch|chain)\\b").containsMatchIn(q)) {

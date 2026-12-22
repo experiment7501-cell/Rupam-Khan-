@@ -84,11 +84,11 @@ class GeminiMacroPlannerProvider(
             var lastError = ""
             val useDynamic = modelCandidates.isEmpty()
             val initialModels = if (useDynamic) {
-                GeminiModelResolver.resolveBackgroundModels(appContext, apiKey)
+                GeminiModelResolver.resolveForegroundToolModels(appContext, apiKey)
             } else {
                 modelCandidates
             }
-            val queue = ArrayDeque(initialModels)
+            val queue = ArrayDeque(initialModels.take(2))
             val attempted = mutableSetOf<String>()
             var refreshedAfter404 = false
             while (queue.isNotEmpty()) {
@@ -187,11 +187,11 @@ class GeminiMacroPlannerProvider(
             val mediaType = "application/json; charset=utf-8".toMediaType()
             val useDynamic = modelCandidates.isEmpty()
             val initialVisionModels = if (useDynamic) {
-                GeminiModelResolver.resolveBackgroundModels(appContext, apiKey)
+                GeminiModelResolver.resolveForegroundToolModels(appContext, apiKey)
             } else {
                 modelCandidates
             }
-            val visionQueue = ArrayDeque(initialVisionModels)
+            val visionQueue = ArrayDeque(initialVisionModels.take(2))
             val visionAttempted = mutableSetOf<String>()
             var visionRefreshedAfter404 = false
             while (visionQueue.isNotEmpty()) {

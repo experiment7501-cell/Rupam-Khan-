@@ -1210,6 +1210,42 @@ object GeminiModelResolver {
         return _stateFlow.value.backgroundCandidates
     }
 
+    /**
+     * Foreground user-initiated tool lane (Web Search, Goal Planning, Vision Fallback).
+     * Unlike [resolveBackgroundModels], this is NOT paused while [activeUserChatTurns] > 0,
+     * ensuring active Chat turns never starve their own requested tools. Prioritizes healthy
+     * high-RPD Flash models first (Free-Tier friendly), falling back to healthy Chat models.
+     */
+    fun resolveForegroundToolModels(
+        context: Context?,
+        apiKey: String,
+        forceRefresh: Boolean = false,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<String> {
+        val ctx = resolveCtx(context)
+        ModelHealthAndQuotaTracker.pruneExpired(nowMs)
+        val cleanKey = JarvisSettings.sanitizeGeminiApiKey(apiKey)
+        val fp = keyFingerprint(cleanKey)
+        val manualLive = getManualLiveOverride(ctx)
+        val manualChat = getManualChatOverride(ctx)
+
+        if (!JarvisSettings.isValidGeminiApiKeyFormat(cleanKey)) {
+            setUnconfiguredState(manualLive, manualChat)
+            return emptyList()
+        }
+
+        val entry = getOrFetchEntry(ctx, cleanKey, fp, forceRefresh, nowMs)
+        publishStates(entry, fp, manualLive, manualChat, nowMs)
+        val combined = (_stateFlow.value.backgroundCandidates + _stateFlow.value.chatCandidates)
+            .map { normalizeShortModelId(it) }
+            .filter { it.isNotBlank() }
+            .distinct()
+        return combined.filterNot {
+            ModelHealthAndQuotaTracker.isTemporarilyOrPermanentlySkipped(ModelLane.BACKGROUND, it, nowMs) &&
+                ModelHealthAndQuotaTracker.isTemporarilyOrPermanentlySkipped(ModelLane.CHAT, it, nowMs)
+        }.ifEmpty { combined }
+    }
+
     fun resolveTtsModels(
         context: Context?,
         apiKey: String,
