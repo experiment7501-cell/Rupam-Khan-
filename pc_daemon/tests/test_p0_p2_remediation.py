@@ -23,7 +23,7 @@ import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
@@ -173,28 +173,49 @@ class TestP0P2RemediationAndMiniPill(unittest.TestCase):
             overlay.stop()
 
     def test_system_tray_idempotent_nim_delete_on_overlay_stop(self) -> None:
-        tray = _Win32SystemTrayIcon()
-        self.assertTrue(tray.ensure_added(hwnd=1234))
-        self.assertTrue(tray.status()["added"])
-        tray.update_tooltip("JARVIS PC — Listening...")
-        self.assertEqual(tray.status()["tooltip"], "JARVIS PC — Listening...")
-        self.assertTrue(tray.remove())
-        self.assertFalse(tray.remove())
-        st = tray.status()
-        self.assertFalse(st["added"])
-        self.assertTrue(st["deleted"])
-        self.assertEqual(st["delete_calls"], 1)
+        recorded_calls = []
 
-        overlay = FloatingSkyOverlay(backend=_FakeOverlayBackend())
-        overlay.start()
-        self.assertTrue(overlay.flush_queue_for_sync())
-        overlay.stop()
-        # Calling stop twice must keep NIM_DELETE idempotent
-        overlay.stop()
-        t_stat = overlay.tray_status()
-        self.assertFalse(t_stat["added"])
-        self.assertTrue(t_stat["deleted"])
-        self.assertLessEqual(t_stat["delete_calls"], 1)
+        def _fake_shell_notify(message: int, hwnd: int = 0) -> bool:
+            recorded_calls.append((message, hwnd))
+            return True
+
+        with patch.object(_Win32SystemTrayIcon, "_call_shell_notify", side_effect=_fake_shell_notify):
+            tray = _Win32SystemTrayIcon()
+            self.assertTrue(tray.ensure_added(hwnd=1234))
+            self.assertTrue(tray.ensure_added(hwnd=1234))
+            self.assertTrue(tray.status()["added"])
+            tray.update_tooltip("JARVIS PC — Listening...")
+            self.assertEqual(tray.status()["tooltip"], "JARVIS PC — Listening...")
+            self.assertTrue(tray.remove())
+            self.assertFalse(tray.remove())
+            st = tray.status()
+            self.assertFalse(st["added"])
+            self.assertTrue(st["deleted"])
+            self.assertEqual(st["delete_calls"], 1)
+            self.assertEqual(
+                recorded_calls,
+                [
+                    (_Win32SystemTrayIcon.NIM_ADD, 1234),
+                    (_Win32SystemTrayIcon.NIM_MODIFY, 1234),
+                    (_Win32SystemTrayIcon.NIM_DELETE, 1234),
+                ],
+            )
+
+            recorded_calls.clear()
+            overlay = FloatingSkyOverlay(backend=_FakeOverlayBackend())
+            overlay.start()
+            self.assertTrue(overlay.flush_queue_for_sync())
+            overlay.stop()
+            # Calling stop twice must keep NIM_DELETE idempotent
+            overlay.stop()
+            t_stat = overlay.tray_status()
+            self.assertFalse(t_stat["added"])
+            self.assertTrue(t_stat["deleted"])
+            self.assertEqual(t_stat["delete_calls"], 1)
+            self.assertEqual(
+                [msg for msg, _hwnd in recorded_calls],
+                [_Win32SystemTrayIcon.NIM_ADD, _Win32SystemTrayIcon.NIM_DELETE],
+            )
 
     def test_daemon_live_voice_routes_all_five_sky_rpcs_and_drives_pill(self) -> None:
         daemon = object.__new__(JarvisPcDaemonServer)
