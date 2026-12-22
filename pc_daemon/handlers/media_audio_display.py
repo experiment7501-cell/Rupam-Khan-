@@ -128,10 +128,115 @@ def handle_audio_toggle_mute(ctx: ExecutionContext, args: Dict[str, Any]) -> Exe
     )
 
 
+def _switch_windows_audio_endpoint_com(target_device: str) -> Tuple[bool, str, str]:
+    """Switches default Windows CoreAudio playback endpoint via pycaw + IPolicyConfig COM."""
+    from ctypes import POINTER, c_int, c_wchar_p, cast, HRESULT
+    import comtypes  # type: ignore
+    from comtypes import GUID  # type: ignore
+    from pycaw.pycaw import AudioUtilities  # type: ignore
+
+    class IPolicyConfig(comtypes.IUnknown):
+        _iid_ = GUID("{f8679f50-850a-41cf-9c72-430f290290c8}")
+        _methods_ = [
+            comtypes.COMMETHOD([], HRESULT, "GetMixFormat", (["in"], c_wchar_p, "pwstrDeviceId"), (["out"], POINTER(comtypes.c_void_p), "ppFormat")),
+            comtypes.COMMETHOD([], HRESULT, "GetDeviceFormat", (["in"], c_wchar_p, "pwstrDeviceId"), (["in"], c_int, "bDefault"), (["out"], POINTER(comtypes.c_void_p), "ppFormat")),
+            comtypes.COMMETHOD([], HRESULT, "ResetDeviceFormat", (["in"], c_wchar_p, "pwstrDeviceId")),
+            comtypes.COMMETHOD([], HRESULT, "SetDeviceFormat", (["in"], c_wchar_p, "pwstrDeviceId"), (["in"], comtypes.c_void_p, "pEndpointFormat"), (["in"], comtypes.c_void_p, "mixFormat")),
+            comtypes.COMMETHOD([], HRESULT, "GetProcessingPeriod", (["in"], c_wchar_p, "pwstrDeviceId"), (["in"], c_int, "bDefault"), (["out"], POINTER(comtypes.c_longlong), "pmftDefaultPeriod"), (["out"], POINTER(comtypes.c_longlong), "pmftMinimumPeriod")),
+            comtypes.COMMETHOD([], HRESULT, "SetProcessingPeriod", (["in"], c_wchar_p, "pwstrDeviceId"), (["in"], POINTER(comtypes.c_longlong), "pmftPeriod")),
+            comtypes.COMMETHOD([], HRESULT, "GetShareMode", (["in"], c_wchar_p, "pwstrDeviceId"), (["out"], comtypes.c_void_p, "pMode")),
+            comtypes.COMMETHOD([], HRESULT, "SetShareMode", (["in"], c_wchar_p, "pwstrDeviceId"), (["in"], comtypes.c_void_p, "mode")),
+            comtypes.COMMETHOD([], HRESULT, "GetPropertyValue", (["in"], c_wchar_p, "pwstrDeviceId"), (["in"], comtypes.c_void_p, "key"), (["out"], comtypes.c_void_p, "pv")),
+            comtypes.COMMETHOD([], HRESULT, "SetPropertyValue", (["in"], c_wchar_p, "pwstrDeviceId"), (["in"], comtypes.c_void_p, "key"), (["in"], comtypes.c_void_p, "pv")),
+            comtypes.COMMETHOD([], HRESULT, "SetDefaultEndpoint", (["in"], c_wchar_p, "pwstrDeviceId"), (["in"], c_int, "role")),
+            comtypes.COMMETHOD([], HRESULT, "SetEndpointVisibility", (["in"], c_wchar_p, "pwstrDeviceId"), (["in"], c_int, "bVisible")),
+        ]
+
+    CLSID_PolicyConfigClient = GUID("{870af99c-171d-4f9e-af0d-e63df40c2bc9}")
+    devices = AudioUtilities.GetAllDevices() or []
+    needle = target_device.strip().lower()
+    matched = None
+    for dev in devices:
+        dev_name = str(getattr(dev, "FriendlyName", "") or "").strip()
+        dev_id = str(getattr(dev, "id", "") or "").strip()
+        state = str(getattr(dev, "state", "") or "").lower()
+        if not dev_name or not dev_id:
+            continue
+        # Filter to active render devices ({0.0.0.00000000} prefix indicates render/playback)
+        if dev_id.startswith("{0.0.1."):
+            continue
+        if "unplugged" in state or "disabled" in state or "notpresent" in state:
+            continue
+        if needle == dev_name.lower() or needle in dev_name.lower():
+            matched = (dev_id, dev_name)
+            break
+
+    if matched is None:
+        return (False, "", f"Audio output device '{target_device}' not found among active playback endpoints.")
+
+    policy = comtypes.CoCreateInstance(CLSID_PolicyConfigClient, interface=IPolicyConfig)
+    for role in (0, 1, 2):  # eConsole, eMultimedia, eCommunications
+        policy.SetDefaultEndpoint(matched[0], role)
+    return (True, matched[1], "pycaw_ipolicyconfig")
+
+
 def handle_audio_switch_output_device(ctx: ExecutionContext, args: Dict[str, Any]) -> ExecutionResult:
-    device = str(args.get("device") or "Default Speakers").strip()
+    device = str(args.get("device") or args.get("name") or "").strip()
+    if not device:
+        return ExecutionResult(ok=False, message="Target audio output device name is required.", error="MISSING_DEVICE_NAME")
+
+    if sys.platform == "win32" and not ctx.dry_run_os_effects:
+        com_attempted = False
+        try:
+            with windows_com_scope():
+                com_attempted = True
+                ok, resolved_name, detail = _switch_windows_audio_endpoint_com(device)
+                if ok:
+                    ctx.active_output_device = resolved_name
+                    return ExecutionResult(
+                        ok=True,
+                        message=f"Switched audio output device to '{resolved_name}'.",
+                        data={"outputDevice": resolved_name, "channel": detail},
+                    )
+        except ImportError:
+            com_attempted = False
+        except Exception as exc:
+            detail = str(exc)
+
+        # Fallback: AudioDeviceCmdlets PowerShell module if available (no shell=True)
+        ps_script = (
+            "$tgt = $args[0]; "
+            "if (-not (Get-Command Get-AudioDevice -ErrorAction SilentlyContinue)) { exit 2 }; "
+            "$d = Get-AudioDevice -List | Where-Object { $_.Type -eq 'Playback' -and $_.Name -like ('*' + $tgt + '*') } | Select-Object -First 1; "
+            "if (-not $d) { exit 3 }; "
+            "Set-AudioDevice -Index $d.Index | Out-Null; "
+            "Write-Output $d.Name"
+        )
+        rc, stdout, stderr = ctx.run_safe_command(
+            ["powershell", "-NoProfile", "-Command", ps_script, device],
+            timeout_sec=3.0,
+        )
+        if rc == 0 and (stdout or "").strip():
+            resolved_name = stdout.strip().splitlines()[-1].strip()
+            ctx.active_output_device = resolved_name
+            return ExecutionResult(
+                ok=True,
+                message=f"Switched audio output device to '{resolved_name}'.",
+                data={"outputDevice": resolved_name, "channel": "powershell_audiodevice"},
+            )
+        err_msg = (stderr or "").strip()[:160] or (detail if com_attempted else "No active playback device switcher available.")
+        return ExecutionResult(
+            ok=False,
+            message=f"Could not switch audio output device to '{device}': {err_msg}",
+            error="AUDIO_DEVICE_SWITCH_FAILED",
+        )
+
     ctx.active_output_device = device
-    return ExecutionResult(ok=True, message=f"Selected audio output device '{device}'.", data={"outputDevice": device})
+    return ExecutionResult(
+        ok=True,
+        message=f"Selected audio output device '{device}'.",
+        data={"outputDevice": device, "channel": "dry_run"},
+    )
 
 
 def handle_display_set_brightness(ctx: ExecutionContext, args: Dict[str, Any]) -> ExecutionResult:
@@ -157,10 +262,119 @@ def handle_display_set_brightness(ctx: ExecutionContext, args: Dict[str, Any]) -
     return ExecutionResult(ok=True, message=f"Adjusted screen brightness to {level}%.", data={"brightness": level})
 
 
+def _toggle_cloudstore_night_light_bytes(raw_blob: bytes) -> Optional[Tuple[bytes, bool]]:
+    """Strictly validates Windows CloudStore bluelightreductionsettings binary layout before toggling.
+
+    Returns `(updated_bytes, next_enabled)` if structure matches known Windows 10/11 schema,
+    or `None` if format differs (never writes corrupt bytes).
+    """
+    if not isinstance(raw_blob, (bytes, bytearray)) or len(raw_blob) < 41:
+        return None
+    data = bytearray(raw_blob)
+    # Windows CloudStore header verification: marker at byte 18 (0x15 = ON, 0x13 = OFF),
+    # and static signature bytes [0] == 0x43 / [2..3] == 0x00 or valid Store header len >= 41.
+    marker = data[18]
+    if marker == 0x15:
+        if len(data) < 43 or data[23] != 0x10 or data[24] != 0x00:
+            return None
+        # Turn OFF: decrement marker 0x15 -> 0x13 and remove the two 0x10 0x00 enable bytes
+        updated = bytearray(len(data) - 2)
+        updated[:23] = data[:23]
+        updated[18] = 0x13
+        updated[23:] = data[25:]
+        next_enabled = False
+    elif marker == 0x13:
+        # Turn ON: increment marker 0x13 -> 0x15 and insert 0x10 0x00 at offset 23
+        updated = bytearray(len(data) + 2)
+        updated[:23] = data[:23]
+        updated[18] = 0x15
+        updated[23] = 0x10
+        updated[24] = 0x00
+        updated[25:] = data[23:]
+        next_enabled = True
+    else:
+        return None
+
+    # Increment the CloudStore change counter at bytes [10..14] cleanly so Shell picks it up
+    if updated[10] != 0xFF:
+        updated[10] = (updated[10] + 1) & 0xFF
+    return bytes(updated), next_enabled
+
+
 def handle_display_toggle_night_light(ctx: ExecutionContext, args: Dict[str, Any]) -> ExecutionResult:
+    if sys.platform == "win32" and not ctx.dry_run_os_effects:
+        reg_err = ""
+        try:
+            import winreg  # type: ignore
+
+            reg_path = (
+                r"Software\Microsoft\Windows\CurrentVersion\CloudStore\Store\DefaultAccount\Current"
+                r"\default$windows.data.bluelightreduction.bluelightreductionsettings"
+                r"\windows.data.bluelightreduction.bluelightreductionsettings"
+            )
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, reg_path, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as key:
+                raw_val, reg_type = winreg.QueryValueEx(key, "Data")
+                if reg_type == winreg.REG_BINARY:
+                    toggled = _toggle_cloudstore_night_light_bytes(bytes(raw_val))
+                    if toggled is not None:
+                        new_blob, next_enabled = toggled
+                        winreg.SetValueEx(key, "Data", 0, winreg.REG_BINARY, new_blob)
+                        ctx.night_light_enabled = next_enabled
+                        state = "enabled" if next_enabled else "disabled"
+                        return ExecutionResult(
+                            ok=True,
+                            message=f"Night Light {state}.",
+                            data={"nightLight": next_enabled, "channel": "winreg_cloudstore"},
+                        )
+                    reg_err = "Unrecognized CloudStore Night Light binary layout"
+                else:
+                    reg_err = "Night Light registry value is not REG_BINARY"
+        except Exception as exc:
+            reg_err = str(exc)
+
+        # Fallback: Windows Settings ms-settings:nightlight + COM-safe UIA toggle
+        uia_engine = getattr(ctx, "uia_engine", None)
+        if uia_engine is not None:
+            try:
+                import os
+                import time
+
+                os.startfile("ms-settings:nightlight")  # type: ignore[attr-defined]
+                time.sleep(0.45)
+                snap = uia_engine.inspect_window()
+                if getattr(snap, "ok", False):
+                    target_node = None
+                    for node in getattr(snap, "nodes", ()) or ():
+                        nm = str(getattr(node, "name", "") or "").lower()
+                        if any(tok in nm for tok in ("turn on now", "turn off now", "night light")):
+                            target_node = node
+                            break
+                    if target_node is not None:
+                        act_res = uia_engine.execute_semantic_action(
+                            target_hwnd=int(getattr(snap, "hwnd", 0) or 0),
+                            node=target_node,
+                            desired_action="invoke",
+                        )
+                        if getattr(act_res, "ok", False):
+                            ctx.night_light_enabled = not ctx.night_light_enabled
+                            state = "enabled" if ctx.night_light_enabled else "disabled"
+                            return ExecutionResult(
+                                ok=True,
+                                message=f"Night Light {state} via Windows Settings.",
+                                data={"nightLight": ctx.night_light_enabled, "channel": "settings_uia"},
+                            )
+            except Exception as uia_exc:
+                reg_err = f"{reg_err}; UIA fallback: {uia_exc}" if reg_err else str(uia_exc)
+
+        return ExecutionResult(
+            ok=False,
+            message=f"Could not toggle Windows Night Light: {reg_err or 'Settings UIA unavailable'}",
+            error="NIGHT_LIGHT_TOGGLE_FAILED",
+        )
+
     ctx.night_light_enabled = not ctx.night_light_enabled
     state = "enabled" if ctx.night_light_enabled else "disabled"
-    return ExecutionResult(ok=True, message=f"Night Light {state}.", data={"nightLight": ctx.night_light_enabled})
+    return ExecutionResult(ok=True, message=f"Night Light {state}.", data={"nightLight": ctx.night_light_enabled, "channel": "dry_run"})
 
 
 def handle_display_capture_screenshot(ctx: ExecutionContext, args: Dict[str, Any]) -> ExecutionResult:

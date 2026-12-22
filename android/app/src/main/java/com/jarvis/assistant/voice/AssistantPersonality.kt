@@ -127,13 +127,13 @@ object AssistantPersonality {
             USER IDENTITY (CLEAN SLATE):
             - The user has NOT told you their name yet.
             - Address them naturally as a close friend using "$addressedUser" (or respectful "aap/apni" pronouns; use "Sir" ONLY if the user explicitly configured "Sir" as honorific; NEVER say "User" or "User Dost", never invent or assume any personal name, job, city, or background facts).
-            - As soon as the user tells you their name, IMMEDIATELY invoke `set_user_name` (and `save_memory` for any personal details they share) so you remember them automatically.
+            - As soon as the user tells you their name, IMMEDIATELY invoke `set_user_name` (and `manage_memory` with action='save' for any personal details they share) so you remember them automatically.
             """.trimIndent()
         } else {
             """
             USER IDENTITY:
             - Address the user naturally as "$addressedUser" with warm close-friend respect (respectful "aap/apni" in Hindi/Bengali).
-            - Never invent personal facts beyond what is explicitly stored in the User Long-Term Memory Bank. If the user updates their name, invoke `set_user_name`; if they share new personal facts or preferences, save them with `save_memory`.
+            - Never invent personal facts beyond what is explicitly stored in the User Long-Term Memory Bank. If the user updates their name, invoke `set_user_name`; if they share new personal facts or preferences, save them with `manage_memory` (action='save').
             - ANTI-PARROT & ZERO LEAK: Never repeat the user's command words back verbatim before answering/acting; jump straight to the natural reply or concise outcome. Never say "digital friend", spam "Sorry Sir", or output raw `<ctrl...>` / `emotion_*` / `*(...)*` tags.
             """.trimIndent()
         }
@@ -717,8 +717,8 @@ object AssistantPersonality {
                     name = "control_device",
                     description = "Execute system-level Android controls: media playback (media_play_pause, media_next, media_previous), ringer mode (ringer_silent, ringer_vibrate, ringer_normal), clipboard (clipboard_copy, clipboard_get), share_text, or open_url.",
                     properties = mapOf(
-                        "action" to prop("string", "media_play_pause | media_next | media_previous | ringer_silent | ringer_vibrate | ringer_normal | clipboard_copy | clipboard_get | share_text | open_url | toggle_quick_tile"),
-                        "value" to prop("string", "URL, text to copy/share, or quick tile name (e.g. Wi-Fi, Bluetooth, Hotspot, Auto-rotate)")
+                        "action" to prop("string", "media_play_pause | media_next | media_previous | ringer_silent | ringer_vibrate | ringer_normal | clipboard_copy | clipboard_get | share_text | open_url"),
+                        "value" to prop("string", "URL or text to copy/share")
                     ),
                     required = listOf("action")
                 )
@@ -726,12 +726,12 @@ object AssistantPersonality {
             arr.put(
                 fn(
                     name = "screen_action",
-                    description = "Inspect or control the active Android screen via JARVIS Accessibility Service (inspect, click_text, click_index, tap_xy, double_tap, long_press, drag, zoom_in, zoom_out, swipe, scroll_to_top, scroll_to_bottom, type_text, press_enter, select_all, copy, cut, paste, clear_text, toggle_quick_tile, back, home, recents, notifications, quick_settings, lock_screen, take_screenshot, split_screen, story_control, whatsapp_status, instagram_stories, facebook_stories, youtube_search, read_notifications, clear_notifications).",
+                    description = "Execute Android UI editing, node clicking, quick tiles, and system navigation (click_text, click_index, drag, zoom_in, zoom_out, scroll_to_top, scroll_to_bottom, type_text, press_enter, select_all, copy, cut, paste, clear_text, backspace, dismiss_keyboard, toggle_quick_tile, recents, notifications, quick_settings, lock_screen, take_screenshot, split_screen, clear_notifications).",
                     properties = mapOf(
-                        "action" to prop("string", "Screen action name"),
-                        "target" to prop("string", "Text target, direction (up/down/left/right), quick tile name, or story command"),
+                        "action" to prop("string", "Screen, editing, quick-tile, or system nav action name"),
+                        "target" to prop("string", "Visible text target or quick tile name (e.g. Wi-Fi, Bluetooth, Hotspot)"),
                         "text" to prop("string", "Text to type or search"),
-                        "index" to prop("integer", "Element index from inspect screen snapshot"),
+                        "index" to prop("integer", "Element index from android_screen_inspect snapshot"),
                         "x" to prop("number", "Optional normalized 0..1000 or pixel X"),
                         "y" to prop("number", "Optional normalized 0..1000 or pixel Y"),
                         "end_x" to prop("number", "Optional end X for drag gesture"),
@@ -869,7 +869,7 @@ object AssistantPersonality {
             arr.put(
                 fn(
                     name = "manage_memory",
-                    description = "Save, update, list, recall, or delete a persistent fact in JARVIS Memory Bank or save a spoken contact nickname.",
+                    description = "Save, update, list, recall, or delete persistent facts in JARVIS Memory Bank, or save a spoken contact nickname.",
                     properties = mapOf(
                         "action" to prop("string", "save | update | delete | list | recall | save_nickname"),
                         "category" to prop("string", "user_profile | preferences | habits_routines | facts | saved | corrections"),
@@ -881,38 +881,6 @@ object AssistantPersonality {
                         "phone" to prop("string", "Optional phone number when action=save_nickname")
                     ),
                     required = listOf("action")
-                )
-            )
-            arr.put(
-                fn(
-                    name = "save_memory",
-                    description = "Quickly store a persistent personal fact or preference into JARVIS Memory Bank.",
-                    properties = mapOf(
-                        "content" to prop("string", "The memory fact to save"),
-                        "category" to prop("string", "user_profile | preferences | habits_routines | facts | saved | corrections"),
-                        "importance" to prop("integer", "Importance 1..5")
-                    ),
-                    required = listOf("content")
-                )
-            )
-            arr.put(
-                fn(
-                    name = "recall_memory",
-                    description = "Search JARVIS Memory Bank for facts, preferences, or contacts matching a query.",
-                    properties = mapOf(
-                        "query" to prop("string", "Keyword or topic to recall from memory bank")
-                    ),
-                    required = listOf("query")
-                )
-            )
-            arr.put(
-                fn(
-                    name = "delete_memory",
-                    description = "Forget/remove a saved memory matching a keyword or phrase.",
-                    properties = mapOf(
-                        "query" to prop("string", "Keyword or phrase of the memory to delete")
-                    ),
-                    required = listOf("query")
                 )
             )
             arr.put(
@@ -1142,15 +1110,15 @@ object AssistantPersonality {
                 "toggle_flashlight", "set_alarm_or_timer", "manage_reminder", "resolve_contact",
                 "make_phone_call", "send_message", "read_notifications", "reply_notification",
                 "search_youtube", "control_youtube", "control_device", "screen_action",
-                "android_autonomous_goal", "execute_macro_plan", "save_memory", "recall_memory",
+                "android_autonomous_goal", "execute_macro_plan", "manage_memory",
                 "set_user_name", "get_device_status"
             )
             if (pcConnected) {
                 keep += setOf("pc_automation_goal", "pc_confirm_tier_b", "pc_kill_switch", "handoff_teleport")
             }
         } else {
-            // Minimal always-on casual Chat core (5 tools instead of 74!)
-            keep += setOf("perform_web_search", "save_memory", "recall_memory", "get_device_status", "set_user_name")
+            // Minimal always-on casual Chat core
+            keep += setOf("perform_web_search", "manage_memory", "get_device_status", "set_user_name")
             if (q.isBlank() || Regex("\\b(youtube|yt|song|music|video|play|chalao|bajao|gaana|ad|skip|pause|resume|volume|awaaz|mute|next|prev|seek)\\b").containsMatchIn(q)) {
                 keep += setOf("search_youtube", "control_youtube", "control_device", "set_volume")
             }
@@ -1158,9 +1126,9 @@ object AssistantPersonality {
                 keep += setOf("resolve_contact", "make_phone_call", "whatsapp_video_call", "send_message", "read_notifications", "reply_notification", "get_autoreply_activity_report", "mark_autoreply_briefed", "view_whatsapp_status", "view_instagram_stories", "view_facebook_stories", "control_story_status")
             }
             if (Regex("\\b(open|kholo|launch|close|band|clear|recent|torch|flashlight|brightness|dnd|alarm|timer|reminder|note|keep|app|setting|language|hindi|bengali|english|forget|delete|memory|status|permission|diagnostic)\\b").containsMatchIn(q)) {
-                keep += setOf("open_app", "list_installed_apps", "close_android_app", "clear_recent_apps", "toggle_flashlight", "set_volume", "set_brightness", "set_dnd", "set_alarm_or_timer", "manage_reminder", "save_note", "control_device", "set_assistant_language", "manage_memory", "delete_memory", "forget_recent_live_memory", "get_jarvis_self_status")
+                keep += setOf("open_app", "list_installed_apps", "close_android_app", "clear_recent_apps", "toggle_flashlight", "set_volume", "set_brightness", "set_dnd", "set_alarm_or_timer", "manage_reminder", "save_note", "control_device", "set_assistant_language", "manage_memory", "forget_recent_live_memory", "get_jarvis_self_status")
             }
-            if (Regex("\\b(screen|tap|click|scroll|swipe|reel|short|type|macro|step|then|phir|aur|spot|dikhao|highlight|flipkart|amazon|meesho|myntra|map|guide)\\b").containsMatchIn(q)) {
+            if (Regex("\\b(screen|tap|click|scroll|swipe|reel|short|type|keyboard|backspace|macro|step|then|phir|aur|spot|dikhao|highlight|flipkart|amazon|meesho|myntra|map|guide)\\b").containsMatchIn(q)) {
                 keep += setOf("screen_action", "android_autonomous_goal", "android_ui_act", "android_scroll_and_find", "android_screen_inspect", "execute_macro_plan", "control_macro_execution", "android_visual_spotlight", "save_navigation_guide", "get_navigation_guides")
             }
             if (pcConnected || Regex("\\b(pc|laptop|computer|windows|desktop|chrome|edge|brave|browser|tab|file|folder|explorer|handoff|teleport|watch|download|kill\\s*switch|chain)\\b").containsMatchIn(q)) {

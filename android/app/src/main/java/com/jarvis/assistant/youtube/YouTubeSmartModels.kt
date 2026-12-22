@@ -135,6 +135,9 @@ data class YouTubeControlResult(
         put("timestampSec", timestampSec)
         put("message", message)
         if (error.isNotBlank()) put("error", error)
+        if (!ok && error == "NEEDS_USER_TAP") {
+            put("status", "NEEDS_USER_TAP")
+        }
     }
 }
 

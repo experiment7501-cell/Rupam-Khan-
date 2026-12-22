@@ -363,18 +363,14 @@ class NativeToolExecutor(
                         val targetPhone = best?.phone ?: recipient.filter { it.isDigit() || it == '+' }
                         ScreenVisionGate.withAutomationGate("Replying via $platform") {
                             withContext(automationDispatcher) {
-                                val (ok, msg) = deviceController.sendPlatformMessage(
+                                val grounded = deviceController.sendPlatformMessageGrounded(
                                     platform = platform,
                                     recipientName = targetName,
                                     phoneNumber = targetPhone,
                                     message = message,
                                     mode = "auto"
                                 )
-                                JSONObject()
-                                    .put("ok", ok)
-                                    .put("method", "app_ui_fallback")
-                                    .put("recipient", targetName)
-                                    .put("message", msg)
+                                grounded.toJson().put("method", "app_ui_fallback")
                             }
                         }
                     } else {
@@ -442,14 +438,13 @@ class NativeToolExecutor(
                 } else {
                     ScreenVisionGate.withAutomationGate("Sending via $platform") {
                         withContext(automationDispatcher) {
-                            val (ok, msg) = deviceController.sendPlatformMessage(
+                            deviceController.sendPlatformMessageGrounded(
                                 platform = platform,
                                 recipientName = targetName,
                                 phoneNumber = targetPhone,
                                 message = message,
                                 mode = mode
-                            )
-                            JSONObject().put("ok", ok).put("recipient", targetName).put("message", msg)
+                            ).toJson()
                         }
                     }
                 }

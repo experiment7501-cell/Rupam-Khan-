@@ -178,6 +178,24 @@ def handle_uia_click_element_by_name(ctx: ExecutionContext, args: Dict[str, Any]
     return ExecutionResult(ok=True, message=f"Invoked UIA control '{label}'.", data={"label": label, "channel": "DRY_RUN"})
 
 
+def _click_rect_center(ctx: ExecutionContext, rect: Any) -> bool:
+    if rect is None:
+        return False
+    width = int(getattr(rect, "width", 0) or 0)
+    height = int(getattr(rect, "height", 0) or 0)
+    if width <= 0 or height <= 0:
+        return False
+    cx, cy = getattr(rect, "center", (0, 0))
+    if ctx.kill_switch is not None:
+        ctx.kill_switch.update_automation_cursor(int(cx), int(cy))
+    if sys.platform == "win32" and not ctx.dry_run_os_effects:
+        user32 = ctypes.windll.user32
+        user32.SetCursorPos(int(cx), int(cy))
+        user32.mouse_event(0x0002, 0, 0, 0, 0)
+        user32.mouse_event(0x0004, 0, 0, 0, 0)
+    return True
+
+
 def handle_uia_set_field_value(ctx: ExecutionContext, args: Dict[str, Any]) -> ExecutionResult:
     field_name = str(args.get("field") or args.get("name") or "").strip()
     value = str(args.get("value") or args.get("text") or "")
@@ -190,9 +208,90 @@ def handle_uia_set_field_value(ctx: ExecutionContext, args: Dict[str, Any]) -> E
         )
     if not field_name:
         return ExecutionResult(ok=False, message="Target field name is required.", error="MISSING_FIELD_NAME")
+
+    uia_engine = getattr(ctx, "uia_engine", None)
+    if uia_engine is not None and not ctx.dry_run_os_effects:
+        try:
+            snap = uia_engine.inspect_window()
+            if not getattr(snap, "ok", True):
+                err_code = str(getattr(snap, "error", "") or "UIA_INSPECT_FAILED")
+                return ExecutionResult(
+                    ok=False,
+                    message=f"Could not inspect active window for field '{field_name}' ({err_code}).",
+                    error=err_code,
+                    blocked_by_safety=bool(getattr(snap, "privacy_blocked", False) or getattr(snap, "elevated_blocked", False)),
+                )
+            target_hwnd = int(getattr(snap, "hwnd", 0) or 0)
+            target_node = _find_uia_node_in_list(getattr(snap, "nodes", ()) or (), field_name.lower())
+            if target_node is None:
+                return ExecutionResult(
+                    ok=False,
+                    message=f"UIA field '{field_name}' was not found in the active window.",
+                    error="UIA_FIELD_NOT_FOUND",
+                    data={"field": field_name},
+                )
+            if bool(getattr(target_node, "is_password", False)) or is_secret_or_otp_context(str(getattr(target_node, "name", "") or "")):
+                return ExecutionResult(
+                    ok=False,
+                    message="Refused UIA fill on password/OTP/card input control.",
+                    error="SECRET_FIELD_BLOCKED",
+                    blocked_by_safety=True,
+                )
+            res = uia_engine.execute_semantic_action(
+                target_hwnd=target_hwnd,
+                node=target_node,
+                desired_action="set_value",
+                value=value,
+            )
+            if getattr(res, "ok", False):
+                return ExecutionResult(
+                    ok=True,
+                    message=f"Set UIA field '{field_name}' via native semantic pattern ({len(value)} chars).",
+                    data={"field": field_name, "length": len(value), "channel": "UIA_VALUE_PATTERN"},
+                )
+            if getattr(res, "privacy_blocked", False) or getattr(res, "elevated_blocked", False):
+                return ExecutionResult(
+                    ok=False,
+                    message=str(getattr(res, "message", "") or f"Blocked setting '{field_name}'."),
+                    error=str(getattr(res, "error", "") or "UIA_BLOCKED"),
+                    blocked_by_safety=True,
+                )
+            focused = _click_rect_center(ctx, getattr(target_node, "rect", None))
+            if not focused:
+                inv = uia_engine.execute_semantic_action(target_hwnd=target_hwnd, node=target_node, desired_action="invoke")
+                focused = bool(getattr(inv, "ok", False))
+            if not focused:
+                return ExecutionResult(
+                    ok=False,
+                    message=f"UIA field '{field_name}' could not be focused for input.",
+                    error="UIA_FOCUS_FAILED",
+                    data={"field": field_name},
+                )
+            ctx.send_hotkey_os(["ctrl", "a"])
+            ctx.write_clipboard_os(value)
+            ctx.send_hotkey_os(["ctrl", "v"])
+            return ExecutionResult(
+                ok=True,
+                message=f"Focused and filled UIA field '{field_name}' ({len(value)} chars).",
+                data={"field": field_name, "length": len(value), "channel": "UIA_FOCUS_PASTE"},
+            )
+        except Exception as exc:
+            return ExecutionResult(
+                ok=False,
+                message=f"UIA set field failed for '{field_name}': {exc}",
+                error="UIA_SET_FIELD_FAILED",
+            )
+
+    if sys.platform == "win32" and not ctx.dry_run_os_effects:
+        return ExecutionResult(
+            ok=False,
+            message="Windows UIA engine is unavailable to locate and fill named fields safely.",
+            error="UIA_UNAVAILABLE",
+        )
+
     ctx.write_clipboard_os(value)
     ctx.send_hotkey_os(["ctrl", "v"])
-    return ExecutionResult(ok=True, message=f"Filled UIA field '{field_name}' ({len(value)} chars).", data={"field": field_name, "length": len(value)})
+    return ExecutionResult(ok=True, message=f"Filled UIA field '{field_name}' ({len(value)} chars).", data={"field": field_name, "length": len(value), "channel": "DRY_RUN"})
 
 
 def handle_vision_locate_and_click(ctx: ExecutionContext, args: Dict[str, Any]) -> ExecutionResult:
@@ -208,27 +307,215 @@ def handle_vision_locate_and_click(ctx: ExecutionContext, args: Dict[str, Any]) 
     return ExecutionResult(ok=True, message=f"Executed vision fallback click at ({x}, {y}).", data={"x": x, "y": y})
 
 
+def _extract_local_ocr_text(ctx: ExecutionContext, args: Dict[str, Any]) -> Tuple[str, str]:
+    shot = ctx.capture_screenshot_b64()
+    if shot.get("headlessFallback") or not shot.get("base64"):
+        return "", ""
+
+    import base64
+    import io
+    import tempfile
+    from pathlib import Path
+
+    raw_bytes = base64.b64decode(shot["base64"])
+    x = int(args.get("x", 0) or 0)
+    y = int(args.get("y", 0) or 0)
+    w = int(args.get("width", 0) or 0)
+    h = int(args.get("height", 0) or 0)
+
+    png_bytes = raw_bytes
+    img_obj = None
+    try:
+        from PIL import Image  # type: ignore
+
+        img_obj = Image.open(io.BytesIO(raw_bytes))
+        if w > 0 and h > 0:
+            left = max(0, x)
+            top = max(0, y)
+            right = min(img_obj.width, left + w)
+            bottom = min(img_obj.height, top + h)
+            if right > left and bottom > top:
+                img_obj = img_obj.crop((left, top, right, bottom))
+        out_buf = io.BytesIO()
+        img_obj.save(out_buf, format="PNG")
+        png_bytes = out_buf.getvalue()
+    except Exception:
+        img_obj = None
+
+    if sys.platform == "win32":
+        tmp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tf:
+                tf.write(png_bytes)
+                tmp_path = Path(tf.name)
+            escaped = str(tmp_path).replace("'", "''")
+            ps_script = (
+                "$ErrorActionPreference='Stop'; "
+                "Add-Type -AssemblyName System.Runtime.WindowsRuntime; "
+                "[void][Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime]; "
+                "[void][Windows.Graphics.Imaging.BitmapDecoder,Windows.Graphics.Imaging,ContentType=WindowsRuntime]; "
+                "[void][Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime]; "
+                "$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -like 'IAsyncOperation*' })[0]; "
+                "$await = { param($op, $type) $m = $asTask.MakeGenericMethod($type); $t = $m.Invoke($null, @($op)); $t.GetAwaiter().GetResult() }; "
+                f"$file = & $await ([Windows.Storage.StorageFile]::GetFileFromPathAsync('{escaped}')) ([Windows.Storage.StorageFile]); "
+                "$stream = & $await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream]); "
+                "$dec = & $await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder]); "
+                "$bmp = & $await ($dec.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap]); "
+                "$ocr = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages(); "
+                "$res = & $await ($ocr.RecognizeAsync($bmp)) ([Windows.Media.Ocr.OcrResult]); "
+                "Write-Output $res.Text"
+            )
+            rc, out, _ = ctx.run_safe_command(["powershell", "-NoProfile", "-Command", ps_script], timeout_sec=8.0)
+            if rc == 0 and out.strip():
+                return out.strip(), "WINRT_OCR"
+        except Exception:
+            pass
+        finally:
+            if tmp_path is not None:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except Exception:
+                    pass
+
+    if img_obj is not None:
+        try:
+            import pytesseract  # type: ignore
+
+            text = str(pytesseract.image_to_string(img_obj) or "").strip()
+            if text:
+                return text, "TESSERACT_OCR"
+        except Exception:
+            pass
+
+    return "", ""
+
+
 def handle_vision_ocr_region(ctx: ExecutionContext, args: Dict[str, Any]) -> ExecutionResult:
-    raw_ocr = str(args.get("observedText") or f"Foreground: {ctx.get_foreground_window_title()}")
-    clean_text, flagged = sanitize_untrusted_text(raw_ocr)
+    if ctx.dry_run_os_effects:
+        raw_ocr = str(args.get("observedText") or f"Foreground: {ctx.get_foreground_window_title()}")
+        clean_text, flagged = sanitize_untrusted_text(raw_ocr)
+        return ExecutionResult(
+            ok=True,
+            message=f"OCR region inspected ({len(clean_text)} chars).",
+            data={"text": clean_text, "injectionFiltered": flagged, "channel": "DRY_RUN"},
+        )
+
+    extracted, channel = _extract_local_ocr_text(ctx, args)
+    if not extracted:
+        uia_engine = getattr(ctx, "uia_engine", None)
+        if uia_engine is not None:
+            try:
+                snap = uia_engine.inspect_window()
+                if getattr(snap, "ok", False):
+                    lines: List[str] = []
+                    for node in getattr(snap, "nodes", ()) or ():
+                        val = str(getattr(node, "value_preview", "") or "").strip()
+                        name = str(getattr(node, "name", "") or "").strip()
+                        piece = val or name
+                        if piece:
+                            lines.append(piece)
+                    if lines:
+                        extracted = "\n".join(lines[:40])
+                        channel = "UIA_TEXT_FALLBACK"
+            except Exception:
+                pass
+
+    if not extracted:
+        return ExecutionResult(
+            ok=False,
+            message="No text could be extracted because local OCR and UIA text backends are unavailable.",
+            error="OCR_UNAVAILABLE",
+        )
+
+    clean_text, flagged = sanitize_untrusted_text(extracted)
     return ExecutionResult(
         ok=True,
-        message=f"OCR region inspected ({len(clean_text)} chars).",
-        data={"text": clean_text, "injectionFiltered": flagged},
+        message=f"OCR region inspected via {channel} ({len(clean_text)} chars).",
+        data={"text": clean_text, "injectionFiltered": flagged, "channel": channel},
     )
 
 
 def handle_skill_replay_learned_macro(ctx: ExecutionContext, args: Dict[str, Any]) -> ExecutionResult:
+    from . import dispatch_capability
+
     skill_id = str(args.get("skillId") or args.get("name") or "").strip()
-    steps = ctx.learned_macros.get(skill_id)
+    steps = ctx.learned_macros.get(skill_id) if skill_id else None
     if steps is None:
         steps = list(args.get("steps") or [])
     if not skill_id and not steps:
         return ExecutionResult(ok=False, message="No learned skill ID or steps supplied.", error="MISSING_SKILL")
+    if not steps:
+        return ExecutionResult(
+            ok=False,
+            message=f"Learned skill '{skill_id}' has no recorded steps to replay.",
+            error="EMPTY_SKILL_STEPS",
+            data={"skillId": skill_id, "stepCount": 0},
+        )
+
+    step_results: List[Dict[str, Any]] = []
+    for idx, step in enumerate(steps):
+        if ctx.kill_switch is not None and ctx.kill_switch.is_aborted():
+            return ExecutionResult(
+                ok=False,
+                message="Learned skill replay aborted by PC Kill-Switch.",
+                error="ABORTED_BY_KILL_SWITCH",
+                killed_by_user=True,
+                data={"skillId": skill_id, "stepCount": len(steps), "executedSteps": len(step_results), "stepResults": step_results},
+            )
+        if isinstance(step, str):
+            cap_key = step.strip()
+            step_args: Dict[str, Any] = {}
+        elif isinstance(step, dict):
+            cap_key = str(step.get("capabilityId") or step.get("codeName") or step.get("action") or "").strip()
+            raw_step_args = step.get("arguments") if isinstance(step.get("arguments"), dict) else step.get("args")
+            step_args = dict(raw_step_args) if isinstance(raw_step_args, dict) else {}
+        else:
+            return ExecutionResult(
+                ok=False,
+                message=f"Invalid macro step format at index {idx}.",
+                error="INVALID_MACRO_STEP",
+                data={"skillId": skill_id, "stepCount": len(steps), "executedSteps": len(step_results), "failedStepIndex": idx},
+            )
+
+        norm_key = cap_key.lower().removeprefix("pc_")
+        if cap_key == "#106" or norm_key == "skill_replay_learned_macro":
+            return ExecutionResult(
+                ok=False,
+                message="Recursive learned-skill invocation is blocked.",
+                error="RECURSIVE_MACRO_BLOCKED",
+                blocked_by_safety=True,
+                data={"skillId": skill_id, "stepCount": len(steps), "executedSteps": len(step_results), "failedStepIndex": idx},
+            )
+
+        res = dispatch_capability(ctx, cap_key, step_args)
+        step_results.append({
+            "stepIndex": idx,
+            "capability": cap_key,
+            "ok": res.ok,
+            "message": res.message,
+            "error": res.error,
+        })
+        if res.killed_by_user:
+            return ExecutionResult(
+                ok=False,
+                message=res.message or "Learned skill replay killed by user.",
+                error=res.error or "ABORTED_BY_KILL_SWITCH",
+                killed_by_user=True,
+                data={"skillId": skill_id, "stepCount": len(steps), "executedSteps": len(step_results), "failedStepIndex": idx, "stepResults": step_results},
+            )
+        if not res.ok:
+            return ExecutionResult(
+                ok=False,
+                message=f"Learned skill '{skill_id or 'inline'}' failed at step {idx + 1}: {res.message}",
+                error=res.error or "MACRO_STEP_FAILED",
+                blocked_by_safety=res.blocked_by_safety,
+                data={"skillId": skill_id, "stepCount": len(steps), "executedSteps": len(step_results), "failedStepIndex": idx, "stepResults": step_results},
+            )
+
     return ExecutionResult(
         ok=True,
-        message=f"Replayed learned PC skill '{skill_id or 'inline'}' ({len(steps)} step(s)).",
-        data={"skillId": skill_id, "stepCount": len(steps)},
+        message=f"Replayed learned PC skill '{skill_id or 'inline'}' ({len(step_results)}/{len(steps)} step(s) executed).",
+        data={"skillId": skill_id, "stepCount": len(steps), "executedSteps": len(step_results), "stepResults": step_results},
     )
 
 

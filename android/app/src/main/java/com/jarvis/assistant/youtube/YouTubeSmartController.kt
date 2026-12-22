@@ -927,12 +927,14 @@ object YouTubeSmartController {
         seconds: Double? = null,
         timestampSec: Int? = null,
         controllerOverride: MediaController? = null,
-        rootOverride: AccessibilityNodeInfo? = null
+        rootOverride: AccessibilityNodeInfo? = null,
+        a11yOverride: JarvisAccessibilityService? = null
     ): YouTubeControlResult {
         val appCtx = context.applicationContext
         val act = action.trim().lowercase(Locale.ROOT).replace("-", "_")
         val controller = controllerOverride ?: getActiveYouTubeMediaController(appCtx)
-        val root = rootOverride ?: JarvisAccessibilityService.getInstance()?.rootInActiveWindow
+        val a11y = a11yOverride ?: JarvisAccessibilityService.getInstance()
+        val root = rootOverride ?: a11y?.rootInActiveWindow
 
         when (act) {
             "skip_ad", "ad_skip" -> return skipAdFromTree(root, isAutoTrigger = false)
@@ -969,6 +971,29 @@ object YouTubeSmartController {
                 dispatchMediaKey(appCtx, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
                 JarvisPipelineDiagnostics.recordYtAndroidVideoSkipNextPrev()
                 return YouTubeControlResult(ok = true, action = "prev_video", method = "media_key", message = "Pichli video chala di hai.")
+            }
+
+            "fullscreen", "full_screen", "enter_fullscreen", "exit_fullscreen", "toggle_fullscreen" -> {
+                if (tryClickFullscreenControl(root)) {
+                    return YouTubeControlResult(
+                        ok = true,
+                        action = "fullscreen",
+                        method = "a11y_hud",
+                        message = "YouTube fullscreen toggle kar diya hai."
+                    )
+                }
+                val isA11yMissing = root == null
+                return YouTubeControlResult(
+                    ok = false,
+                    action = "fullscreen",
+                    method = if (isA11yMissing) "a11y_unavailable" else "a11y_button_missing",
+                    error = "NEEDS_USER_TAP",
+                    message = if (isA11yMissing) {
+                        "Accessibility active nahi hai — player par Fullscreen button tap karein."
+                    } else {
+                        "Fullscreen control screen par nahi mila — video player par tap karke Fullscreen dabaiye."
+                    }
+                )
             }
 
             "seek", "seek_forward", "forward", "seek_backward", "backward", "rewind", "seek_to" -> {
@@ -1016,13 +1041,42 @@ object YouTubeSmartController {
                     JarvisPipelineDiagnostics.recordYtAndroidWebControlSeek()
                     return YouTubeControlResult(ok = true, action = act, method = "web_control_a11y", message = "Video seek kar diya hai.")
                 }
-                // Calibrated double-tap gesture fallback on YouTube App
-                JarvisPipelineDiagnostics.recordYtAndroidGestureSeek()
+                // Real calibrated double-tap Accessibility gesture fallback on YouTube player
+                if (a11y == null) {
+                    return YouTubeControlResult(
+                        ok = false,
+                        action = act,
+                        method = "a11y_unavailable",
+                        error = "NEEDS_USER_TAP",
+                        message = "MediaSession aur Accessibility dono unavailable hain — video par double-tap karke seek karein."
+                    )
+                }
+                val screenSize = runCatching { a11y.getRealScreenSize() }.getOrNull()
+                val width = (screenSize?.getOrNull(0) ?: 1080).coerceAtLeast(360)
+                val height = (screenSize?.getOrNull(1) ?: 2400).coerceAtLeast(640)
+                val isForward = (deltaSec ?: 10.0) >= 0.0
+                val tapX = if (isForward) width * 0.78f else width * 0.22f
+                val tapY = if (width > height) height * 0.45f else height * 0.22f
+                val firstTap = runCatching { a11y.dispatchTapGesture(tapX, tapY, 45L) }.getOrDefault(false)
+                if (firstTap) {
+                    SystemClock.sleep(75L)
+                }
+                val secondTap = firstTap && runCatching { a11y.dispatchTapGesture(tapX, tapY, 45L) }.getOrDefault(false)
+                if (secondTap) {
+                    JarvisPipelineDiagnostics.recordYtAndroidGestureSeek()
+                    return YouTubeControlResult(
+                        ok = true,
+                        action = act,
+                        method = "gesture_double_tap",
+                        message = "YouTube player par double-tap seek kar diya hai."
+                    )
+                }
                 return YouTubeControlResult(
-                    ok = true,
+                    ok = false,
                     action = act,
-                    method = "gesture_double_tap",
-                    message = "YouTube seek gesture request kar diya hai."
+                    method = "gesture_double_tap_failed",
+                    error = "FAILED",
+                    message = "YouTube player par double-tap seek gesture dispatch nahi ho paya."
                 )
             }
 
@@ -1054,6 +1108,39 @@ object YouTubeSmartController {
 
             else -> return YouTubeControlResult(ok = false, action = act, error = "UNKNOWN_YOUTUBE_CONTROL:$act")
         }
+    }
+
+    private fun tryClickFullscreenControl(root: AccessibilityNodeInfo?): Boolean {
+        if (root == null) return false
+        val labels = listOf(
+            "enter fullscreen",
+            "exit fullscreen",
+            "full screen",
+            "fullscreen",
+            "फुलस्क्रीन",
+            "पूरी स्क्रीन",
+            "ফুলস্ক্রিন"
+        )
+        var hit: AccessibilityNodeInfo? = null
+        fun scan(node: AccessibilityNodeInfo?) {
+            if (node == null || hit != null) return
+            val viewId = node.viewIdResourceName?.lowercase(Locale.ROOT).orEmpty()
+            val combined = "${node.text ?: ""} ${node.contentDescription ?: ""}".trim().lowercase(Locale.ROOT)
+            val isFullscreenId = viewId.endsWith("fullscreen_button") ||
+                viewId.contains(":id/fullscreen") ||
+                viewId.contains("player_fullscreen")
+            val isFullscreenLabel = combined.isNotEmpty() && labels.any { combined.contains(it) }
+            if (node.isVisibleToUser && (isFullscreenId || isFullscreenLabel)) {
+                hit = node
+                return
+            }
+            for (i in 0 until node.childCount) {
+                scan(node.getChild(i))
+                if (hit != null) return
+            }
+        }
+        scan(root)
+        return hit?.let { clickNodeOrParent(it) } ?: false
     }
 
     private fun tryClickA11yLabel(root: AccessibilityNodeInfo?, labels: List<String>): Boolean {

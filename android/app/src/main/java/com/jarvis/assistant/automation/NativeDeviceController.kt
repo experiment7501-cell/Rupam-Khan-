@@ -26,6 +26,7 @@ import android.provider.AlarmClock
 import android.provider.ContactsContract
 import android.provider.MediaStore
 import android.provider.Settings
+import android.telecom.TelecomManager
 import android.view.KeyEvent
 import androidx.core.content.ContextCompat
 import com.jarvis.assistant.JarvisAccessibilityService
@@ -539,17 +540,51 @@ class NativeDeviceController(private val appContext: Context) {
         val clean = phoneNumber.trim()
         if (clean.isEmpty()) return false to "Missing phone number."
 
+        val normalizedSlot = simSlot.coerceIn(1, 2)
+        val slotIndex = normalizedSlot - 1
+
         return try {
             val hasCallPerm = ContextCompat.checkSelfPermission(
                 appContext,
                 Manifest.permission.CALL_PHONE
             ) == PackageManager.PERMISSION_GRANTED
+            val hasPhoneStatePerm = ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.READ_PHONE_STATE
+            ) == PackageManager.PERMISSION_GRANTED
+
+            val telecom = runCatching {
+                appContext.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+            }.getOrNull()
+            val phoneAccounts = if (telecom != null && hasPhoneStatePerm) {
+                runCatching { telecom.callCapablePhoneAccounts }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+            val selectedAccount = phoneAccounts.getOrNull(slotIndex)
+
             val intent = Intent(if (hasCallPerm) Intent.ACTION_CALL else Intent.ACTION_DIAL).apply {
                 data = Uri.parse("tel:${Uri.encode(clean)}")
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (selectedAccount != null) {
+                    putExtra(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, selectedAccount)
+                }
+                putExtra("com.android.phone.extra.slot", slotIndex)
+                putExtra("simSlot", slotIndex)
+                putExtra("slot", slotIndex)
             }
             appContext.startActivity(intent)
-            true to if (hasCallPerm) "Calling $clean." else "Opened dialer with $clean."
+            val simSuffix = when {
+                selectedAccount != null -> " (SIM $normalizedSlot)"
+                normalizedSlot > 1 && !hasPhoneStatePerm -> " (SIM $normalizedSlot requested; using system SIM selector fallback)"
+                normalizedSlot > 1 -> " (SIM $normalizedSlot not found; using default SIM)"
+                else -> ""
+            }
+            true to if (hasCallPerm) {
+                "Calling $clean$simSuffix."
+            } else {
+                "Opened dialer with $clean$simSuffix."
+            }
         } catch (e: Exception) {
             false to "Call failed: ${e.message ?: "error"}"
         }
@@ -955,14 +990,46 @@ class NativeDeviceController(private val appContext: Context) {
         message: String,
         mode: String = "auto"
     ): Pair<Boolean, String> {
+        val grounded = sendPlatformMessageGrounded(
+            platform = platform,
+            recipientName = recipientName,
+            phoneNumber = phoneNumber,
+            message = message,
+            mode = mode
+        )
+        return grounded.ok to grounded.message
+    }
+
+    fun sendPlatformMessageGrounded(
+        platform: String,
+        recipientName: String,
+        phoneNumber: String,
+        message: String,
+        mode: String = "auto"
+    ): GroundedToolResult {
         val cleanPlatform = platform.trim().lowercase(Locale.ROOT)
         val cleanMode = mode.trim().lowercase(Locale.ROOT)
+        val targetLabel = recipientName.ifBlank { phoneNumber }.ifBlank { cleanPlatform }
         val sanitizedMessage = AutoReplyGuardrailEngine.sanitizeOutboundMessageText(message)
         if (sanitizedMessage.isEmpty()) {
-            return false to "Message was empty after safety sanitization."
+            return GroundedToolResult(
+                ok = false,
+                status = ToolExecutionStatus.FAILED,
+                tool = "send_message",
+                target = targetLabel,
+                errorReason = "EMPTY_AFTER_SANITIZE",
+                message = "Message was empty after safety sanitization."
+            )
         }
         if (isDeviceKeyguardLocked()) {
-            return false to "Phone is locked — unlock your screen before Direct Send UI automation."
+            return GroundedToolResult(
+                ok = false,
+                status = ToolExecutionStatus.FAILED,
+                tool = "send_message",
+                target = targetLabel,
+                errorReason = "DEVICE_LOCKED",
+                message = "Phone is locked — unlock your screen before Direct Send UI automation."
+            )
         }
         val a11y = JarvisAccessibilityService.getInstance()
 
@@ -976,7 +1043,7 @@ class NativeDeviceController(private val appContext: Context) {
                 if (a11y != null) {
                     JarvisAccessibilityService.armWhatsAppAutoSend(sanitizedMessage, recipientName)
                 }
-                try {
+                val opened = try {
                     val encoded = URLEncoder.encode(sanitizedMessage, "UTF-8")
                     val uri = if (intlDigits.length >= 10) {
                         Uri.parse("https://api.whatsapp.com/send?phone=$intlDigits&text=$encoded")
@@ -988,9 +1055,38 @@ class NativeDeviceController(private val appContext: Context) {
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
                     startActivityBackgroundSafe(intent)
-                    true to "WhatsApp armed & opened for ${recipientName.ifBlank { phoneNumber }}."
+                    true to "WhatsApp armed & opened for $targetLabel."
                 } catch (_: Exception) {
                     launchApp("whatsapp")
+                }
+                when {
+                    !opened.first -> GroundedToolResult(
+                        ok = false,
+                        status = ToolExecutionStatus.FAILED,
+                        tool = "send_message",
+                        target = targetLabel,
+                        observedPackage = "com.whatsapp",
+                        errorReason = "LAUNCH_FAILED",
+                        message = opened.second
+                    )
+                    a11y == null -> GroundedToolResult(
+                        ok = false,
+                        status = ToolExecutionStatus.NEEDS_USER_TAP,
+                        tool = "send_message",
+                        target = targetLabel,
+                        observedPackage = "com.whatsapp",
+                        observedEvidence = "whatsapp_draft_opened_no_a11y",
+                        message = "WhatsApp draft opened for $targetLabel — Accessibility OFF hai, Send khud tap karein."
+                    )
+                    else -> GroundedToolResult(
+                        ok = true,
+                        status = ToolExecutionStatus.VERIFIED_SUCCESS,
+                        tool = "send_message",
+                        target = targetLabel,
+                        observedPackage = "com.whatsapp",
+                        observedEvidence = "whatsapp_armed_and_opened",
+                        message = opened.second
+                    )
                 }
             }
 
@@ -1000,14 +1096,34 @@ class NativeDeviceController(private val appContext: Context) {
                     val screenSharingActive = JarvisScreenShareService.isRunning() || ScreenVisionGate.isScreenVisionStreamActive()
                     if (cleanMode == "notification" && !screenSharingActive) {
                         val notifRes = a11y.replyToTelegramNotification(cleanRecipient.ifBlank { null }, sanitizedMessage)
-                        if (notifRes.success) return true to notifRes.message
+                        if (notifRes.success) {
+                            return GroundedToolResult(
+                                ok = true,
+                                status = ToolExecutionStatus.VERIFIED_SUCCESS,
+                                tool = "send_message",
+                                target = targetLabel,
+                                observedPackage = "org.telegram.messenger",
+                                observedEvidence = "telegram_notification_reply",
+                                message = notifRes.message
+                            )
+                        }
                     }
                     if (cleanMode == "open_chat" ||
                         (cleanRecipient.isEmpty() && JarvisAccessibilityService.isTelegramChatCurrentlyOpen()) ||
                         (cleanRecipient.isNotEmpty() && JarvisAccessibilityService.isTelegramChatOpenForRecipient(cleanRecipient))
                     ) {
                         val openRes = a11y.sendTelegramInOpenChat(sanitizedMessage)
-                        if (openRes.success) return true to openRes.message
+                        if (openRes.success) {
+                            return GroundedToolResult(
+                                ok = true,
+                                status = ToolExecutionStatus.VERIFIED_SUCCESS,
+                                tool = "send_message",
+                                target = targetLabel,
+                                observedPackage = "org.telegram.messenger",
+                                observedEvidence = "telegram_open_chat_sent",
+                                message = openRes.message
+                            )
+                        }
                     }
 
                     val cleanPhone = phoneNumber.trim()
@@ -1047,7 +1163,14 @@ class NativeDeviceController(private val appContext: Context) {
                     if (!launchedDirectResolve) {
                         val launchRes = launchApp("telegram")
                         if (!launchRes.first) {
-                            return launchRes
+                            return GroundedToolResult(
+                                ok = false,
+                                status = ToolExecutionStatus.FAILED,
+                                tool = "send_message",
+                                target = targetLabel,
+                                errorReason = "LAUNCH_FAILED",
+                                message = launchRes.second
+                            )
                         }
                     }
 
@@ -1060,9 +1183,38 @@ class NativeDeviceController(private val appContext: Context) {
                         launchedDirectResolve && hasDirectPhone,
                         launchedDirectResolve && isExplicitHandle
                     )
-                    outcome.success to outcome.message
+                    GroundedToolResult(
+                        ok = outcome.success,
+                        status = if (outcome.success) ToolExecutionStatus.VERIFIED_SUCCESS else ToolExecutionStatus.FAILED,
+                        tool = "send_message",
+                        target = targetLabel,
+                        observedPackage = "org.telegram.messenger",
+                        observedEvidence = if (outcome.success) "telegram_a11y_sent" else "telegram_a11y_failed",
+                        errorReason = if (outcome.success) "" else "TELEGRAM_SEND_UNVERIFIED",
+                        message = outcome.message
+                    )
                 } else {
-                    launchApp("telegram")
+                    val launchRes = launchApp("telegram")
+                    if (!launchRes.first) {
+                        GroundedToolResult(
+                            ok = false,
+                            status = ToolExecutionStatus.FAILED,
+                            tool = "send_message",
+                            target = targetLabel,
+                            errorReason = "LAUNCH_FAILED",
+                            message = launchRes.second
+                        )
+                    } else {
+                        GroundedToolResult(
+                            ok = false,
+                            status = ToolExecutionStatus.NEEDS_USER_TAP,
+                            tool = "send_message",
+                            target = targetLabel,
+                            observedPackage = "org.telegram.messenger",
+                            observedEvidence = "telegram_opened_no_a11y",
+                            message = "Telegram khol diya hai — Accessibility OFF hai, $targetLabel ko message khud bhejein."
+                        )
+                    }
                 }
             }
 
@@ -1070,8 +1222,35 @@ class NativeDeviceController(private val appContext: Context) {
                 if (a11y != null) {
                     JarvisAccessibilityService.armInstagramAutoSend(sanitizedMessage, recipientName)
                 }
-                launchApp("instagram").let { (ok, msg) ->
-                    ok to if (ok) "Instagram opened & armed for $recipientName." else msg
+                val (ok, msg) = launchApp("instagram")
+                when {
+                    !ok -> GroundedToolResult(
+                        ok = false,
+                        status = ToolExecutionStatus.FAILED,
+                        tool = "send_message",
+                        target = targetLabel,
+                        observedPackage = "com.instagram.android",
+                        errorReason = "LAUNCH_FAILED",
+                        message = msg
+                    )
+                    a11y == null -> GroundedToolResult(
+                        ok = false,
+                        status = ToolExecutionStatus.NEEDS_USER_TAP,
+                        tool = "send_message",
+                        target = targetLabel,
+                        observedPackage = "com.instagram.android",
+                        observedEvidence = "instagram_opened_no_a11y",
+                        message = "Instagram khol diya hai — Accessibility OFF hai, DM khud bhejein."
+                    )
+                    else -> GroundedToolResult(
+                        ok = true,
+                        status = ToolExecutionStatus.VERIFIED_SUCCESS,
+                        tool = "send_message",
+                        target = targetLabel,
+                        observedPackage = "com.instagram.android",
+                        observedEvidence = "instagram_armed_and_opened",
+                        message = "Instagram opened & armed for $recipientName."
+                    )
                 }
             }
 
@@ -1081,18 +1260,45 @@ class NativeDeviceController(private val appContext: Context) {
                     val screenSharingActive = JarvisScreenShareService.isRunning() || ScreenVisionGate.isScreenVisionStreamActive()
                     if (cleanMode == "notification" && !screenSharingActive) {
                         val notifRes = a11y.replyToFacebookNotification(cleanRecipient.ifBlank { null }, sanitizedMessage)
-                        if (notifRes.success) return true to notifRes.message
+                        if (notifRes.success) {
+                            return GroundedToolResult(
+                                ok = true,
+                                status = ToolExecutionStatus.VERIFIED_SUCCESS,
+                                tool = "send_message",
+                                target = targetLabel,
+                                observedPackage = "com.facebook.orca",
+                                observedEvidence = "facebook_notification_reply",
+                                message = notifRes.message
+                            )
+                        }
                     }
                     if (cleanMode == "open_chat" ||
                         (cleanRecipient.isEmpty() && JarvisAccessibilityService.isFacebookChatCurrentlyOpen())
                     ) {
                         val openRes = a11y.sendFacebookInOpenChat(sanitizedMessage)
-                        if (openRes.success) return true to openRes.message
+                        if (openRes.success) {
+                            return GroundedToolResult(
+                                ok = true,
+                                status = ToolExecutionStatus.VERIFIED_SUCCESS,
+                                tool = "send_message",
+                                target = targetLabel,
+                                observedPackage = "com.facebook.orca",
+                                observedEvidence = "facebook_open_chat_sent",
+                                message = openRes.message
+                            )
+                        }
                     }
 
                     val launchRes = launchApp("facebook")
                     if (!launchRes.first) {
-                        return launchRes
+                        return GroundedToolResult(
+                            ok = false,
+                            status = ToolExecutionStatus.FAILED,
+                            tool = "send_message",
+                            target = targetLabel,
+                            errorReason = "LAUNCH_FAILED",
+                            message = launchRes.second
+                        )
                     }
                     val cleanPhone = phoneNumber.trim()
                     val extraCandidates = listOfNotNull(cleanPhone.takeIf { it.isNotEmpty() })
@@ -1102,9 +1308,38 @@ class NativeDeviceController(private val appContext: Context) {
                         sanitizedMessage,
                         true
                     )
-                    outcome.success to outcome.message
+                    GroundedToolResult(
+                        ok = outcome.success,
+                        status = if (outcome.success) ToolExecutionStatus.VERIFIED_SUCCESS else ToolExecutionStatus.FAILED,
+                        tool = "send_message",
+                        target = targetLabel,
+                        observedPackage = "com.facebook.orca",
+                        observedEvidence = if (outcome.success) "facebook_a11y_sent" else "facebook_a11y_failed",
+                        errorReason = if (outcome.success) "" else "FACEBOOK_SEND_UNVERIFIED",
+                        message = outcome.message
+                    )
                 } else {
-                    launchApp("facebook")
+                    val launchRes = launchApp("facebook")
+                    if (!launchRes.first) {
+                        GroundedToolResult(
+                            ok = false,
+                            status = ToolExecutionStatus.FAILED,
+                            tool = "send_message",
+                            target = targetLabel,
+                            errorReason = "LAUNCH_FAILED",
+                            message = launchRes.second
+                        )
+                    } else {
+                        GroundedToolResult(
+                            ok = false,
+                            status = ToolExecutionStatus.NEEDS_USER_TAP,
+                            tool = "send_message",
+                            target = targetLabel,
+                            observedPackage = "com.facebook.orca",
+                            observedEvidence = "facebook_opened_no_a11y",
+                            message = "Facebook/Messenger khol diya hai — Accessibility OFF hai, message khud bhejein."
+                        )
+                    }
                 }
             }
 
@@ -1115,13 +1350,35 @@ class NativeDeviceController(private val appContext: Context) {
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
                     startActivityBackgroundSafe(intent)
-                    true to "SMS composer opened for ${recipientName.ifBlank { phoneNumber }}."
+                    GroundedToolResult(
+                        ok = false,
+                        status = ToolExecutionStatus.NEEDS_USER_TAP,
+                        tool = "send_message",
+                        target = targetLabel,
+                        observedPackage = "sms",
+                        observedEvidence = "sms_composer_opened",
+                        message = "SMS draft opened for $targetLabel — tap Send to complete."
+                    )
                 } catch (e: Exception) {
-                    false to "SMS failed: ${e.message ?: "error"}"
+                    GroundedToolResult(
+                        ok = false,
+                        status = ToolExecutionStatus.FAILED,
+                        tool = "send_message",
+                        target = targetLabel,
+                        errorReason = "SMS_INTENT_FAILED",
+                        message = "SMS failed: ${e.message ?: "error"}"
+                    )
                 }
             }
 
-            else -> false to "Unsupported messaging platform: $platform"
+            else -> GroundedToolResult(
+                ok = false,
+                status = ToolExecutionStatus.FAILED,
+                tool = "send_message",
+                target = targetLabel,
+                errorReason = "UNSUPPORTED_PLATFORM",
+                message = "Unsupported messaging platform: $platform"
+            )
         }
     }
 
@@ -1380,9 +1637,15 @@ class NativeDeviceController(private val appContext: Context) {
                 JSONObject().put("ok", ok).put("message", if (ok) "Pressed Enter/Submit." else "Enter action failed.")
             }
 
-            "select_all", "copy", "cut", "paste", "clear_text" -> {
+            "select_all", "copy", "cut", "paste", "clear_text", "backspace", "dismiss_keyboard", "hide_keyboard", "close_keyboard" -> {
                 val res = a11y.performEditingCommand(act)
                 JSONObject().put("ok", res.success).put("message", res.message)
+            }
+
+            "next_reel", "prev_reel" -> {
+                val dir = if (act == "next_reel") "up" else "down"
+                val ok = a11y.performSwipe(dir, 1)
+                JSONObject().put("ok", ok).put("message", if (ok) "Executed $act." else "Reel swipe failed.")
             }
 
             "toggle_quick_tile" -> {

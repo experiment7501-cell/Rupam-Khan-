@@ -43,6 +43,41 @@ object SkyWave6Contract {
         "sky_visual_spotlight"
     )
 
+    val SKY_CAPABILITY_DESCRIPTORS_18: Map<String, SkyCapabilityDescriptor> = mapOf(
+        "sky_uia_inspect" to SkyCapabilityDescriptor("sky_uia_inspect", "UIA", "Inspect active desktop accessibility tree"),
+        "sky_uia_act" to SkyCapabilityDescriptor("sky_uia_act", "UIA", "Execute semantic UIA pattern action"),
+        "sky_vision_som_act" to SkyCapabilityDescriptor("sky_vision_som_act", "VISION", "Set-of-Marks visual coordinate click fallback"),
+        "sky_zero_copy_transform" to SkyCapabilityDescriptor("sky_zero_copy_transform", "TEXT", "Transform active selection without clipboard loss"),
+        "sky_cross_app_chain" to SkyCapabilityDescriptor("sky_cross_app_chain", "ORCHESTRATION", "Run multi-step Plan-Act-Verify PC chain"),
+        "sky_handoff_teleport" to SkyCapabilityDescriptor("sky_handoff_teleport", "HANDOFF", "Teleport URL, YouTube timestamp, or file across devices"),
+        "sky_task_watcher_arm" to SkyCapabilityDescriptor("sky_task_watcher_arm", "WATCHER", "Monitor build, download, or process completion"),
+        "sky_undo_last_action" to SkyCapabilityDescriptor("sky_undo_last_action", "SAFETY", "Undo latest reversible desktop action"),
+        "sky_pc_activity_snapshot" to SkyCapabilityDescriptor("sky_pc_activity_snapshot", "TELEMETRY", "Capture non-blocking desktop idle and window telemetry"),
+        "sky_execute_ritual" to SkyCapabilityDescriptor("sky_execute_ritual", "ORCHESTRATION", "Execute named multi-step PC productivity ritual"),
+        "sky_youtube_play_smart" to SkyCapabilityDescriptor("sky_youtube_play_smart", "MEDIA", "Open or focus YouTube stream at query or timestamp"),
+        "sky_youtube_control" to SkyCapabilityDescriptor("sky_youtube_control", "MEDIA", "Control YouTube play, pause, seek, volume, or fullscreen"),
+        "sky_execute_shortcut" to SkyCapabilityDescriptor("sky_execute_shortcut", "INPUT", "Dispatch batched Windows or browser shortcut turbo"),
+        "sky_mouse_keyboard_act" to SkyCapabilityDescriptor("sky_mouse_keyboard_act", "INPUT", "Send bounded mouse or keyboard automation event"),
+        "sky_resume_yielded_chain" to SkyCapabilityDescriptor("sky_resume_yielded_chain", "ORCHESTRATION", "Resume a paused chain after human input settles"),
+        "sky_pc_live_voice_control" to SkyCapabilityDescriptor("sky_pc_live_voice_control", "VOICE", "Control PC Live Voice session and vision stream"),
+        "sky_voice_endpoint_handoff" to SkyCapabilityDescriptor("sky_voice_endpoint_handoff", "VOICE", "Arbitrate active voice owner between Phone and PC"),
+        "sky_visual_spotlight" to SkyCapabilityDescriptor("sky_visual_spotlight", "OVERLAY", "Render click-through visual spotlight cue on desktop")
+    )
+
+    fun parseCapabilitiesSky(json: JSONObject): List<String> {
+        val arr = json.optJSONArray("capabilities_sky")
+            ?: json.optJSONArray("capabilitiesSky")
+            ?: json.optJSONArray("skyCapabilities")
+            ?: json.optJSONArray("sky_capabilities")
+            ?: JSONArray()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val s = arr.optString(i, "").trim()
+                if (s.isNotEmpty()) add(s)
+            }
+        }
+    }
+
     fun computeKeyFingerprintSha256(apiKey: String): String {
         val clean = apiKey.trim()
         if (clean.isEmpty()) return ""
@@ -54,6 +89,14 @@ object SkyWave6Contract {
         return sb.toString()
     }
 }
+
+@Keep
+data class SkyCapabilityDescriptor(
+    val name: String = "",
+    val category: String = "",
+    val summary: String = "",
+    val supportsPcDirect: Boolean = true
+)
 
 @Keep
 data class SkyChainRequest(
@@ -296,13 +339,7 @@ data class SkyDaemonHelloPayload(
 ) {
     companion object {
         fun fromJson(json: JSONObject): SkyDaemonHelloPayload {
-            val arr = json.optJSONArray("capabilities_sky") ?: json.optJSONArray("capabilitiesSky") ?: JSONArray()
-            val caps = buildList {
-                for (i in 0 until arr.length()) {
-                    val s = arr.optString(i, "").trim()
-                    if (s.isNotEmpty()) add(s)
-                }
-            }
+            val caps = SkyWave6Contract.parseCapabilitiesSky(json)
             return SkyDaemonHelloPayload(
                 skySchemaVersion = json.optString(
                     "sky_schema_version",

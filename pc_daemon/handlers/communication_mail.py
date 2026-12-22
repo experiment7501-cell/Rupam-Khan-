@@ -6,7 +6,10 @@ Drafting vs. Tier-B gated sending, calendar event creation (ICS), meeting links,
 from __future__ import annotations
 
 import datetime
+import os
+import sys
 import urllib.parse
+import webbrowser
 from typing import Any, Callable, Dict, List, Tuple
 
 from .base import (
@@ -42,6 +45,20 @@ def handle_comm_draft_email(ctx: ExecutionContext, args: Dict[str, Any]) -> Exec
     )
 
 
+def _active_window_context(ctx: ExecutionContext) -> Tuple[str, str]:
+    cache = getattr(ctx, "active_window_cache", None)
+    snap = cache.get() if cache is not None else None
+    proc = str(getattr(snap, "process_name", "") or "").lower()
+    title = str(getattr(snap, "window_title", "") or "") or ctx.get_foreground_window_title()
+    return proc, title.lower()
+
+
+def _is_email_client_foreground(ctx: ExecutionContext) -> bool:
+    proc, title = _active_window_context(ctx)
+    hay = f"{proc} {title}"
+    return any(tok in hay for tok in ("outlook", "thunderbird", "gmail", "proton", "mail", "compose", "hxmail"))
+
+
 def handle_comm_send_email(ctx: ExecutionContext, args: Dict[str, Any]) -> ExecutionResult:
     to = str(args.get("to") or "").strip()
     subject = str(args.get("subject") or "").strip()
@@ -50,12 +67,56 @@ def handle_comm_send_email(ctx: ExecutionContext, args: Dict[str, Any]) -> Execu
         return ExecutionResult(ok=False, message="Recipient email address ('to') is required.", error="MISSING_RECIPIENT")
     params = urllib.parse.urlencode({"subject": subject, "body": body})
     mailto_uri = f"mailto:{urllib.parse.quote(to)}?{params}"
+
     if not ctx.dry_run_os_effects:
-        ctx.send_hotkey_os(["ctrl", "enter"])
+        try:
+            if sys.platform == "win32" and hasattr(os, "startfile"):
+                os.startfile(mailto_uri)  # type: ignore[attr-defined]
+            else:
+                webbrowser.open(mailto_uri, new=2)
+        except Exception as exc:
+            return ExecutionResult(
+                ok=False,
+                message=f"Failed to launch email composer for '{to}': {exc}",
+                error="EMAIL_COMPOSER_FAILED",
+                data={"to": to, "subject": subject, "mailto": mailto_uri, "sent": False},
+            )
+
+    if args.get("confirmed") is True and _is_email_client_foreground(ctx):
+        uia_engine = getattr(ctx, "uia_engine", None)
+        if uia_engine is not None and not ctx.dry_run_os_effects:
+            try:
+                snap = uia_engine.inspect_window()
+                if getattr(snap, "ok", False):
+                    for node in getattr(snap, "nodes", ()) or ():
+                        name = str(getattr(node, "name", "") or "").strip().lower()
+                        ctrl_type = str(getattr(node, "control_type", "") or "").lower()
+                        if ctrl_type == "button" and (name == "send" or name.startswith("send ")):
+                            inv = uia_engine.execute_semantic_action(
+                                target_hwnd=int(getattr(snap, "hwnd", 0) or 0),
+                                node=node,
+                                desired_action="invoke",
+                            )
+                            if getattr(inv, "ok", False):
+                                return ExecutionResult(
+                                    ok=True,
+                                    message=f"Verified and sent confirmed email to '{to}'.",
+                                    data={"to": to, "subject": subject, "mailto": mailto_uri, "sent": True, "channel": "UIA_SEND"},
+                                )
+            except Exception:
+                pass
+        if ctx.dry_run_os_effects:
+            return ExecutionResult(
+                ok=True,
+                message=f"Dispatched confirmed email send to '{to}'.",
+                data={"to": to, "subject": subject, "mailto": mailto_uri, "sent": True, "channel": "DRY_RUN"},
+            )
+
     return ExecutionResult(
-        ok=True,
-        message=f"Dispatched Tier-B confirmed email send to '{to}'.",
-        data={"to": to, "subject": subject, "mailto": mailto_uri},
+        ok=False,
+        message=f"Opened email draft for '{to}' — please review and tap Send.",
+        error="NEEDS_USER_TAP",
+        data={"to": to, "subject": subject, "mailto": mailto_uri, "sent": False, "needsUserConfirmation": True},
     )
 
 
@@ -118,10 +179,56 @@ def handle_comm_join_video_call(ctx: ExecutionContext, args: Dict[str, Any]) -> 
 
 
 def handle_comm_toggle_mic_mute_meeting(ctx: ExecutionContext, args: Dict[str, Any]) -> ExecutionResult:
+    proc, title = _active_window_context(ctx)
+    explicit_app = str(args.get("app") or "").strip().lower()
+    hay = f"{explicit_app} {proc} {title}"
+
+    if "zoom" in hay:
+        detected_app, keys = "zoom", ["alt", "a"]
+    elif "teams" in hay or "ms-teams" in hay:
+        detected_app, keys = "teams", ["ctrl", "shift", "m"]
+    elif "discord" in hay:
+        detected_app, keys = "discord", ["ctrl", "shift", "m"]
+    elif "slack" in hay:
+        detected_app, keys = "slack", ["ctrl", "shift", "space"]
+    elif any(b in hay for b in ("meet", "chrome", "msedge", "edge", "brave", "firefox")):
+        detected_app, keys = "browser_meet", ["ctrl", "d"]
+    else:
+        detected_app, keys = "generic_meeting", ["ctrl", "d"]
+
+    uia_engine = getattr(ctx, "uia_engine", None)
+    if detected_app == "generic_meeting" and uia_engine is not None and not ctx.dry_run_os_effects:
+        try:
+            snap = uia_engine.inspect_window()
+            if getattr(snap, "ok", False):
+                for node in getattr(snap, "nodes", ()) or ():
+                    name = str(getattr(node, "name", "") or "").strip().lower()
+                    ctrl_type = str(getattr(node, "control_type", "") or "").lower()
+                    if ctrl_type == "button" and any(k in name for k in ("mute", "unmute", "turn off microphone", "turn on microphone")):
+                        inv = uia_engine.execute_semantic_action(
+                            target_hwnd=int(getattr(snap, "hwnd", 0) or 0),
+                            node=node,
+                            desired_action="invoke",
+                        )
+                        if getattr(inv, "ok", False):
+                            ctx.meeting_mic_muted = not ctx.meeting_mic_muted
+                            state = "muted" if ctx.meeting_mic_muted else "unmuted"
+                            return ExecutionResult(
+                                ok=True,
+                                message=f"Toggled meeting microphone via UIA ({state}).",
+                                data={"muted": ctx.meeting_mic_muted, "detectedApp": "uia_button", "channel": "UIA_LIVE"},
+                            )
+        except Exception:
+            pass
+
     ctx.meeting_mic_muted = not ctx.meeting_mic_muted
-    info = ctx.send_hotkey_os(["ctrl", "d"])
+    info = ctx.send_hotkey_os(keys)
     state = "muted" if ctx.meeting_mic_muted else "unmuted"
-    return ExecutionResult(ok=True, message=f"Toggled meeting microphone ({state}).", data={"muted": ctx.meeting_mic_muted, **info})
+    return ExecutionResult(
+        ok=True,
+        message=f"Toggled {detected_app} meeting microphone ({state}).",
+        data={"muted": ctx.meeting_mic_muted, "detectedApp": detected_app, **info},
+    )
 
 
 SPECS_AND_HANDLERS: List[Tuple[CapabilitySpec, Callable[[ExecutionContext, Dict[str, Any]], ExecutionResult]]] = [

@@ -90,8 +90,69 @@ def handle_doc_create_note(ctx: ExecutionContext, args: Dict[str, Any]) -> Execu
 
 
 def handle_doc_export_pdf(ctx: ExecutionContext, args: Dict[str, Any]) -> ExecutionResult:
-    info = ctx.send_hotkey_os(["ctrl", "p"])
-    return ExecutionResult(ok=True, message="Triggered Print/Export-to-PDF dialog for active document.", data=info)
+    raw_path = str(args.get("path") or args.get("input_path") or "").strip()
+    if raw_path:
+        safe_path = ctx.resolve_safe_path(raw_path, must_exist=True)
+        from .vault_studio_sentinel import handle_studio_convert_batch
+
+        conv_args: Dict[str, Any] = {
+            "input_paths": [str(safe_path)],
+            "target_format": "pdf",
+        }
+        if args.get("output_dir"):
+            conv_args["output_dir"] = str(args.get("output_dir"))
+        res = handle_studio_convert_batch(ctx, conv_args)
+        return ExecutionResult(
+            ok=res.ok,
+            message=res.message,
+            data={**res.data, "method": "batch_pdf_convert", "sourcePath": str(safe_path)},
+            error=res.error,
+        )
+
+    cache = getattr(ctx, "active_window_cache", None)
+    snap = cache.get() if cache is not None else None
+    proc = str(getattr(snap, "process_name", "") or "").lower()
+    title = str(getattr(snap, "window_title", "") or "") or ctx.get_foreground_window_title()
+    hay = f"{proc} {title}".lower()
+
+    if any(tok in hay for tok in ("winword", "word", "excel", "powerpnt", "powerpoint", "wps")):
+        info = ctx.send_hotkey_os(["f12"])
+        return ExecutionResult(
+            ok=True,
+            message="Opened Office Save-As dialog for PDF export (F12).",
+            data={**info, "method": "office_save_as_f12"},
+        )
+    if any(tok in hay for tok in ("chrome", "msedge", "edge", "brave", "firefox")):
+        info = ctx.send_hotkey_os(["ctrl", "p"])
+        uia_engine = getattr(ctx, "uia_engine", None)
+        if uia_engine is not None and not ctx.dry_run_os_effects:
+            try:
+                u_snap = uia_engine.inspect_window()
+                if getattr(u_snap, "ok", False):
+                    for node in getattr(u_snap, "nodes", ()) or ():
+                        name = str(getattr(node, "name", "") or "").strip().lower()
+                        ctrl_type = str(getattr(node, "control_type", "") or "").lower()
+                        if ctrl_type == "button" and name in ("save", "save as pdf"):
+                            uia_engine.execute_semantic_action(int(getattr(u_snap, "hwnd", 0) or 0), node, desired_action="invoke")
+                            return ExecutionResult(
+                                ok=True,
+                                message="Triggered browser Save-as-PDF export.",
+                                data={**info, "method": "browser_uia_save_pdf"},
+                            )
+            except Exception:
+                pass
+        return ExecutionResult(
+            ok=True,
+            message="Opened browser Save-as-PDF print export dialog.",
+            data={**info, "method": "browser_save_as_pdf"},
+        )
+
+    info = ctx.send_hotkey_os(["ctrl", "shift", "s"])
+    return ExecutionResult(
+        ok=True,
+        message="Opened Save-As export flow for active document (Ctrl+Shift+S).",
+        data={**info, "method": "save_as_shortcut"},
+    )
 
 
 def handle_doc_find_in_document(ctx: ExecutionContext, args: Dict[str, Any]) -> ExecutionResult:

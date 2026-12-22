@@ -1865,6 +1865,9 @@ class JarvisPcDaemonServer:
                     }
                     for s in CAPABILITY_SPECS
                 ],
+                "skySchemaVersion": SKY_SCHEMA_VERSION,
+                "skyCapabilitiesCount": len(SKY_CAPABILITIES_18),
+                "skyCapabilities": list(SKY_CAPABILITIES_18),
             }
 
         if method == "tools/batch":

@@ -583,14 +583,14 @@ class AndroidMacroStepBackend(
             else -> "whatsapp"
         }
         ScreenVisionGate.withAutomationGate("Macro: Sending message on $normalizedPlatform") {
-            val (ok, msg) = deviceController.sendPlatformMessage(
+            val grounded = deviceController.sendPlatformMessageGrounded(
                 platform = normalizedPlatform,
                 recipientName = finalRecipient,
                 phoneNumber = finalPhone,
                 message = message,
                 mode = "auto"
             )
-            BackendActionOutcome(ok, msg)
+            BackendActionOutcome(grounded.ok, grounded.message)
         }
     }
 

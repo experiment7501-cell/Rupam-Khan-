@@ -101,6 +101,14 @@ def handle_sys_shutdown_workstation(ctx: ExecutionContext, args: Dict[str, Any])
     return ExecutionResult(ok=True, message="Scheduled Tier-B confirmed PC shutdown (5s).", data={"powerAction": "shutdown", "dryRun": ctx.dry_run_os_effects})
 
 
+class _SHQUERYRBINFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", ctypes.c_uint32),
+        ("i64Size", ctypes.c_int64),
+        ("i64NumItems", ctypes.c_int64),
+    ]
+
+
 def handle_sys_empty_recycle_bin(ctx: ExecutionContext, args: Dict[str, Any]) -> ExecutionResult:
     removed = 0
     if ctx.recycle_bin_dir.exists():
@@ -110,13 +118,38 @@ def handle_sys_empty_recycle_bin(ctx: ExecutionContext, args: Dict[str, Any]) ->
             else:
                 entry.unlink(missing_ok=True)
             removed += 1
+    win_items = 0
+    channel = "sandbox"
     if sys.platform == "win32" and not ctx.dry_run_os_effects:
         try:
+            shell32 = ctypes.windll.shell32
+            rb_info = _SHQUERYRBINFO()
+            rb_info.cbSize = ctypes.sizeof(_SHQUERYRBINFO)
+            q_hr = int(shell32.SHQueryRecycleBinW(None, ctypes.byref(rb_info)))
+            if q_hr == 0:
+                win_items = max(0, int(rb_info.i64NumItems))
             # SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND
-            ctypes.windll.shell32.SHEmptyRecycleBinW(None, None, 0x00000007)
-        except Exception:
-            pass
-    return ExecutionResult(ok=True, message=f"Emptied Recycle Bin ({removed} sandbox item(s) purged).", data={"purgedCount": removed})
+            e_hr = int(shell32.SHEmptyRecycleBinW(None, None, 0x00000007))
+            # S_OK (0) or E_UNEXPECTED (-2147418113 when bin already empty) are normal outcomes
+            if e_hr not in (0, -2147418113) and win_items > 0:
+                return ExecutionResult(
+                    ok=False,
+                    message=f"Could not empty Windows Recycle Bin (HRESULT={e_hr}).",
+                    error="RECYCLE_BIN_EMPTY_FAILED",
+                )
+            removed += win_items
+            channel = "win32_shell32"
+        except Exception as exc:
+            return ExecutionResult(
+                ok=False,
+                message=f"Could not empty Windows Recycle Bin: {exc}",
+                error="RECYCLE_BIN_EMPTY_FAILED",
+            )
+    return ExecutionResult(
+        ok=True,
+        message=f"Emptied Recycle Bin ({removed} item(s) purged).",
+        data={"purgedCount": removed, "windowsItemsPurged": win_items, "channel": channel},
+    )
 
 
 SPEC_099 = CapabilitySpec("#099", "sys_dump_credential_vault", "Dump Windows Credential Vault / SAM", DOMAIN, TIER_C_BLOCK, False)
