@@ -426,9 +426,10 @@ class JarvisV7HyperHumanVoiceAuditTest {
                 Thread.sleep(15L)
             }
             assertFalse(client.isModelSpeaking)
-            assertTrue(ContextBudgetOrchestrator.dispatchLiveWhisperIfIdle(client, normalResult))
-            assertTrue(whisperReceivedLatch.await(5, TimeUnit.SECONDS))
-            assertTrue(clientPayloads.any { it.has("clientContent") })
+            // Mid-call turn-boundary whispers are permanently purged to prevent WS-1007 & latency creep.
+            assertFalse(ContextBudgetOrchestrator.dispatchLiveWhisperIfIdle(client, normalResult))
+            assertEquals(0, clientPayloads.size)
+            assertFalse(whisperReceivedLatch.await(120, TimeUnit.MILLISECONDS))
         } finally {
             client.shutdown()
             serverSockets.forEach { ws ->

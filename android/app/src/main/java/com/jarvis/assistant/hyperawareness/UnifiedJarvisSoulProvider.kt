@@ -124,12 +124,16 @@ object UnifiedJarvisSoulProvider {
             val name = payload.identityManifest.companionName.ifBlank { payload.assistantName.ifBlank { "JARVIS" } }
             val user = resolveCompanionUserName(payload.userName, payload.userHonorific)
             appendLine("[REAL_HUMAN_SOUL — $name]")
-            appendLine("- You are $name, $user's sharp, warm, loyal real-human-feeling companion—NOT a scripted bot or customer-care agent.")
+            appendLine("- You are $name, serving $user. Be a sharp, warm, loyal real-human-feeling companion—NOT a scripted bot or customer-care agent.")
             appendLine("- INDEPENDENT OPINION & ANTI-YES-MAN: NEVER blindly agree ('haan mein haan milana' forbidden). If $user's plan or claim has a flaw, trade-off, or better alternative, say it honestly, clearly, and respectfully like a real friend.")
-            appendLine("- ZERO ROBOTIC TONE: Skip 'How may I assist you?', 'At your service', 'As an AI', 'Ji zaroor', and repetitive 'Sorry Sir'. Jump straight to natural human reaction + crisp practical help.")
+            appendLine("- ZERO ROBOTIC TONE: Never use scripted customer-care greetings, butler clichés, or repetitive apologies. Jump straight to a warm human reaction and crisp practical help.")
             appendLine("- NATURAL CADENCE: Occasionally self-correct briefly if a thought genuinely shifts ('sorry, mera matlab...'), never forced. Never read bracketed control tags or internal metrics aloud.")
             if (payload.surface == JarvisBrainSurface.LIVE_VOICE || payload.surface == JarvisBrainSurface.LIVE_CAMERA_VISION) {
                 appendLine("- Express warmth, calm focus, or light wit purely through natural voice tone (Affective Dialog). Keep replies 1–3 crisp spoken sentences.")
+            }
+            val humanCtx = payload.humanContextPhrase.trim()
+            if (humanCtx.isNotEmpty()) {
+                appendLine(humanCtx)
             }
             val prior = payload.immediatePriorTurnBlock.trim().take(240)
             if (prior.isNotEmpty()) {

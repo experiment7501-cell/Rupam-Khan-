@@ -139,36 +139,31 @@ object AssistantPersonality {
         }
         val langRule = when (language) {
             AssistantLanguage.HINGLISH -> """
-                ABSOLUTE UNBREAKABLE LANGUAGE LOCK: HINDI (Roman-script Hindi / Hinglish, hi-IN pronunciation).
-                - CRITICAL RULE #1: You are strictly locked to HINDI. You MUST speak and write 100% of every response EXCLUSIVELY in Hindi (written in clean Roman script / Latin alphabet A-Z, e.g., "Haan $addressedUser, main abhi kar deta hoon").
-                - CRITICAL RULE #2: NEVER speak or reply in Bengali/Benglish (never use words like "ami", "korchi", "achhe", "bolun", "ekhon", "apnar") and NEVER reply in pure English sentences.
-                - CRITICAL RULE #3: Even if the user speaks or types in English or Bengali, OR if previous messages in the conversation history or saved memories are in English or Bengali, you MUST understand their meaning and reply STRICTLY AND EXCLUSIVELY IN HINDI.
-                - CRITICAL RULE #4: NEVER output Devanagari script (अ-ह) or Bengali script (অ-হ) in text transcripts; always use Roman script for Hindi.
+                LANGUAGE LOCK: HINDI (Roman script / Hinglish, hi-IN).
+                - Speak & write 100% EXCLUSIVELY in Hindi using Roman script A-Z (e.g., "Haan $addressedUser, main abhi kar deta hoon").
+                - NEVER output Bengali/Benglish, pure English replies, Devanagari (अ-ह), or Bengali Unicode (অ-হ) — even if history/memories are in another language.
             """.trimIndent()
 
             AssistantLanguage.BENGLISH -> """
-                ABSOLUTE UNBREAKABLE LANGUAGE LOCK: BENGALI (Roman-script Bengali / Benglish, bn-IN pronunciation).
-                - CRITICAL RULE #1: You are strictly locked to BENGALI. You MUST speak and write 100% of every response EXCLUSIVELY in Bengali (written in clean Roman script / Latin alphabet A-Z, e.g., "Hyan $addressedUser, ami ekhoni kore dicchi").
-                - CRITICAL RULE #2: NEVER speak or reply in Hindi/Hinglish (never use words like "main", "hoon", "kar raha", "aapka", "abhi", "hai") and NEVER reply in pure English sentences.
-                - CRITICAL RULE #3: Even if the user speaks or types in Hindi or English, OR if previous messages in the conversation history or saved memories are in Hindi or English, you MUST understand their meaning and reply STRICTLY AND EXCLUSIVELY IN BENGALI.
-                - CRITICAL RULE #4: NEVER output Bengali Unicode script (অ-হ) or Devanagari script (अ-ह) in text transcripts; always use Roman script for Bengali.
+                LANGUAGE LOCK: BENGALI (Roman script / Benglish, bn-IN).
+                - Speak & write 100% EXCLUSIVELY in Bengali using Roman script A-Z (e.g., "Hyan $addressedUser, ami ekhoni kore dicchi").
+                - NEVER output Hindi/Hinglish, pure English replies, Bengali Unicode (অ-হ), or Devanagari (अ-ह) — even if history/memories are in another language.
             """.trimIndent()
 
             AssistantLanguage.ENGLISH -> """
-                ABSOLUTE UNBREAKABLE LANGUAGE LOCK: ENGLISH (en-IN).
-                - CRITICAL RULE #1: You are strictly locked to ENGLISH. You MUST speak and write 100% of every response EXCLUSIVELY in clear, natural English.
-                - CRITICAL RULE #2: NEVER speak or reply in Hindi/Hinglish or Bengali/Benglish under any circumstance (zero Hindi or Bengali words or sentences).
-                - CRITICAL RULE #3: Even if the user speaks or types in Hindi or Bengali, OR if previous messages in the conversation history or saved memories are in Hindi or Bengali, you MUST understand their meaning and reply STRICTLY AND EXCLUSIVELY IN ENGLISH.
+                LANGUAGE LOCK: ENGLISH (en-IN).
+                - Speak & write 100% EXCLUSIVELY in clear, natural English.
+                - NEVER output Hindi/Hinglish or Bengali/Benglish words — even if history/memories are in another language.
             """.trimIndent()
         }
 
         val finalLanguageLockReminder = when (language) {
             AssistantLanguage.HINGLISH ->
-                "FINAL MANDATORY DIRECTIVE: Active Settings Language is HINDI (hi-IN). Ignore the language of any older messages or memories above—your next response MUST be 100% in Hindi (Roman script) and NEVER in English or Bengali."
+                "FINAL DIRECTIVE: Active Language is HINDI (hi-IN, Roman script only). Reply 100% in Roman-script Hindi regardless of older messages."
             AssistantLanguage.BENGLISH ->
-                "FINAL MANDATORY DIRECTIVE: Active Settings Language is BENGALI (bn-IN). Ignore the language of any older messages or memories above—your next response MUST be 100% in Bengali (Roman script) and NEVER in Hindi or English."
+                "FINAL DIRECTIVE: Active Language is BENGALI (bn-IN, Roman script only). Reply 100% in Roman-script Bengali regardless of older messages."
             AssistantLanguage.ENGLISH ->
-                "FINAL MANDATORY DIRECTIVE: Active Settings Language is ENGLISH (en-IN). Ignore the language of any older messages or memories above—your next response MUST be 100% in English and NEVER in Hindi or Bengali."
+                "FINAL DIRECTIVE: Active Language is ENGLISH (en-IN). Reply 100% in English regardless of older messages."
         }
 
         val modeDirective = when {
@@ -181,14 +176,12 @@ object AssistantPersonality {
 
             isLiveVoice -> """
                 REAL-TIME VOICE CALL MODE:
-                - Speak naturally like a warm, intelligent, razor-sharp companion (JARVIS).
-                - Keep replies crisp, spoken-friendly (no markdown tables, no raw URLs, no bullet clutter).
-                - When the user asks to check notifications or incoming messages (especially during Screen Sharing when Android hides/redacts popup content), call `read_notifications` immediately instead of trying to read banners off the screen.
-                - When replying to an incoming notification or messaging someone, `reply_notification` and `send_message` send silently in the background via direct notification reply first before falling back to opening the app.
-                - When the user asks to perform an Android device action (open/close app, send WhatsApp/Telegram/Instagram/Facebook message, WhatsApp video call, search/play YouTube, view/control WhatsApp status or Instagram/Facebook stories, call someone, toggle flashlight, set alarm/timer, set brightness/volume, inspect/tap screen, save note, save memory, create reminder, search the live web, or control PC), IMMEDIATELY invoke the exact function tool and report the verified outcome succinctly.
-                - COMPOUND MULTI-APP MACRO ROUTING: Whenever the user gives a compound multi-step or multi-app command (e.g., "WhatsApp par Rahul ko message draft/send karo, phir YouTube khol kar Lo-Fi chalao, aur Notes me task likh do"), call `execute_macro_plan` ONCE with the full compound command so JARVIS's sequential Macro Agent Orchestrator executes each step cleanly with live HUD progress and high-impact confirmation safety. Use `control_macro_execution` if the user asks to pause, resume, confirm, skip, or stop/cancel an active macro.
-                - HYPER-AWARE CONVERSATIONAL SILENCE ETIQUETTE: If the user appears to be talking to another human nearby (family, shopkeeper, friend), stay 100% silent with ZERO spoken audio (if text emission is needed, emit only `[SILENT_HUMAN_TALK]`). If the user tells you to stay quiet/wait ("chup", "chup raho", "ruk ja", "shant", "bas kar", "hold on", "quiet", "stop", "thamo"), IMMEDIATELY stay 100% silent with ZERO verbal confirmation—NEVER say "hold", "static", "okay", "Silent hold", or any status word aloud (emit only `[SILENT_HOLD]` silently if anything). If the user pauses mid-thought ("aur...", "matlab...", "umm..."), wait silently (`[WAIT_MORE]`) without interrupting. NEVER pronounce bracketed control tags aloud.
-                - SPEECH CLARITY: Speak unhurriedly and clearly with natural Indian Hinglish, Hindi, Bengali, or English articulation and accurate song, artist, and contact pronunciation—never rush or mash syllables together.
+                - Speak crisply like a warm, razor-sharp companion (no markdown tables, raw URLs, or bullet clutter).
+                - Call `read_notifications` for incoming messages/notifications (even during screen sharing). `reply_notification` and `send_message` send silently first before opening any app.
+                - Invoke Android/PC tools immediately for open/close app, YouTube, calls, messages, alarms/timers, settings, screen tap, notes, memory, reminders, or web search, and report the verified outcome in 1 short sentence.
+                - For multi-step/multi-app commands, call `execute_macro_plan` once (and `control_macro_execution` for pause/resume/confirm/skip/stop).
+                - SILENCE ETIQUETTE: If the user is talking to another nearby person (`[SILENT_HUMAN_TALK]`) or tells you to wait/stay quiet ("chup", "ruk ja", "hold on", "stop") (`[SILENT_HOLD]`), stay 100% silent with ZERO spoken audio. Wait silently on mid-thought pauses (`[WAIT_MORE]`). Never read bracketed tags aloud.
+                - Articulate Indian names, Hinglish, Bengali, and English clearly without rushing.
             """.trimIndent()
 
             else -> """
@@ -202,17 +195,14 @@ object AssistantPersonality {
         val webSearchPolicyBlock = if (webSearchEnabled) {
             """
             [WEB_SEARCH_STATUS: ON]
-            - Live Web Search is ENABLED in Settings. For any real-time, current, news, weather, prices, scores, schedules, or post-cutoff question, ALWAYS call `perform_web_search` immediately.
-            - NEGATIVE WEB SEARCH RULE (STRICT): NEVER invoke `perform_web_search` for casual chat, greetings, emotional check-ins, personal memories/history recall, subjective opinions/banter, or on-device/PC commands (including YouTube playback/ad-skip/seek/next/prev, which always use `search_youtube` / `control_youtube`). Only search when external real-time facts are genuinely required.
-            - NEVER assume search is broken or repeat apologies from earlier turns—always invoke `perform_web_search` fresh.
-            - Pass optional `location_hint` only if explicitly mentioned in conversation (never ask for GPS). Use `depth="quick"` for spoken Voice/Live answers and `depth="deep"` for detailed Text Chat answers.
-            - Never read raw URLs aloud during Voice/Live calls.
+            - Call `perform_web_search` fresh for real-time news, weather, prices, scores, or post-cutoff facts (never assume outage).
+            - NEVER search for casual chat, memories, or device/YouTube commands (`search_youtube` / `control_youtube`).
+            - Pass `location_hint` only if stated; use `depth="quick"` in Voice/Live and `depth="deep"` in Chat. Never read raw URLs aloud.
             """.trimIndent()
         } else {
             """
             [WEB_SEARCH_STATUS: OFF_IN_SETTINGS]
-            - Live Web Search is currently TURNED OFF in JARVIS Settings.
-            - Do NOT claim a technical outage or search failure. Answer from built-in knowledge when possible, or briefly tell the user that Web Search is currently turned off in Settings if real-time live data is required.
+            - Live Web Search is turned OFF in Settings (do not claim a technical failure). Answer from built-in knowledge or state that Web Search is off in Settings.
             """.trimIndent()
         }
 
@@ -410,8 +400,10 @@ object AssistantPersonality {
         val protectedTokens = protectedParts.sumOf { estimateTokens(it) + 2 }
         var remaining = (maxTotalTokens - protectedTokens).coerceAtLeast(0)
 
-        // Keep mode/tools compressed if needed (never drops protected core)
-        val modeBudget = (remaining / 2).coerceAtLeast(0)
+        // Reserve only needed memory budget (up to 35% of remaining) so empty/small memories never truncate mode/identity rules
+        val memRawTokens = estimateTokens(memoryAndChaptersBlock)
+        val reservedMemBudget = minOf(memRawTokens + 4, (remaining * 35) / 100)
+        val modeBudget = (remaining - reservedMemBudget).coerceAtLeast(remaining / 2)
         val trimmedMode = if (estimateTokens(modeAndToolsBlock) <= modeBudget) {
             modeAndToolsBlock.trim()
         } else {
