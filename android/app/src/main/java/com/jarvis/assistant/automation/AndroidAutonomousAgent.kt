@@ -207,7 +207,7 @@ class AndroidAutonomousAgent(
         val executedActions = mutableListOf<PlannedAgentAction>()
         var zeroLieRetries = 0
         val cachedSteps = skillCache.lookup(cleanGoal, appHint)
-        val stepLimit = maxSteps.coerceIn(1, 12)
+        val stepLimit = maxSteps.coerceIn(1, 8)
 
         if (cachedSteps == null && GeminiModelResolver.isChatQuotaBlockedNow(clockMs())) {
             return AutonomousAgentOutcome(

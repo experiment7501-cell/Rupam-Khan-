@@ -83,6 +83,10 @@ class ZeroTouchPcTunnel private constructor(
     @Volatile
     private var onWave5Disconnected: ((String) -> Unit)? = null
 
+    /** Optional auth-locked reverse PC -> Phone executor wired by `JarvisMainViewModel`. */
+    @Volatile
+    var onReversePhoneCapabilityExec: (suspend (capability: String, args: JSONObject) -> JSONObject)? = null
+
     fun setWave5InboundHooks(
         onCanonicalEnvelope: (JSONObject) -> Unit,
         onTunnelConnected: () -> Unit,
@@ -492,7 +496,6 @@ class ZeroTouchPcTunnel private constructor(
             "sky_approval_resolved",
             "sky_chain_progress",
             "kill_switch_triggered",
-            "daemon_hello",
             "api_key_sync_ack",
             "voice_endpoint_claim",
             "voice_endpoint_release",
@@ -500,6 +503,59 @@ class ZeroTouchPcTunnel private constructor(
             "sky_visual_spotlight",
             "sky_pc_live_voice_control" -> {
                 onWave5CanonicalEnvelope?.invoke(msg)
+            }
+
+            "daemon_hello" -> {
+                ReversePhoneCapabilityBridge.recordDaemonHelloTimestampMs(
+                    daemonTsMs = msg.optLong("timestamp_ms", 0L)
+                )
+                onWave5CanonicalEnvelope?.invoke(msg)
+            }
+
+            "phone_capability_exec" -> {
+                val creds = credentials
+                val token = creds?.token.orEmpty()
+                val auth = ReversePhoneCapabilityBridge.verifyAndAuthorize(
+                    context = appContext,
+                    sharedToken = token,
+                    envelope = msg
+                )
+                if (!auth.ok) {
+                    val rej = JSONObject()
+                        .put("type", "phone_capability_result")
+                        .put("requestId", auth.requestId)
+                        .put("ok", false)
+                        .put("capability", auth.capability)
+                        .put("error", auth.error)
+                        .put("message", auth.message)
+                    sendPushEnvelope(rej)
+                } else {
+                    scope.launch {
+                        val exec = onReversePhoneCapabilityExec
+                        val out = if (exec != null) {
+                            runCatching { exec(auth.capability, auth.args) }
+                                .getOrElse { exc ->
+                                    JSONObject()
+                                        .put("ok", false)
+                                        .put("error", "NEEDS_USER_TAP")
+                                        .put("message", exc.message ?: "Phone action blocked by OS.")
+                                }
+                        } else {
+                            JSONObject()
+                                .put("ok", false)
+                                .put("error", "EXECUTOR_UNBOUND")
+                                .put("message", "Phone capability executor is not active yet.")
+                        }
+                        out.put("type", "phone_capability_result")
+                        out.put("requestId", auth.requestId)
+                        out.put("capability", auth.capability)
+                        if (auth.forcedDraftOnly) {
+                            out.put("draftOnly", true)
+                            out.put("needsUserTap", true)
+                        }
+                        sendPushEnvelope(out)
+                    }
+                }
             }
         }
     }

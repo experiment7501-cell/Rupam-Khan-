@@ -96,7 +96,7 @@ object RealTimePsychePulse {
      */
     fun startActiveSession(
         mode: PsycheSessionMode,
-        initialAffective: JarvisAffectiveStateRecord = AffectiveNeuroEngine.currentState,
+        initialAffective: JarvisAffectiveStateRecord = JarvisAffectiveStateRecord(),
         clockMs: () -> Long = { System.currentTimeMillis() },
         random: Random = Random.Default,
         scope: CoroutineScope = defaultScope,
@@ -213,12 +213,21 @@ object RealTimePsychePulse {
         return ((unitMinus1ToPlus1.coerceIn(-1f, 1f) * 50f) + 50f).coerceIn(0f, 100f)
     }
 
+    fun computeBioPhaseEquilibrium(bioPhase: BioClockPhase): Pair<Float, Float> {
+        return when (bioPhase) {
+            BioClockPhase.COZY_MORNING -> 62f to 49f
+            BioClockPhase.SHARP_DAY -> 60f to 51f
+            BioClockPhase.HIGH_ENERGY_EVENING -> 64f to 54f
+            BioClockPhase.LATE_NIGHT_SOFT -> 59f to 46f
+        }
+    }
+
     private fun stepTickLockedIfActive(nowMs: Long): RealTimePsycheState {
         val cur = _stateFlow.value
         if (cur.mode == PsycheSessionMode.STANDBY) return cur
         val dtSec = ((nowMs - cur.lastTickAtMs).coerceIn(100L, 10_000L)) / 1000.0f
         val bioPhase = JarvisBioClock.currentPhase(nowMs)
-        val (eqV, eqA) = AffectiveNeuroEngine.computeBioPhaseEquilibrium(bioPhase)
+        val (eqV, eqA) = computeBioPhaseEquilibrium(bioPhase)
         val eqVNorm = neuroToUnit(eqV)
         val eqANorm = neuroToUnit(eqA)
 
@@ -274,7 +283,7 @@ object RealTimePsychePulse {
             return cur
         }
         val bioPhase = JarvisBioClock.currentPhase(nowMs)
-        val (eqV, eqA) = AffectiveNeuroEngine.computeBioPhaseEquilibrium(bioPhase)
+        val (eqV, eqA) = computeBioPhaseEquilibrium(bioPhase)
         val eqVNorm = neuroToUnit(eqV)
         val eqANorm = neuroToUnit(eqA)
         val elapsedMinutes = elapsedMs / 60_000.0f

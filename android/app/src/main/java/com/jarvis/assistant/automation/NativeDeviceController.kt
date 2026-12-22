@@ -1000,6 +1000,99 @@ class NativeDeviceController(private val appContext: Context) {
         return grounded.ok to grounded.message
     }
 
+    fun openMessageDraftOnly(
+        platform: String,
+        recipientName: String,
+        phoneNumber: String,
+        message: String
+    ): JSONObject {
+        val cleanPlatform = platform.trim().lowercase(Locale.ROOT)
+        val targetLabel = recipientName.ifBlank { phoneNumber }.ifBlank { cleanPlatform }
+        val sanitizedMessage = AutoReplyGuardrailEngine.sanitizeOutboundMessageText(message)
+        if (sanitizedMessage.isEmpty()) {
+            return JSONObject()
+                .put("ok", false)
+                .put("error", "EMPTY_AFTER_SANITIZE")
+                .put("message", "Message was empty after safety sanitization.")
+        }
+        if (isDeviceKeyguardLocked()) {
+            return JSONObject()
+                .put("ok", false)
+                .put("error", "NEEDS_USER_TAP")
+                .put("status", "NEEDS_USER_TAP")
+                .put("draftOnly", true)
+                .put("message", "Phone is locked — unlock phone to open draft for $targetLabel.")
+        }
+        val opened = runCatching {
+            when (cleanPlatform) {
+                "sms" -> {
+                    val uri = Uri.parse("smsto:${Uri.encode(phoneNumber.trim())}")
+                    val intent = Intent(Intent.ACTION_SENDTO, uri).apply {
+                        putExtra("sms_body", sanitizedMessage)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    startActivityBackgroundSafe(intent)
+                    true
+                }
+                "whatsapp", "wa" -> {
+                    val digits = phoneNumber.filter { it.isDigit() }
+                    val intlDigits = if (digits.length == 10) "91$digits" else digits
+                    val encoded = URLEncoder.encode(sanitizedMessage, "UTF-8")
+                    val uri = if (intlDigits.length >= 10) {
+                        Uri.parse("https://api.whatsapp.com/send?phone=$intlDigits&text=$encoded")
+                    } else {
+                        Uri.parse("https://api.whatsapp.com/send?text=$encoded")
+                    }
+                    val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                        setPackage("com.whatsapp")
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    startActivityBackgroundSafe(intent)
+                    true
+                }
+                "telegram", "tg" -> {
+                    val cleanPhone = phoneNumber.filter { it.isDigit() }
+                    val cleanRecipient = recipientName.trim()
+                    if (cleanRecipient.startsWith("@")) {
+                        val handle = cleanRecipient.trimStart('@').trim()
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("tg://resolve?domain=${Uri.encode(handle)}")).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        startActivityBackgroundSafe(intent)
+                        true
+                    } else if (cleanPhone.length >= 10) {
+                        val intl = if (cleanPhone.length == 10) "91$cleanPhone" else cleanPhone
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("tg://resolve?phone=$intl")).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        startActivityBackgroundSafe(intent)
+                        true
+                    } else {
+                        launchApp("telegram").first
+                    }
+                }
+                else -> launchApp(cleanPlatform).first
+            }
+        }.getOrDefault(false)
+
+        return JSONObject()
+            .put("ok", opened)
+            .put("draftOnly", true)
+            .put("needsUserTap", true)
+            .put("status", "NEEDS_USER_TAP")
+            .put("platform", cleanPlatform)
+            .put("recipient", targetLabel)
+            .put("draftText", sanitizedMessage)
+            .put(
+                "message",
+                if (opened) {
+                    "Opened draft composer on phone for $targetLabel — review and tap Send on phone."
+                } else {
+                    "Could not open composer automatically (BAL/app unavailable) — tap on phone to send draft."
+                }
+            )
+    }
+
     fun sendPlatformMessageGrounded(
         platform: String,
         recipientName: String,

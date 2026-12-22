@@ -175,7 +175,6 @@ fun JarvisApp(
     val liveVoiceAwareness by viewModel.liveVoiceAwareness.collectAsStateWithLifecycle()
     val arbitratorState by viewModel.arbitratorState.collectAsStateWithLifecycle()
     val acousticHardwareStatus by viewModel.acousticHardwareStatus.collectAsStateWithLifecycle()
-    val activeWhisperCard by viewModel.activeWhisperCard.collectAsStateWithLifecycle()
     val bondState by viewModel.bondState.collectAsStateWithLifecycle()
     val affectiveState by viewModel.affectiveState.collectAsStateWithLifecycle()
     val acousticMoodSnapshot by viewModel.acousticMoodSnapshot.collectAsStateWithLifecycle()
@@ -470,10 +469,6 @@ fun JarvisApp(
                                     unbriefedAutoReplySummary = unbriefedAutoReplySummary,
                                     onOpenAutoReplyMsgs = viewModel::openAutonomousCommMsgs,
                                     onToggleLiveMute = viewModel::toggleLiveMute,
-                                    activeWhisperCard = activeWhisperCard,
-                                    onReplyWhisperCard = viewModel::replyToWhisperCard,
-                                    onDismissWhisperCard = viewModel::dismissWhisperCard,
-                                    onMuteCompanionToday = viewModel::muteCompanionToday,
                                     activeBriefingDigest = activeBriefingDigest,
                                     onSpeakBriefingAgain = viewModel::speakBriefingDigestAgain,
                                     onMarkBriefingBriefed = viewModel::markBriefingDigestBriefed,

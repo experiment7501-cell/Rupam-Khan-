@@ -99,6 +99,8 @@ class NativeToolExecutor(
             "send_whatsapp", "send_telegram", "send_instagram", "send_facebook", "send_sms" -> "send_message"
             "read_notification", "get_notifications", "check_notifications", "list_notifications" -> "read_notifications"
             "reply_to_notification", "send_notification_reply" -> "reply_notification"
+            "set_brightness", "brightness" -> "set_brightness"
+            "set_volume", "adjust_volume" -> "set_volume"
             "set_alarm", "set_timer_alarm" -> "set_alarm_or_timer"
             "create_reminder", "list_reminders", "update_reminder", "complete_or_delete_reminder" -> "manage_reminder"
             "search_contacts", "list_contacts" -> "resolve_contact"
@@ -275,21 +277,42 @@ class NativeToolExecutor(
             }
 
             "make_phone_call" -> {
-                val recipient = args.optString("recipient", args.optString("target", "")).trim()
+                val recipient = args.optString("recipient", args.optString("target", args.optString("phone", ""))).trim()
                 val simSlot = args.optInt("sim_slot", 1).coerceIn(1, 2)
                 val matches = ContactResolver.resolve(recipient, vault.contacts.value, vault.contactAliases.value)
                 val bestContact = matches.firstOrNull()?.contact
                 val resolvedPhone = bestContact?.phone?.takeIf { it.isNotBlank() } ?: resolvePhoneOrRaw(recipient)
                 val displayName = bestContact?.name?.takeIf { it.isNotBlank() } ?: recipient
-                if (resolvedPhone.isEmpty()) {
-                    JSONObject().put("ok", false).put("error", "Could not find phone number for '$recipient'.")
-                } else {
-                    val (ok, msg) = deviceController.placePhoneCall(resolvedPhone, simSlot)
-                    JSONObject()
-                        .put("ok", ok)
-                        .put("phone", resolvedPhone)
-                        .put("recipient", displayName)
-                        .put("message", msg)
+                val isRemotePc = args.optBoolean("remote_pc_origin", false)
+                when {
+                    resolvedPhone.isEmpty() -> JSONObject().put("ok", false).put("error", "Could not find phone number for '$recipient'.")
+                    isRemotePc && com.jarvis.assistant.pcautomation.ReversePhoneCapabilityBridge.isEmergencyNumber(resolvedPhone) ->
+                        JSONObject()
+                            .put("ok", false)
+                            .put("error", "EMERGENCY_NUMBER_BLOCKED")
+                            .put("message", "Remote call to emergency number is blocked.")
+                    isRemotePc && deviceController.isDeviceKeyguardLocked() ->
+                        JSONObject()
+                            .put("ok", false)
+                            .put("error", "NEEDS_USER_TAP")
+                            .put("status", "NEEDS_USER_TAP")
+                            .put("message", "Phone is locked — unlock phone to place the call.")
+                    else -> {
+                        val (ok, msg) = deviceController.placePhoneCall(resolvedPhone, simSlot)
+                        val lowerMsg = msg.lowercase(Locale.ROOT)
+                        val blockedByOs = !ok && ("background" in lowerMsg || "security" in lowerMsg || "bal" in lowerMsg || "lock" in lowerMsg)
+                        JSONObject()
+                            .put("ok", ok)
+                            .put("phone", resolvedPhone)
+                            .put("recipient", displayName)
+                            .apply {
+                                if (blockedByOs) {
+                                    put("error", "NEEDS_USER_TAP")
+                                    put("status", "NEEDS_USER_TAP")
+                                }
+                            }
+                            .put("message", msg)
+                    }
                 }
             }
 
@@ -394,6 +417,7 @@ class NativeToolExecutor(
                 val recipient = args.optString("recipient", args.optString("target", "")).trim()
                 val message = args.optString("message", args.optString("text", "")).trim()
                 val mode = args.optString("mode", "auto").trim()
+                val draftOnly = args.optBoolean("draft_only", false)
                 val matches = if (recipient.isNotEmpty()) {
                     ContactResolver.resolve(recipient, vault.contacts.value, vault.contactAliases.value)
                 } else {
@@ -414,37 +438,47 @@ class NativeToolExecutor(
                     }
                 }.distinct()
 
-                // Phase 1 confirmed priority: silent RemoteInput notification reply first, then app UI fallback
-                val directOutcome = if (!mode.equals("open_chat", ignoreCase = true) && message.isNotBlank()) {
-                    withContext(Dispatchers.IO) {
-                        JarvisNotificationListenerService.replyToActiveNotification(
-                            context = appContext,
-                            recipientQuery = targetName,
-                            message = message,
-                            platformOrApp = platform.ifBlank { null },
-                            alternateNames = altNames
-                        )
-                    }
+                if (draftOnly) {
+                    val draftRes = deviceController.openMessageDraftOnly(
+                        platform = platform,
+                        recipientName = targetName,
+                        phoneNumber = targetPhone,
+                        message = message
+                    )
+                    draftRes
                 } else {
-                    null
-                }
-
-                if (directOutcome != null && directOutcome.success) {
-                    JSONObject()
-                        .put("ok", true)
-                        .put("method", "direct_remote_input")
-                        .put("recipient", directOutcome.senderName.ifBlank { targetName })
-                        .put("message", directOutcome.message)
-                } else {
-                    ScreenVisionGate.withAutomationGate("Sending via $platform") {
-                        withContext(automationDispatcher) {
-                            deviceController.sendPlatformMessageGrounded(
-                                platform = platform,
-                                recipientName = targetName,
-                                phoneNumber = targetPhone,
+                    // Phase 1 confirmed priority: silent RemoteInput notification reply first, then app UI fallback
+                    val directOutcome = if (!mode.equals("open_chat", ignoreCase = true) && message.isNotBlank()) {
+                        withContext(Dispatchers.IO) {
+                            JarvisNotificationListenerService.replyToActiveNotification(
+                                context = appContext,
+                                recipientQuery = targetName,
                                 message = message,
-                                mode = mode
-                            ).toJson()
+                                platformOrApp = platform.ifBlank { null },
+                                alternateNames = altNames
+                            )
+                        }
+                    } else {
+                        null
+                    }
+
+                    if (directOutcome != null && directOutcome.success) {
+                        JSONObject()
+                            .put("ok", true)
+                            .put("method", "direct_remote_input")
+                            .put("recipient", directOutcome.senderName.ifBlank { targetName })
+                            .put("message", directOutcome.message)
+                    } else {
+                        ScreenVisionGate.withAutomationGate("Sending via $platform") {
+                            withContext(automationDispatcher) {
+                                deviceController.sendPlatformMessageGrounded(
+                                    platform = platform,
+                                    recipientName = targetName,
+                                    phoneNumber = targetPhone,
+                                    message = message,
+                                    mode = mode
+                                ).toJson()
+                            }
                         }
                     }
                 }
@@ -1491,6 +1525,15 @@ class NativeToolExecutor(
             "save", "remember" -> {
                 val fact = args.optString("fact", args.optString("content", "")).trim()
                 if (fact.isEmpty()) return JSONObject().put("ok", false).put("error", "Missing fact.")
+                if (com.jarvis.assistant.hyperawareness.UnifiedMemoryRepository.containsBlockedPrivateSecret(fact) ||
+                    com.jarvis.assistant.hyperawareness.Turn1UserMemoryExtractor.scrubSensitiveContent(fact) == null
+                ) {
+                    return JSONObject()
+                        .put("ok", false)
+                        .put("blockedByPrivacy", true)
+                        .put("error", "SECRET_BLOCKED")
+                        .put("message", "Security ke liye OTP, PIN, password, ya API key memory mein save nahi karta.")
+                }
                 val cat = MemoryCategory.fromWire(args.optString("category", "facts"))
                 val imp = args.optInt("importance", 3).coerceIn(1, 5)
                 vault.upsertMemory(fact = fact, category = cat, importance = imp)
@@ -1520,6 +1563,15 @@ class NativeToolExecutor(
                 val matchQuery = args.optString("match_query", "").trim().lowercase()
                 val newFact = args.optString("fact", args.optString("content", "")).trim()
                 if (newFact.isEmpty()) return JSONObject().put("ok", false).put("error", "Missing updated fact.")
+                if (com.jarvis.assistant.hyperawareness.UnifiedMemoryRepository.containsBlockedPrivateSecret(newFact) ||
+                    com.jarvis.assistant.hyperawareness.Turn1UserMemoryExtractor.scrubSensitiveContent(newFact) == null
+                ) {
+                    return JSONObject()
+                        .put("ok", false)
+                        .put("blockedByPrivacy", true)
+                        .put("error", "SECRET_BLOCKED")
+                        .put("message", "Security ke liye OTP, PIN, password, ya API key memory mein save nahi karta.")
+                }
                 val existing = if (matchQuery.isNotEmpty()) {
                     vault.memories.value.firstOrNull { it.fact.lowercase().contains(matchQuery) }
                 } else null

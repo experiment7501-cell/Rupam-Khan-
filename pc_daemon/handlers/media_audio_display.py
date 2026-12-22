@@ -346,6 +346,9 @@ def handle_display_toggle_night_light(ctx: ExecutionContext, args: Dict[str, Any
                     target_node = None
                     for node in getattr(snap, "nodes", ()) or ():
                         nm = str(getattr(node, "name", "") or "").lower()
+                        ctrl_type = str(getattr(node, "control_type", "") or "").strip().lower()
+                        if ctrl_type not in ("button", "togglebutton"):
+                            continue
                         if any(tok in nm for tok in ("turn on now", "turn off now", "night light")):
                             target_node = node
                             break

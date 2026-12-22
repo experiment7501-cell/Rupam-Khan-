@@ -402,7 +402,6 @@ object BackgroundSurvivalLocks {
         UnifiedConversationMemory.hydrateFromDisk(appCtx)
         SocialContextShield.hydrateFromDisk(appCtx, nowMillis)
         QuietCoWorkingMode.hydrateFromDisk(appCtx)
-        ProactivePresenceEngine.hydrateHttp429FromDisk(appCtx, nowMillis)
         CallerIntelligencePipeline.rehydrateHttp429FromDisk(appCtx, nowMillis)
         runCatching {
             IdentityRenameBridge.hydrateFromManifest(appCtx, nowMillis)

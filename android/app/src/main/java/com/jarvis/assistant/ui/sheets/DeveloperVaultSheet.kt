@@ -220,7 +220,7 @@ fun DeveloperVaultSheet(
                     approvedSlangCount = runCatching { db.getApprovedSharedSlang(limit = 20).size }.getOrDefault(0),
                     loreCount = runCatching { db.getAllLoreItems().size }.getOrDefault(0),
                     activeStoryArcCount = runCatching { db.getActiveStoryArcs(now).size }.getOrDefault(0),
-                    unconsumedDaydreamCount = runCatching { db.getUnconsumedDaydreamSparks(now, limit = 20).size }.getOrDefault(0),
+                    unconsumedDaydreamCount = 0,
                     activeBetCount = runCatching { if (db.getActiveFriendlyBet() != null) 1 else 0 }.getOrDefault(0),
                     rhythmBucketCount = runCatching { db.getAllRhythmPatterns().size }.getOrDefault(0),
                     mutualGrowthCount = runCatching { db.getAllMutualGrowthEntries().size }.getOrDefault(0),

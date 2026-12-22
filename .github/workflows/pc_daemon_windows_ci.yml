@@ -51,5 +51,7 @@ jobs:
           python pc_daemon/jarvis_pc_daemon.py --dry-run-check
           python -m pc_daemon.sky.preflight_check --ci-headless
 
-      - name: Run Full PC Daemon V5.6 + V6 + V6.5 + V7 + V7.5 Sky E2E Pytest Suites (113-Capability Non-Stub Audit)
-        run: pytest -v pc_daemon/tests/test_pc_daemon_e2e.py pc_daemon/tests/test_pc_daemon_v6_e2e.py pc_daemon/tests/test_pc_daemon_v65_e2e.py pc_daemon/tests/test_pc_daemon_v7_e2e.py pc_daemon/tests/test_pc_daemon_v7_5_sky_e2e.py
+      - name: Run ALL PC Daemon Test Suites (12+ Suites, 113-Capability & Sky Audit)
+        env:
+          PYTHONPATH: .
+        run: python -m unittest discover -s pc_daemon/tests -p "test_*.py" -t . -v

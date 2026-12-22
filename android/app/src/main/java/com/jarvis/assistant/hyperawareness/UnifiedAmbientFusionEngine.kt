@@ -293,10 +293,13 @@ object UnifiedAmbientFusionEngine {
                 careSoftening = true
                 witZero = true
                 runCatching {
-                    val curAff = AffectiveNeuroEngine.currentState
-                    val softened = curAff.copy(
-                        arousal = (curAff.arousal - 8f).coerceAtLeast(35f),
-                        hurtScore = (curAff.hurtScore - 4f).coerceAtLeast(0f),
+                    val pulse = RealTimePsychePulse.currentState
+                    val baseA = RealTimePsychePulse.unitToNeuro(pulse.arousalNorm)
+                    val baseV = RealTimePsychePulse.unitToNeuro(pulse.valenceNorm)
+                    val softened = JarvisAffectiveStateRecord(
+                        valence = baseV,
+                        arousal = (baseA - 8f).coerceAtLeast(35f),
+                        hurtScore = 0f,
                         dominantDrive = DominantInternalDrive.DEEP_EMPATHY
                     )
                     RealTimePsychePulse.onTurnAffectiveUpdate(
@@ -308,11 +311,14 @@ object UnifiedAmbientFusionEngine {
             }
             CameraMicroGesture.SMILE_LAUGH -> {
                 runCatching {
-                    val curAff = AffectiveNeuroEngine.currentState
+                    val pulse = RealTimePsychePulse.currentState
+                    val baseA = RealTimePsychePulse.unitToNeuro(pulse.arousalNorm)
+                    val baseV = RealTimePsychePulse.unitToNeuro(pulse.valenceNorm)
                     RealTimePsychePulse.onTurnAffectiveUpdate(
-                        affectiveState = curAff.copy(
-                            valence = (curAff.valence + 5f).coerceAtMost(84f),
-                            attachment = (curAff.attachment + 4f).coerceAtMost(90f)
+                        affectiveState = JarvisAffectiveStateRecord(
+                            valence = (baseV + 5f).coerceAtMost(84f),
+                            arousal = baseA,
+                            attachment = (JarvisAffectiveStateRecord.DEFAULT_ATTACHMENT + 4f).coerceAtMost(90f)
                         ),
                         sadnessLockActive = false,
                         nowMs = sample.nowMs
@@ -463,7 +469,7 @@ object UnifiedAmbientFusionEngine {
         partialTranscript: String,
         silenceDurationMs: Long,
         utteranceDurationMs: Long,
-        hurtScore: Float = AffectiveNeuroEngine.currentState.hurtScore,
+        hurtScore: Float = 0f,
         acousticStressDetected: Boolean = false,
         visualGestureOverride: CameraMicroGesture? = null,
         nowMillis: Long = nowMs()
@@ -646,14 +652,14 @@ object UnifiedAmbientFusionEngine {
     private fun resolveSafeTopCommitmentHint(context: Context): String {
         val dbHint = runCatching {
             JarvisAutonomousDatabase.getInstance(context).getPendingFollowUps(limit = 3)
-                .mapNotNull { InnerWorldEngine.scrubSeedForPrivacy(it.summary).takeIf { s -> s.isNotEmpty() } }
+                .mapNotNull { AffectiveSignalHelpers.scrubSeedForPrivacy(it.summary).takeIf { s -> s.isNotEmpty() } }
                 .firstOrNull()
         }.getOrNull()
         if (!dbHint.isNullOrBlank()) return dbHint.take(48)
 
         return runCatching {
             UnifiedTimelineRepository.getInstance(context).getOpenCommitments(limit = 3)
-                .mapNotNull { InnerWorldEngine.scrubSeedForPrivacy(it.summary).takeIf { s -> s.isNotEmpty() } }
+                .mapNotNull { AffectiveSignalHelpers.scrubSeedForPrivacy(it.summary).takeIf { s -> s.isNotEmpty() } }
                 .firstOrNull()
         }.getOrNull().orEmpty().take(48)
     }

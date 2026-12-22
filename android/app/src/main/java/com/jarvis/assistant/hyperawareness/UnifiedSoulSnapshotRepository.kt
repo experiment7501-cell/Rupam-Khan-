@@ -29,7 +29,7 @@ data class UnifiedSoulSnapshot(
     val hurtScore: Float = JarvisAffectiveStateRecord.DEFAULT_HURT_SCORE,
     val socialReceptivity: Int = 70,
     val dominantDrive: DominantInternalDrive = DominantInternalDrive.WARM_COMPANION,
-    val bioClockPhase: BioClockPhase = ReactiveTimeMoodEngine.currentPhase.value,
+    val bioClockPhase: BioClockPhase = JarvisBioClock.currentPhase(),
     val languageMode: LanguageMode = LanguageSoulEngine.currentMode,
     val activeRegister: AssistantLanguage = LanguageSoulEngine.activeRegister,
     val opinionsCount: Int = 0,
@@ -75,7 +75,8 @@ object UnifiedSoulSnapshotRepository {
         val receptivity = runCatching {
             UserConfigRepository.getInstance(appCtx).currentConfig.socialReceptivityScore
         }.getOrDefault(70)
-        val livePhase = ReactiveTimeMoodEngine.syncBioClockPhase(nowMs)
+        val livePhase = JarvisBioClock.currentPhase(nowMs)
+        JarvisPipelineDiagnostics.syncLiveBioPhase(livePhase)
         val opinionsCount = runCatching { db.getAllCompanionOpinions(limit = 50).size }.getOrDefault(0)
         val evoCount = runCatching { db.getRecentSelfEvolutionMilestones(limit = 50).size }.getOrDefault(0)
         val parkedCount = runCatching { db.getActiveParkedThreadsCount(nowMs = nowMs) }.getOrDefault(0)
@@ -115,7 +116,8 @@ object UnifiedSoulSnapshotRepository {
     }
 
     fun resetToDay0(nowMs: Long = System.currentTimeMillis()): UnifiedSoulSnapshot = synchronized(lock) {
-        val livePhase = ReactiveTimeMoodEngine.syncBioClockPhase(nowMs)
+        val livePhase = JarvisBioClock.currentPhase(nowMs)
+        JarvisPipelineDiagnostics.syncLiveBioPhase(livePhase)
         val clean = UnifiedSoulSnapshot(
             bondScore = CompanionBondStateRecord.DEFAULT_BOND_SCORE,
             bondStageNumber = 1,

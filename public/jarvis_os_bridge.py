@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
 """
+[DEPRECATED — RETAINED ONLY FOR LEGACY INSTALLER & CI COMPATIBILITY]
+Use the modern V7.5 companion daemon in `pc_daemon/jarvis_pc_daemon.py` instead.
+This v4.2 HTTP bridge does NOT support E2EE WSS, 18 Sky RPCs, Live Voice, or modern safety gates.
+
 JARVIS Local OS Companion Bridge & PC Home MCP Server (jarvis_os_bridge.py v4.2)
 --------------------------------------------------------------------------------
 Production-grade native Windows / macOS / Linux desktop automation for JARVIS:

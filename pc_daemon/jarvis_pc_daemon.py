@@ -954,9 +954,20 @@ class JarvisPcDaemonServer:
         )
         self.ritual_bridge.set_event_emitter(self._on_wave5_event_or_outbox_sync)
         from sky.active_window_cache import ActiveWindowContextCache
+        from sky.browser_turbo import BrowserTurboEngine
         self.active_window_cache = ActiveWindowContextCache(ttl_ms=1_500)
         self.exec_ctx.active_window_cache = self.active_window_cache
         self.cross_app_chainer.active_window_cache = self.active_window_cache
+        self.browser_turbo = BrowserTurboEngine(
+            hotkey_fn=lambda keys: self.shortcut_turbo.send_hotkey(keys) if hasattr(self.shortcut_turbo, "send_hotkey") else None,
+            type_text_fn=lambda txt: self.shortcut_turbo.type_text(txt) if hasattr(self.shortcut_turbo, "type_text") else None,
+            open_url_fn=lambda url: dispatch_capability(self.exec_ctx, "browser_open_url", {"url": url}),
+            uia_engine=self.uia_engine,
+            abort_check_fn=lambda: bool(self.abort_token.is_cancelled() or self.kill_switch.is_aborted()),
+            focus_guard_fn=self._browser_turbo_focus_ok,
+        )
+        self.exec_ctx.browser_turbo = self.browser_turbo
+        self.exec_ctx.privacy_firewall = self.privacy_firewall
         self.activity_sensor.set_callbacks(
             on_snapshot_emit=self._on_wave5_push_event_sync,
             on_sustained_app=None,
@@ -1009,7 +1020,7 @@ class JarvisPcDaemonServer:
             duck_controller=self.wasapi_duck,
             vision_streamer=self.live_vision_streamer,
             continuity_engine=self.continuity_engine,
-            tool_router_fn=lambda tool, args: {"ok": True, "tool": tool, "args": args},
+            tool_router_fn=self._route_pc_live_voice_tool,
             hud_status_fn=lambda msg: self.floating_overlay.update_hud(msg, status="live_voice"),
         )
         self.live_vision_streamer.set_send_frame_callback(
@@ -1290,6 +1301,121 @@ class JarvisPcDaemonServer:
             return (not dec.allowed), str(dec.reason or "")
         except Exception:
             return False, ""
+
+    def _browser_turbo_focus_ok(self) -> bool:
+        """Guards BrowserTurbo batched steps against privacy-blocked or locked windows."""
+        try:
+            blocked, _ = self._check_live_vision_privacy()
+            if blocked:
+                return False
+            snap = self.active_window_cache.get(force_refresh=False)
+            title = str(getattr(snap, "window_title", "") or "")
+            if title and any(tok in title.lower() for tok in ("bitwarden", "1password", "keepass", "netbanking", "upi", "otp")):
+                return False
+            return True
+        except Exception:
+            return False
+
+    def _route_pc_live_voice_tool(self, tool_name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+        """Real capability & Sky router for PC Live Voice (enforces TIER_C, Firewall, abort_token)."""
+        clean_tool = str(tool_name or "").strip()
+        clean_args = dict(args or {})
+        if not clean_tool:
+            return {"ok": False, "error": "EMPTY_TOOL_NAME"}
+        if self.abort_token.is_cancelled() or self.kill_switch.is_aborted():
+            return {"ok": False, "error": "ABORTED_BY_EPOCH", "tool": clean_tool}
+        if clean_tool == "sky_browser_turbo":
+            action = str(clean_args.get("action") or "navigate").strip().lower()
+            try:
+                if action == "navigate":
+                    br = self.browser_turbo.execute_batched_navigate(
+                        str(clean_args.get("url") or clean_args.get("query") or ""),
+                        new_tab=bool(clean_args.get("new_tab", True)),
+                        search_engine=str(clean_args.get("search_engine") or "google"),
+                    )
+                elif action == "find":
+                    br = self.browser_turbo.execute_find_in_page(str(clean_args.get("query") or ""))
+                elif action == "click":
+                    br = self.browser_turbo.click_semantic_element(
+                        str(clean_args.get("label") or ""),
+                        confirmed=bool(clean_args.get("confirmed", False)),
+                    )
+                else:
+                    br = self.browser_turbo.execute_tab_shortcut(action)
+                return {
+                    "ok": bool(br.ok),
+                    "tool": clean_tool,
+                    "tier": br.tier_used,
+                    "message": br.message,
+                    "needsConfirmation": bool(br.needs_confirmation),
+                    "error": br.error,
+                    "data": br.data,
+                }
+            except Exception as exc:
+                return {"ok": False, "tool": clean_tool, "error": str(exc)}
+        # Reverse PC -> Phone allowlisted bridge
+        if clean_tool == "phone_capability_exec":
+            return self.dispatch_phone_capability_exec(
+                capability=str(clean_args.get("capability") or ""),
+                args=clean_args.get("args") if isinstance(clean_args.get("args"), dict) else {},
+            )
+        # Real Privacy Firewall check before dispatching OS actions
+        try:
+            blocked, reason = self._check_live_vision_privacy()
+            if blocked and clean_tool not in ("sys_lock_screen", "media_mute_toggle", "audio_set_volume"):
+                return {
+                    "ok": False,
+                    "tool": clean_tool,
+                    "blockedBySafety": True,
+                    "error": reason or "PRIVACY_FIREWALL_BLOCKED",
+                }
+        except Exception:
+            pass
+        res = dispatch_capability(self.exec_ctx, clean_tool, clean_args)
+        out = res.to_dict()
+        out["tool"] = clean_tool
+        return out
+
+    def dispatch_phone_capability_exec(
+        self,
+        capability: str,
+        args: Optional[Dict[str, Any]] = None,
+        *,
+        ttl_sec: int = 30,
+    ) -> Dict[str, Any]:
+        """Emits an HMAC-authenticated reverse `PC -> Phone` allowlisted capability request over E2EE tunnel."""
+        import secrets as _secrets
+        clean_cap = str(capability or "").strip()
+        if not clean_cap:
+            return {"ok": False, "error": "MISSING_PHONE_CAPABILITY"}
+        if not self._push_clients:
+            return {"ok": False, "error": "PHONE_TUNNEL_OFFLINE", "message": "Paired Android phone tunnel is offline."}
+        now_sec = int(time.time())
+        nonce = _secrets.token_hex(8)
+        payload = {
+            "type": "phone_capability_exec",
+            "capability": clean_cap,
+            "args": dict(args or {}),
+            "ts": now_sec,
+            "ttlSec": min(30, max(5, int(ttl_sec))),
+            "nonce": nonce,
+        }
+        payload_str = json.dumps(payload, separators=(",", ":"), sort_keys=True)
+        req_id = f"p2ph_{nonce}"
+        mac = sign_envelope_payload(self.config["token"], req_id, now_sec, payload_str)
+        env = {
+            "type": "phone_capability_exec",
+            "requestId": req_id,
+            "ts": now_sec,
+            "nonce": nonce,
+            "payload": payload_str,
+            "hmac": mac,
+        }
+        try:
+            self._on_wave5_push_event_sync(env)
+            return {"ok": True, "requestId": req_id, "capability": clean_cap, "dispatched": True}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc), "capability": clean_cap}
 
     def _on_hotkey_tap_live_toggle(self) -> None:
         self.voice_arbitrator.claim_pc(reason="hotkey_ctrl_space_tap", explicit_user_action=True)
@@ -1838,6 +1964,21 @@ class JarvisPcDaemonServer:
                 "ok": applied,
                 **self.voice_arbitrator.snapshot(),
             }
+        if msg_type == "phone_capability_result":
+            cap = str(payload.get("capability") or "")
+            ok_flag = bool(payload.get("ok", False))
+            status = "ok" if ok_flag else str(payload.get("error") or payload.get("status") or "error")
+            msg_summary = str(payload.get("message") or f"phone:{cap}:{status}")
+            try:
+                self.continuity_engine.record_pc_action(
+                    summary=msg_summary,
+                    capability_id="phone_capability_exec",
+                    code_name=cap,
+                    status=status,
+                )
+            except Exception:
+                pass
+            return None
         if msg_type == "rpc_request":
             return await self._handle_rpc_request(req_id, payload)
         return {"type": "rpc_response", "requestId": req_id, "ok": False, "error": f"UNKNOWN_TYPE:{msg_type}"}
@@ -2661,7 +2802,7 @@ class JarvisPcDaemonServer:
             return {
                 "type": "rpc_response",
                 "requestId": req_id,
-                "ok": applied or True,
+                "ok": bool(applied),
                 **self.voice_arbitrator.snapshot(),
                 "skyWave6Heartbeat": self.get_wave6_heartbeat(),
             }

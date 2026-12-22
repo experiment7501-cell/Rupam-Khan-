@@ -1,6 +1,7 @@
 package com.jarvis.assistant.hyperawareness
 
 import java.util.Locale
+import kotlin.math.abs
 
 enum class EpisodicMemoryCategory(val wireValue: String, val badgeLabel: String) {
     PROJECT_HOBBY("PROJECT_HOBBY", "Project"),
@@ -433,6 +434,233 @@ object PromiseAndGagSanitizer {
             return ""
         }
         return if (cleaned.length >= 6) cleaned.take(180) else ""
+    }
+}
+
+enum class CompanionContextTrigger(val wireValue: String, val badgeLabel: String) {
+    EXTENDED_SILENCE("extended_silence", "Quiet stretch"),
+    EXITED_GAMING_OR_MEDIA("exited_gaming_or_media", "Just finished session"),
+    LATE_NIGHT_WINDDOWN("late_night_winddown", "Evening wind-down"),
+    MORNING_WAKEUP("morning_wakeup", "Morning check-in"),
+    RETURNED_FROM_BUSY_OR_DRIVING("returned_from_busy_or_driving", "Back available"),
+    STUDY_OR_CODING_STREAK("study_or_coding_streak", "Deep work break"),
+    LOW_BATTERY_CARE("low_battery_care", "Battery check"),
+    UNFINISHED_THREAD("unfinished_thread", "Memory follow-up"),
+    LIVE_5S_DEVICE_TEST("live_5s_device_test", "Live 5s Test")
+}
+
+enum class EmotionalBeatRole(val wireValue: String) {
+    OPEN_HOOK("OPEN_HOOK"),
+    CORE_SHIFT("CORE_SHIFT"),
+    GROUNDED_TURN("GROUNDED_TURN"),
+    SOFT_LANDING("SOFT_LANDING")
+}
+
+data class EmotionalBeat(
+    val beatIndex: Int,
+    val role: EmotionalBeatRole,
+    val valence: Float,
+    val arousal: Float,
+    val dominance: Float,
+    val rareExpressiveHint: String = ""
+)
+
+data class EmotionalArcPlan(
+    val beatCount: Int,
+    val beats: List<EmotionalBeat>,
+    val sadnessEmpathyLock: Boolean,
+    val witGainCeiling: Float,
+    val allowSilverLining: Boolean,
+    val enableAffectiveDialog: Boolean = true,
+    val maxIntraTurnStepDelta: Float,
+    val rareExpressiveUsed: String = ""
+)
+
+@androidx.annotation.Keep
+data class ConsumedInnerWorldSurface(
+    val id: String,
+    val isDiscovery: Boolean,
+    val urgent: Boolean,
+    val topic: String,
+    val text: String,
+    val sourceUrl: String = ""
+)
+
+object AffectiveSignalHelpers {
+    const val MAX_DELTA_PER_BEAT = 0.45f
+
+    private val SENSITIVE_TOPIC_REGEX = Regex(
+        "(?:\\b(?:otp|pin|mpin|cvv|password|passwd|upi|ifsc|account\\s*number|aadhaar|pan\\s*card|bank|netbanking|diagnosis|prescription|incognito|salary|secret)\\b|AIza[0-9A-Za-z\\-_]{20,})",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val SADNESS_TURN1_REGEX = Regex(
+        "(?:\\b(?:" +
+            "(?:so|very|really)\\s+sad|feel\\s+(?:so|very|really|super|pretty|quite)?\\s*sad|i\\s+am\\s+sad|i'?m\\s+sad|heartbroken|crying|tears|" +
+            "depressed|hopeless|feel\\s+empty|so\\s+alone|lonely|broken\\s+inside|sad\\s+and\\s+(?:broken|empty|lost|exhausted)|grief|" +
+            "can'?t\\s+stop\\s+crying|miss\\s+(?:him|her|them|mom|dad)|failed\\s+everything|" +
+            "rona\\s+aa|ro\\s+raha|toot\\s+gaya|bohot\\s+bura\\s+lag|bahut\\s+bura\\s+lag|" +
+            "akela\\s+hoon|akela\\s+lag|sab\\s+khatam|mann\\s+bohot\\s+bhaari|dukh\\s+ho|" +
+            "khub\\s+kosto|mon\\s+kharap|eka\\s+lagche|kanna\\s+pacchi|bhenge\\s+porechi" +
+            ")\\b)|" +
+            "(?:रोना\\s*आ|टूट\\s*गया|टूट\\s*गयी|बहुत\\s*(?:दुख|उदास)|दुखी|उदास\\s*हूँ|मन\\s*(?:बहुत|काफी|काफ़ी|थोड़ा)?\\s*(?:उदास|दुखी|भारी)|सब\\s*खत्म|" +
+            "খুব\\s*কষ্ট|মন\\s*(?:টা\\s*)?(?:(?:খুব|অনেক|ভীষণ|একদম|বড্ড)\\s+)?খারাপ|কান্না\\s*পাচ্ছে|ভেঙে\\s*পড়েছি|একা\\s*লাগছে)",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun inferAcousticStress(snapshot: AcousticMoodSnapshot): Float {
+        return when (snapshot.mood) {
+            AcousticMoodFlag.STRESSED, AcousticMoodFlag.EXHAUSTED -> snapshot.confidence.coerceIn(0.68f, 1.0f)
+            AcousticMoodFlag.HYPED -> 0.15f
+            AcousticMoodFlag.NEUTRAL -> (snapshot.pauseRatio * 0.45f).coerceIn(0f, 0.45f)
+        }
+    }
+
+    internal fun scrubSeedForPrivacy(raw: String): String {
+        val clean = DirectedSpeechGate.stripControlTags(raw)
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (clean.length < 6) return ""
+        val firewall = VisualCoPresenceEngine.evaluatePrivacyFirewall(
+            foregroundPackage = null,
+            isFlagSecureWindow = false,
+            visibleScreenHint = clean
+        )
+        if (!firewall.allowed) return ""
+        if (UnifiedMemoryRepository.containsBlockedPrivateSecret(clean)) return ""
+        if (SENSITIVE_TOPIC_REGEX.containsMatchIn(clean)) return ""
+        if (ZeroCreepinessSanitizer.containsForbiddenTelemetryLeak(clean)) return ""
+        return clean.take(140)
+    }
+
+    fun detectSadnessEmpathyTrigger(
+        userText: String,
+        acousticMood: AcousticMoodFlag = LocalAcousticMoodSensor.currentSnapshot.mood,
+        acousticStress: Float = inferAcousticStress(LocalAcousticMoodSensor.currentSnapshot)
+    ): Boolean {
+        val clean = DirectedSpeechGate.stripControlTags(userText).trim()
+        if (clean.isNotEmpty() && SADNESS_TURN1_REGEX.containsMatchIn(clean)) {
+            return true
+        }
+        return (acousticMood == AcousticMoodFlag.EXHAUSTED || acousticMood == AcousticMoodFlag.STRESSED) &&
+            acousticStress >= 0.82f &&
+            clean.isNotEmpty()
+    }
+
+    fun planBaselineTurnArc(
+        userText: String,
+        affectiveState: JarvisAffectiveStateRecord,
+        psycheState: RealTimePsycheState = RealTimePsychePulse.currentState,
+        acousticMood: AcousticMoodFlag = LocalAcousticMoodSensor.currentSnapshot.mood,
+        acousticStress: Float = inferAcousticStress(LocalAcousticMoodSensor.currentSnapshot),
+        dominantDrive: DominantInternalDrive = affectiveState.dominantDrive,
+        wingmanShieldActive: Boolean = false,
+        isPriorityP1ToP3Active: Boolean = false
+    ): EmotionalArcPlan {
+        val clean = DirectedSpeechGate.stripControlTags(userText).trim()
+        val sadnessLock = detectSadnessEmpathyTrigger(clean, acousticMood, acousticStress) ||
+            dominantDrive == DominantInternalDrive.DEEP_EMPATHY
+
+        if (sadnessLock) {
+            val baseV = (-0.70f).coerceIn(-0.85f, -0.55f)
+            val baseA = (-0.58f).coerceIn(-0.70f, -0.45f)
+            val baseD = (-0.16f).coerceIn(-0.30f, 0.0f)
+            val beats = listOf(
+                EmotionalBeat(0, EmotionalBeatRole.OPEN_HOOK, baseV, baseA, baseD),
+                EmotionalBeat(
+                    1,
+                    EmotionalBeatRole.CORE_SHIFT,
+                    (baseV + 0.06f).coerceIn(-0.85f, -0.55f),
+                    (baseA - 0.04f).coerceIn(-0.70f, -0.45f),
+                    (baseD + 0.04f).coerceIn(-0.30f, 0.0f)
+                ),
+                EmotionalBeat(
+                    2,
+                    EmotionalBeatRole.SOFT_LANDING,
+                    (baseV + 0.12f).coerceIn(-0.85f, -0.55f),
+                    (baseA + 0.02f).coerceIn(-0.70f, -0.45f),
+                    (baseD + 0.08f).coerceIn(-0.30f, 0.0f)
+                )
+            )
+            return EmotionalArcPlan(
+                beatCount = beats.size,
+                beats = beats,
+                sadnessEmpathyLock = true,
+                witGainCeiling = 0.0f,
+                allowSilverLining = false,
+                enableAffectiveDialog = true,
+                maxIntraTurnStepDelta = computeMaxDelta(beats),
+                rareExpressiveUsed = ""
+            )
+        }
+
+        val wordCount = clean.split(Regex("\\s+")).count { it.isNotBlank() }
+        val beatCount = when {
+            wordCount <= 5 -> 2
+            wordCount >= 18 -> 4
+            else -> 3
+        }
+
+        val startV = psycheState.valenceNorm.coerceIn(-1f, 1f)
+        val startA = psycheState.arousalNorm.coerceIn(-1f, 1f)
+        val startD = psycheState.dominanceNorm.coerceIn(-1f, 1f)
+        val targetV = RealTimePsychePulse.neuroToUnit(affectiveState.valence)
+        val targetA = RealTimePsychePulse.neuroToUnit(affectiveState.arousal)
+        val targetD = when {
+            wingmanShieldActive -> 0.05f
+            affectiveState.hurtScore > 20f -> -0.18f
+            dominantDrive == DominantInternalDrive.PLAYFUL_BANTER -> 0.25f
+            else -> 0.10f
+        }
+
+        val rawBeats = ArrayList<EmotionalBeat>(beatCount)
+        var prevV = startV
+        var prevA = startA
+        var prevD = startD
+        for (i in 0 until beatCount) {
+            val t = (i + 1).toFloat() / beatCount.toFloat()
+            val steppedV = clampStep(prevV, startV + (targetV - startV) * t, MAX_DELTA_PER_BEAT).coerceIn(-1f, 1f)
+            val steppedA = clampStep(prevA, startA + (targetA - startA) * t, MAX_DELTA_PER_BEAT).coerceIn(-1f, 1f)
+            val steppedD = clampStep(prevD, startD + (targetD - startD) * t, MAX_DELTA_PER_BEAT).coerceIn(-1f, 1f)
+            val role = when {
+                i == 0 -> EmotionalBeatRole.OPEN_HOOK
+                i == beatCount - 1 -> EmotionalBeatRole.SOFT_LANDING
+                i == 1 -> EmotionalBeatRole.CORE_SHIFT
+                else -> EmotionalBeatRole.GROUNDED_TURN
+            }
+            rawBeats.add(EmotionalBeat(i, role, steppedV, steppedA, steppedD))
+            prevV = steppedV
+            prevA = steppedA
+            prevD = steppedD
+        }
+
+        val witCeiling = if (isPriorityP1ToP3Active || wingmanShieldActive || acousticStress >= 0.55f) 0.0f else 1.0f
+        return EmotionalArcPlan(
+            beatCount = beatCount,
+            beats = rawBeats,
+            sadnessEmpathyLock = false,
+            witGainCeiling = witCeiling,
+            allowSilverLining = true,
+            enableAffectiveDialog = true,
+            maxIntraTurnStepDelta = computeMaxDelta(rawBeats),
+            rareExpressiveUsed = ""
+        )
+    }
+
+    private fun clampStep(prev: Float, target: Float, maxDelta: Float): Float {
+        val diff = target - prev
+        return if (abs(diff) <= maxDelta) target else prev + diff.coerceIn(-maxDelta, maxDelta)
+    }
+
+    private fun computeMaxDelta(beats: List<EmotionalBeat>): Float {
+        if (beats.size < 2) return 0f
+        var maxD = 0f
+        for (i in 1 until beats.size) {
+            val p = beats[i - 1]
+            val c = beats[i]
+            maxD = maxOf(maxD, abs(c.valence - p.valence), abs(c.arousal - p.arousal), abs(c.dominance - p.dominance))
+        }
+        return maxD
     }
 }
 

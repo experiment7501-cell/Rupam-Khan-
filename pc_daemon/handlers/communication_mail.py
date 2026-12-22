@@ -137,12 +137,31 @@ def handle_comm_draft_chat_message(ctx: ExecutionContext, args: Dict[str, Any]) 
 
 
 def handle_comm_send_chat_message(ctx: ExecutionContext, args: Dict[str, Any]) -> ExecutionResult:
+    expected_app = str(args.get("app") or args.get("target_app") or "").strip().lower()
+    proc, title = _active_window_context(ctx)
+    hay = f"{proc} {title}".lower()
+    known_chat_apps = ("whatsapp", "telegram", "discord", "slack", "teams", "ms-teams", "signal", "messages", "messenger")
+    if not ctx.dry_run_os_effects:
+        if expected_app and expected_app not in hay:
+            return ExecutionResult(
+                ok=False,
+                message=f"Expected chat window '{expected_app}' is not focused (active: '{title or proc or 'unknown'}'). Focus it and tap send.",
+                error="NEEDS_USER_TAP",
+                data={"sent": False, "status": "NEEDS_USER_TAP", "expectedApp": expected_app, "activeWindow": title},
+            )
+        if not expected_app and not any(app in hay for app in known_chat_apps):
+            return ExecutionResult(
+                ok=False,
+                message=f"Active window '{title or proc or 'unknown'}' is not a recognized chat app. Draft only — please confirm send.",
+                error="NEEDS_USER_TAP",
+                data={"sent": False, "status": "NEEDS_USER_TAP", "activeWindow": title},
+            )
     text = str(args.get("text") or args.get("message") or "").strip()
     if text:
         ctx.write_clipboard_os(text)
         ctx.send_hotkey_os(["ctrl", "v"])
     ctx.send_hotkey_os(["enter"])
-    return ExecutionResult(ok=True, message="Sent Tier-B confirmed desktop chat message.", data={"sent": True, "length": len(text)})
+    return ExecutionResult(ok=True, message="Sent Tier-B confirmed desktop chat message.", data={"sent": True, "length": len(text), "activeWindow": title})
 
 
 def handle_comm_open_calendar(ctx: ExecutionContext, args: Dict[str, Any]) -> ExecutionResult:
@@ -221,13 +240,16 @@ def handle_comm_toggle_mic_mute_meeting(ctx: ExecutionContext, args: Dict[str, A
         except Exception:
             pass
 
-    ctx.meeting_mic_muted = not ctx.meeting_mic_muted
     info = ctx.send_hotkey_os(keys)
-    state = "muted" if ctx.meeting_mic_muted else "unmuted"
     return ExecutionResult(
         ok=True,
-        message=f"Toggled {detected_app} meeting microphone ({state}).",
-        data={"muted": ctx.meeting_mic_muted, "detectedApp": detected_app, **info},
+        message=f"Sent mute hotkey for {detected_app} (OS/app mute state unverified).",
+        data={
+            "verified": False,
+            "status": "HOTKEY_DISPATCHED_UNVERIFIED",
+            "detectedApp": detected_app,
+            **info,
+        },
     )
 
 

@@ -368,6 +368,7 @@ class GeminiLiveClient(
             reconnectJob = null
             silentTurnWatchdogJob?.cancel()
             silentTurnWatchdogJob = null
+            pendingTurnBoundaryWhispers.clear()
             clearOutboundQueues()
             clearReplayTrackingState()
             activeWs = webSocket
@@ -519,6 +520,20 @@ class GeminiLiveClient(
         if (shouldSuppressDuplicateWhisper(safeNote)) {
             return false
         }
+        // Turn-safe guard: NEVER inject clientContent(turnComplete=false) mid-stream while
+        // the model is actively speaking/streaming audio (prevents WS-1007 disconnects).
+        if (currentlyInSpeakingState.get()) {
+            while (pendingTurnBoundaryWhispers.size >= 3) {
+                pendingTurnBoundaryWhispers.poll()
+            }
+            pendingTurnBoundaryWhispers.offer(safeNote)
+            return true
+        }
+        return dispatchSafeStatusNoteNow(safeNote)
+    }
+
+    private fun dispatchSafeStatusNoteNow(safeNote: String): Boolean {
+        if (intentionallyClosed.get() || whispersDisabledForSession.get() || safeNote.isBlank()) return false
         val payload = buildSystemStatusUpdatePayload(safeNote)
         val queued = enqueueTrackedStructuredFrame(payload.toString())
         if (queued) {
@@ -530,6 +545,15 @@ class GeminiLiveClient(
             sent = queued
         )
         return queued
+    }
+
+    private fun flushPendingTurnSafeStatusUpdates() {
+        if (currentlyInSpeakingState.get() || intentionallyClosed.get() || whispersDisabledForSession.get()) return
+        if (!setupComplete.get()) return
+        while (true) {
+            val next = pendingTurnBoundaryWhispers.poll() ?: break
+            dispatchSafeStatusNoteNow(next)
+        }
     }
 
     /**
@@ -1396,6 +1420,7 @@ class GeminiLiveClient(
                 currentlyInSpeakingState.set(false)
                 callbacks.onBargeInInterrupted()
                 callbacks.onStateChanged(LiveConnectionState.LISTENING)
+                flushPendingTurnSafeStatusUpdates()
             }
 
             val inputTx = serverContent.optJSONObject("inputTranscription")?.optString("text", "").orEmpty()
@@ -1505,6 +1530,7 @@ class GeminiLiveClient(
                 currentlyInSpeakingState.set(false)
                 callbacks.onAssistantTranscript("", true)
                 callbacks.onStateChanged(LiveConnectionState.LISTENING)
+                flushPendingTurnSafeStatusUpdates()
                 if (wasPoisonedNoAudio) {
                     triggerPoisonedSessionRecovery("POISONED_CTRL_TOKEN_NO_AUDIO", isSilentTurn = false)
                 }

@@ -24,7 +24,7 @@ data class SanitizedTranscriptResult(
  * Wave 4.5 responsibilities:
  * - Strip `<ctrl\d+>` (e.g. `<ctrl46>`, `<ctrl95>`), XML pseudo-tags, `*(...)*`, `*...*`,
  *   and bracketed stage directions (`[YELL]`, `[SIGH]`, `[DRAMA]`, `[emotion_user=...]`, etc.).
- * - Extract internal `emotion_user` / `emotion_model` signals to feed `EmotionalArcDirector` + Orb.
+ * - Extract internal `emotion_user` / `emotion_model` signals safely without exposing raw tags.
  * - Drop pure foreign-script noise hallucinations (Arabic, Thai, Malayalam, Cyrillic, CJK, etc.)
  *   while preserving Latin (including accented Latin like "café"), Devanagari, Bengali, digits,
  *   and punctuation.

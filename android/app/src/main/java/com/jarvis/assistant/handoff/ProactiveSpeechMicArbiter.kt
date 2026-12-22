@@ -3,7 +3,6 @@ package com.jarvis.assistant.handoff
 import android.content.Context
 import android.media.AudioManager
 import com.jarvis.assistant.hyperawareness.AdaptiveHabitAndTasteEngine
-import com.jarvis.assistant.hyperawareness.EmotionalArcDirector
 import com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics
 import com.jarvis.assistant.hyperawareness.Layer7ShieldContext
 import com.jarvis.assistant.hyperawareness.ZeroCreepinessSanitizer
@@ -80,13 +79,6 @@ class ProactiveSpeechMicArbiter(
             if (narrationHook != null) {
                 narrationHook(sanitized)
                 return true
-            }
-            runCatching {
-                EmotionalArcDirector.ingestInternalEmotionSignal(
-                    userEmotion = null,
-                    modelEmotion = "helpful",
-                    nowMs = clockMs()
-                )
             }
         }
 

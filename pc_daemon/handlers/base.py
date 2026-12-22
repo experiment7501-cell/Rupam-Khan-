@@ -225,12 +225,84 @@ class ExecutionContext:
         self.virtual_desktop_index: int = 1
         self.virtual_desktop_count: int = 2
         self.learned_macros: Dict[str, List[Dict[str, Any]]] = {}
+        self.learned_macros_path: Path = self.workspace_root / ".jarvis_learned_macros.json"
         self.mcp_registry: Dict[str, Callable[[Dict[str, Any]], Dict[str, Any]]] = {}
         self.recycle_bin_dir: Path = self.workspace_root / ".jarvis_recycle_bin"
+        self.load_learned_macros()
 
     @property
     def data_dir(self) -> Path:
         return self.workspace_root
+
+    def _validate_macro_steps(self, steps: Any) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+        if not isinstance(steps, list) or not steps:
+            return [], "EMPTY_SKILL_STEPS"
+        if len(steps) > 20:
+            return [], "MACRO_TOO_MANY_STEPS"
+        validated: List[Dict[str, Any]] = []
+        for step in steps:
+            if isinstance(step, str):
+                cap_key = step.strip()
+                step_args: Dict[str, Any] = {}
+            elif isinstance(step, dict):
+                cap_key = str(step.get("capabilityId") or step.get("codeName") or step.get("action") or "").strip()
+                raw_args = step.get("arguments") if isinstance(step.get("arguments"), dict) else step.get("args")
+                step_args = dict(raw_args) if isinstance(raw_args, dict) else {}
+            else:
+                return [], "INVALID_MACRO_STEP"
+            if not cap_key:
+                return [], "INVALID_MACRO_STEP"
+            norm_key = cap_key.lower().removeprefix("pc_")
+            if cap_key in TIER_C_BLOCKED_IDS or cap_key == "#106" or norm_key == "skill_replay_learned_macro":
+                return [], "BLOCKED_BY_SAFETY"
+            for val in step_args.values():
+                if isinstance(val, str) and is_sensitive_path(val):
+                    return [], "SENSITIVE_PATH_BLOCKED"
+            validated.append({"capabilityId": cap_key, "arguments": step_args})
+        return validated, None
+
+    def load_learned_macros(self) -> int:
+        import json as _json
+        p = self.learned_macros_path
+        if not p.exists():
+            return 0
+        try:
+            raw = _json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            return 0
+        if not isinstance(raw, dict):
+            return 0
+        loaded: Dict[str, List[Dict[str, Any]]] = {}
+        for name, steps in list(raw.items())[:50]:
+            clean_name = str(name or "").strip()
+            if not clean_name:
+                continue
+            valid_steps, err = self._validate_macro_steps(steps)
+            if err is None:
+                loaded[clean_name] = valid_steps
+        self.learned_macros = loaded
+        return len(loaded)
+
+    def save_learned_macro(self, skill_id: str, steps: List[Any]) -> Tuple[bool, Optional[str]]:
+        import json as _json
+        import os as _os
+        clean_id = str(skill_id or "").strip()
+        if not clean_id:
+            return False, "MISSING_SKILL_ID"
+        if clean_id not in self.learned_macros and len(self.learned_macros) >= 50:
+            return False, "MACRO_STORE_LIMIT_REACHED"
+        valid_steps, err = self._validate_macro_steps(steps)
+        if err is not None:
+            return False, err
+        self.learned_macros[clean_id] = valid_steps
+        try:
+            self.learned_macros_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path = self.learned_macros_path.with_suffix(".json.tmp")
+            tmp_path.write_text(_json.dumps(self.learned_macros, ensure_ascii=False, indent=2), encoding="utf-8")
+            _os.replace(tmp_path, self.learned_macros_path)
+            return True, None
+        except Exception as exc:
+            return False, f"MACRO_PERSIST_FAILED:{exc}"
 
     def resolve_safe_path(self, raw_path: str, must_exist: bool = False) -> Path:
         raw = (raw_path or "").strip()

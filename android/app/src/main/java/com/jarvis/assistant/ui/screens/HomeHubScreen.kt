@@ -76,7 +76,6 @@ import com.jarvis.assistant.data.LiveSessionUiState
 import com.jarvis.assistant.data.MainTab
 import com.jarvis.assistant.data.SessionTitleGenerator
 import com.jarvis.assistant.hyperawareness.ProactiveBriefingDigest
-import com.jarvis.assistant.hyperawareness.ProactiveWhisperCard
 import com.jarvis.assistant.ui.ActiveModalSheet
 import com.jarvis.assistant.ui.components.BootIntroPhase
 import com.jarvis.assistant.ui.components.EaseOutExpo
@@ -126,10 +125,6 @@ fun HomeHubScreen(
     unbriefedAutoReplySummary: UnbriefedActivitySummary = UnbriefedActivitySummary(),
     onOpenAutoReplyMsgs: () -> Unit = {},
     onToggleLiveMute: () -> Unit = {},
-    activeWhisperCard: ProactiveWhisperCard? = null,
-    onReplyWhisperCard: () -> Unit = {},
-    onDismissWhisperCard: () -> Unit = {},
-    onMuteCompanionToday: () -> Unit = {},
     activeBriefingDigest: ProactiveBriefingDigest? = null,
     onSpeakBriefingAgain: () -> Unit = {},
     onMarkBriefingBriefed: () -> Unit = {},

@@ -85,6 +85,30 @@ _DISMISS_PHRASES = (
     "cancel", "stop", "no thanks", "chhod do", "basta", "থামো", "বন্ধ করো",
 )
 
+LIVE_API_VERSION_AFFECTIVE = "v1alpha"
+LIVE_API_VERSION_COMPAT = "v1beta"
+_QUERY_KEY_REDACT_RE = re.compile(r"([?&]key=)[^&\s\"'>]+", re.IGNORECASE)
+_AI_KEY_REDACT_RE = re.compile(r"\bAIza[0-9A-Za-z_\-]{12,}\b")
+
+
+def redact_api_key_in_text(text: str) -> str:
+    """Redacts Gemini API keys and `?key=...` query params before logging or returning errors."""
+    raw = str(text or "")
+    if not raw:
+        return raw
+    masked = _QUERY_KEY_REDACT_RE.sub(r"\1[REDACTED]", raw)
+    return _AI_KEY_REDACT_RE.sub("[REDACTED_KEY]", masked)
+
+
+def build_gemini_live_ws_url(api_key: str, api_version: str = LIVE_API_VERSION_AFFECTIVE) -> str:
+    """Builds canonical Gemini Live BidiGenerateContent WSS URL matching Android GeminiLiveClient.kt."""
+    ver = LIVE_API_VERSION_AFFECTIVE if str(api_version).strip().lower() == LIVE_API_VERSION_AFFECTIVE else LIVE_API_VERSION_COMPAT
+    clean_key = str(api_key or "").strip()
+    return (
+        f"wss://generativelanguage.googleapis.com/ws/"
+        f"google.ai.generativelanguage.{ver}.GenerativeService.BidiGenerateContent?key={clean_key}"
+    )
+
 
 def compute_pcm16_rms(pcm_bytes: bytes) -> float:
     """Computes normalized RMS (0.0..1.0) of little-endian 16-bit mono PCM."""
@@ -220,16 +244,22 @@ def build_exact_gemini_live_setup_payload(
     tools: Optional[List[Dict[str, Any]]] = None,
     session_resumption_handle: Optional[str] = None,
     enable_context_compression: bool = True,
+    enable_affective_dialog: bool = False,
+    thinking_level: str = "",
 ) -> Dict[str, Any]:
     """
     Builds exact Gemini Live `BidiGenerateContent` `setup` JSON with zero `1007` errors:
     `triggerTokens: 24000` is a direct sibling of `slidingWindow: { targetTokens: 12000 }`.
+    Supports `enableAffectiveDialog` (v1alpha) and `thinkingConfig.thinkingLevel` ("MINIMAL").
     """
+    gen_cfg: Dict[str, Any] = {
+        "responseModalities": ["AUDIO"],
+    }
+    if str(thinking_level or "").strip():
+        gen_cfg["thinkingConfig"] = {"thinkingLevel": str(thinking_level).strip().upper()}
     setup: Dict[str, Any] = {
         "model": model_id if model_id.startswith("models/") else f"models/{model_id}",
-        "generationConfig": {
-            "responseModalities": ["AUDIO"],
-        },
+        "generationConfig": gen_cfg,
         "inputAudioTranscription": {},
         "outputAudioTranscription": {},
         "realtimeInputConfig": {
@@ -245,6 +275,8 @@ def build_exact_gemini_live_setup_payload(
             "parts": [{"text": system_instruction}],
         },
     }
+    if enable_affective_dialog:
+        setup["enableAffectiveDialog"] = True
     if enable_context_compression:
         setup["contextWindowCompression"] = {
             "triggerTokens": 24000,
@@ -828,26 +860,13 @@ class PcLiveVoiceEngine:
         active_language: str = "",
         self_correction: str = "",
     ) -> Optional[str]:
-        active_arcs: List[str] = []
-        afterglow = ""
-        momentum = ""
-        empathy_lock = False
         if self.continuity_engine is not None and hasattr(self.continuity_engine, "export_canonical_one_soul_dict"):
             snap = self.continuity_engine.export_canonical_one_soul_dict()
             if not current_mood:
                 current_mood = str(snap.get("current_mood") or "")
-            if not hurt_tier:
-                hurt_val = float(snap.get("hurt_score") or 0.0)
-                if hurt_val > 0.0:
-                    hurt_tier = f"{hurt_val:.2f}"
             if not active_language:
                 active_language = str(snap.get("active_language") or "")
-            raw_arcs = snap.get("active_arcs") or []
-            active_arcs = [str(a.get("label") if isinstance(a, dict) else a) for a in raw_arcs[:3] if a]
-            afterglow = str(snap.get("afterglow") or "")
-            momentum = str(snap.get("momentum") or "")
-            empathy_lock = bool(snap.get("empathy_lock", False))
-        sig = f"{current_mood}|{hurt_tier}|{active_language}|{self_correction}|{','.join(active_arcs)}|{afterglow}|{momentum}|{int(empathy_lock)}"
+        sig = f"{current_mood}|{active_language}|{self_correction}"
         with self._lock:
             if sig == self._last_whisper_signature:
                 self._whispers_suppressed_dedup += 1
@@ -857,12 +876,7 @@ class PcLiveVoiceEngine:
             p
             for p in (
                 f"mood={current_mood}" if current_mood else "",
-                f"hurt={hurt_tier}" if hurt_tier else "",
                 f"lang={active_language}" if active_language else "",
-                f"arcs={'|'.join(active_arcs)}" if active_arcs else "",
-                f"afterglow={afterglow}" if afterglow and afterglow != "NONE" else "",
-                f"momentum={momentum}" if momentum and momentum != "STEADY" else "",
-                "empathy_lock=true" if empathy_lock else "",
                 self_correction,
             )
             if p
@@ -977,19 +991,210 @@ class PcLiveVoiceEngine:
         except Exception:
             return False
 
+    def _get_active_api_key(self) -> str:
+        with self._lock:
+            key = self._cached_api_key
+        if not key and self.key_vault is not None and hasattr(self.key_vault, "get_api_key"):
+            try:
+                key = str(self.key_vault.get_api_key() or "")
+            except Exception:
+                key = ""
+        return key.strip()
+
+    def _resolve_live_model_id(self, api_key: str) -> str:
+        if self.model_resolver is None:
+            return ""
+        try:
+            cands = self.model_resolver.resolve_lane("live_affective", api_key=api_key)
+            if cands:
+                return str(cands[0].model_id or "").strip()
+        except Exception as exc:
+            LOGGER.warning("PC Live model resolution failed: %s", redact_api_key_in_text(str(exc)))
+        return ""
+
     async def execute_tool_call_safe(self, tool_name: str, args: Dict[str, Any]) -> Dict[str, Any]:
-        """Guaranteed `try/except/finally` tool execution bounded by `<= 12.0s` timeout."""
+        """Guaranteed `try/except/finally` off-thread tool execution bounded by `<= 12.0s` timeout."""
         if self._tool_router_fn is None:
             return {"ok": False, "error": "TOOL_ROUTER_UNBOUND", "tool": tool_name}
         try:
-            res = self._tool_router_fn(tool_name, dict(args or {}))
-            if asyncio.iscoroutine(res):
-                res = await asyncio.wait_for(res, timeout=TOOL_TIMEOUT_SEC)
-            return dict(res) if isinstance(res, dict) else {"ok": True, "result": res}
+            clean_args = dict(args or {})
+            if asyncio.iscoroutinefunction(self._tool_router_fn):
+                res = await asyncio.wait_for(self._tool_router_fn(tool_name, clean_args), timeout=TOOL_TIMEOUT_SEC)
+            else:
+                res = await asyncio.wait_for(
+                    asyncio.to_thread(self._tool_router_fn, tool_name, clean_args),
+                    timeout=TOOL_TIMEOUT_SEC,
+                )
+                if asyncio.iscoroutine(res):
+                    res = await asyncio.wait_for(res, timeout=TOOL_TIMEOUT_SEC)
+            return dict(res) if isinstance(res, dict) else {"ok": bool(res), "result": res}
         except asyncio.TimeoutError:
             return {"ok": False, "error": "TOOL_TIMEOUT_12S", "tool": tool_name}
         except Exception as exc:
-            return {"ok": False, "error": str(exc), "tool": tool_name}
+            return {"ok": False, "error": redact_api_key_in_text(str(exc)), "tool": tool_name}
+
+    async def _handle_live_server_message(
+        self,
+        msg: Dict[str, Any],
+        send_json_coro: Callable[[Dict[str, Any]], Any],
+    ) -> None:
+        if not isinstance(msg, dict):
+            return
+        res_upd = msg.get("sessionResumptionUpdate")
+        if isinstance(res_upd, dict) and res_upd.get("newHandle"):
+            with self._lock:
+                self._session_resumption_handle = str(res_upd["newHandle"]).strip()
+        if "goAway" in msg:
+            LOGGER.info("PC Live Voice received goAway; preparing clean shutdown.")
+            return
+        server_content = msg.get("serverContent")
+        if isinstance(server_content, dict):
+            if server_content.get("interrupted"):
+                self.interrupt_playback(reason="server_interrupted")
+            in_tr = server_content.get("inputTranscription")
+            if isinstance(in_tr, dict) and in_tr.get("text"):
+                self.ingest_user_transcript_chunk(str(in_tr["text"]))
+            out_tr = server_content.get("outputTranscription")
+            if isinstance(out_tr, dict) and out_tr.get("text"):
+                self.handle_model_transcript_chunk(str(out_tr["text"]))
+            model_turn = server_content.get("modelTurn")
+            if isinstance(model_turn, dict):
+                for part in model_turn.get("parts") or ():
+                    if not isinstance(part, dict):
+                        continue
+                    inline = part.get("inlineData")
+                    if isinstance(inline, dict) and inline.get("data"):
+                        try:
+                            pcm = base64.b64decode(str(inline["data"]))
+                            self.enqueue_model_pcm_24k(pcm)
+                        except Exception:
+                            pass
+            if server_content.get("turnComplete"):
+                self.commit_user_turn_to_continuity()
+                self.commit_model_turn_to_continuity()
+                self.on_turn_complete()
+
+        tool_call = msg.get("toolCall")
+        if isinstance(tool_call, dict):
+            responses: List[Dict[str, Any]] = []
+            for fc in tool_call.get("functionCalls") or ():
+                if not isinstance(fc, dict):
+                    continue
+                call_id = str(fc.get("id") or "")
+                fn_name = str(fc.get("name") or "").strip()
+                fn_args = fc.get("args") if isinstance(fc.get("args"), dict) else {}
+                result = await self.execute_tool_call_safe(fn_name, fn_args)
+                responses.append({
+                    "id": call_id,
+                    "name": fn_name,
+                    "response": {"result": result},
+                })
+            if responses:
+                await send_json_coro({"toolResponse": {"functionResponses": responses}})
+
+    async def connect_and_run_live_session(
+        self,
+        *,
+        tools: Optional[List[Dict[str, Any]]] = None,
+        system_instruction: str = "",
+        ws_connector: Optional[Callable[[str], Any]] = None,
+        max_messages: int = 0,
+    ) -> Dict[str, Any]:
+        """
+        Real guarded Gemini Live outbound WebSocket runner:
+        - Lazy-imports `websockets` (returns `PC_VOICE_DEPS_MISSING` on headless CI without deps).
+        - Requires DPAPI/KeySync API key (returns `PC_VOICE_NO_API_KEY` if absent).
+        - Tries `v1alpha` with `enableAffectiveDialog=True` first, then falls back cleanly to `v1beta`.
+        - Uses `thinkingConfig.thinkingLevel = "MINIMAL"` and strictly redacts `?key=...` from all logs/errors.
+        """
+        api_key = self._get_active_api_key()
+        if not api_key:
+            return {"ok": False, "error": "PC_VOICE_NO_API_KEY", "message": "No Gemini API key synced to PC daemon."}
+
+        connector = ws_connector
+        if connector is None:
+            try:
+                import websockets  # type: ignore
+                connector = lambda url: websockets.connect(url, ping_interval=20, ping_timeout=20, max_size=8 * 1024 * 1024)
+            except Exception:
+                return {"ok": False, "error": "PC_VOICE_DEPS_MISSING", "message": "Python 'websockets' package not installed."}
+
+        model_id = self._resolve_live_model_id(api_key)
+        if not model_id:
+            return {"ok": False, "error": "PC_VOICE_NO_LIVE_MODEL", "message": "No live_affective Gemini model discovered."}
+
+        sys_instr = self.build_active_system_instruction(base_instruction=system_instruction)
+        attempts = (
+            (LIVE_API_VERSION_AFFECTIVE, True),
+            (LIVE_API_VERSION_COMPAT, False),
+        )
+        last_error = "CONNECTION_FAILED"
+        loop = asyncio.get_running_loop()
+
+        for api_version, use_affective in attempts:
+            ws_url = build_gemini_live_ws_url(api_key=api_key, api_version=api_version)
+            setup_payload = build_exact_gemini_live_setup_payload(
+                model_id=model_id,
+                system_instruction=sys_instr,
+                tools=tools,
+                session_resumption_handle=self._session_resumption_handle or None,
+                enable_context_compression=True,
+                enable_affective_dialog=use_affective,
+                thinking_level="MINIMAL",
+            )
+            prev_send_fn = self._ws_send_fn
+            try:
+                import json as _json
+                async with connector(ws_url) as ws:
+                    send_lock = asyncio.Lock()
+
+                    async def _send_json(obj: Dict[str, Any]) -> None:
+                        async with send_lock:
+                            await ws.send(_json.dumps(obj))
+
+                    def _threadsafe_send(obj: Dict[str, Any]) -> None:
+                        asyncio.run_coroutine_threadsafe(_send_json(obj), loop)
+
+                    self._ws_send_fn = _threadsafe_send
+                    await _send_json(setup_payload)
+                    self._set_state(STATE_CONTINUOUS_LIVE, "Listening...")
+                    handled = 0
+                    async for raw in ws:
+                        raw_str = raw.decode("utf-8", errors="replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
+                        try:
+                            parsed = _json.loads(raw_str)
+                        except Exception:
+                            continue
+                        await self._handle_live_server_message(parsed, _send_json)
+                        handled += 1
+                        if max_messages > 0 and handled >= max_messages:
+                            break
+                    return {
+                        "ok": True,
+                        "apiVersion": api_version,
+                        "affectiveDialog": use_affective,
+                        "modelId": model_id,
+                        "messagesHandled": handled,
+                    }
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                last_error = redact_api_key_in_text(str(exc))
+                LOGGER.warning(
+                    "PC Live WS attempt (%s, affective=%s) failed: %s",
+                    api_version,
+                    use_affective,
+                    last_error,
+                )
+            finally:
+                self._ws_send_fn = prev_send_fn
+                self.stop_to_idle(reason="ws_session_closed")
+
+        return {
+            "ok": False,
+            "error": "PC_VOICE_WS_FAILED",
+            "message": redact_api_key_in_text(last_error),
+        }
 
     def stats(self) -> Dict[str, Any]:
         with self._lock:

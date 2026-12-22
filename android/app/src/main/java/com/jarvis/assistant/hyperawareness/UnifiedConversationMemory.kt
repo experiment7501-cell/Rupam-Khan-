@@ -131,20 +131,6 @@ object UnifiedConversationMemory {
     private fun runV3AndV45PostTurnHooks(context: Context, userText: String, timestampMs: Long) {
         val appCtx = context.applicationContext
         runCatching {
-            BondEscalationEngine.onUserTurnObserved(
-                context = appCtx,
-                userText = userText,
-                nowMs = timestampMs
-            )
-        }
-        runCatching {
-            AffectiveNeuroEngine.onUserTurnObservedSync(
-                context = appCtx,
-                userText = userText,
-                nowMillis = timestampMs
-            )
-        }
-        runCatching {
             EmotionalImprintExtractor.extractAndPersistIfHighImpact(
                 context = appCtx,
                 rawUserText = userText,
@@ -154,8 +140,8 @@ object UnifiedConversationMemory {
         // V4.5 Hyper-Realism post-turn zero-token intelligence hooks
         runCatching {
             val db = com.jarvis.assistant.autoreply.JarvisAutonomousDatabase.getInstance(appCtx)
-            val bondStage = BondEscalationEngine.getCurrentState(appCtx).highestUnlockedStage
-            val affective = AffectiveNeuroEngine.currentState
+            val bondStage = db.getCompanionBondState().highestUnlockedStage
+            val affective = db.getAffectiveState()
             val imprints = db.getTopEmotionalImprintsForPrompt(timestampMs, limit = 2)
             val arcs = db.getActiveStoryArcs(timestampMs, ActiveStoryArcRecord.MAX_ACTIVE_ARCS)
 
@@ -403,11 +389,6 @@ object UnifiedConversationMemory {
         runCatching {
             val db = com.jarvis.assistant.autoreply.JarvisAutonomousDatabase.getInstance(context.applicationContext)
             batch.forEach { db.enqueueDurableEvictedTurn(it) }
-            FriendshipChaptersEngine.rollupEvictedTurnsIfDue(
-                context = context.applicationContext,
-                forceOnSessionClose = forceOnSessionClose,
-                nowMs = nowMs
-            )
         }.onFailure {
             // Re-queue into memory buffer if SQLite wasn't ready so evicted turns are never lost
             if (batch.isNotEmpty()) {

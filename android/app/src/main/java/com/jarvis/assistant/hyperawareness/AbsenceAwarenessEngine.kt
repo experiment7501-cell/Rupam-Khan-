@@ -26,6 +26,9 @@ import java.time.ZoneId
  */
 object AbsenceAwarenessEngine {
 
+    private const val PREFS_NAME = "jarvis_absence_awareness_prefs"
+    private const val KEY_LAST_INTERACTION_MS = "last_user_interaction_ms"
+
     private val BANNED_CANNED_REUNION_REGEX = Regex(
         "(?:\\b(?:welcome\\s+back|good\\s+to\\s+see\\s+you\\s+again|nice\\s+to\\s+have\\s+you\\s+back|swagat\\s+hai\\s+wapas)\\b)",
         RegexOption.IGNORE_CASE
@@ -36,6 +39,27 @@ object AbsenceAwarenessEngine {
 
     private fun nowMs(explicitNowMs: Long? = null): Long =
         explicitNowMs ?: clockOverrideForTesting?.millis() ?: System.currentTimeMillis()
+
+    fun recordUserInteractionTimestamp(
+        context: Context,
+        timestampMs: Long = nowMs()
+    ) {
+        runCatching {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putLong(KEY_LAST_INTERACTION_MS, timestampMs)
+                .apply()
+        }
+    }
+
+    fun getLastUserInteractionTimestamp(context: Context): Long {
+        return runCatching {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getLong(KEY_LAST_INTERACTION_MS, 0L)
+        }.getOrDefault(0L)
+    }
 
     fun containsBannedAbsenceCliche(text: String): Boolean {
         val clean = DirectedSpeechGate.stripControlTags(text).trim()
@@ -51,7 +75,7 @@ object AbsenceAwarenessEngine {
      */
     fun assessReturn(
         context: Context,
-        lastInteractionMs: Long = InnerWorldEngine.getLastUserInteractionTimestamp(context),
+        lastInteractionMs: Long = getLastUserInteractionTimestamp(context),
         nowMillis: Long = nowMs(),
         language: AssistantLanguage = AssistantLanguage.HINGLISH,
         contextShifted: Boolean = false,
@@ -64,28 +88,13 @@ object AbsenceAwarenessEngine {
         val tier = AbsenceTier.resolveElapsedMs(elapsedMs)
 
         // Lazily advance off-screen emotional homeostasis before assembling return tone
-        InnerWorldEngine.advanceOffScreenHomeostasis(appCtx, nowMillis)
+        runCatching { RealTimePsychePulse.reconcileLazyElapsed(nowMillis) }
 
-        var surfacedReflectionId: String? = null
-        var surfacedDiscoveryId: String? = null
-        var innerWorldSnippet = ""
-
-        if (consumeInnerWorld && !wingmanShieldActive && tier.tierNumber >= AbsenceTier.TIER_3_INNER_WORLD_BRIDGE.tierNumber) {
-            val consumed = InnerWorldEngine.consumeSingleOrganicSurfacing(
-                context = appCtx,
-                nowMillis = nowMillis,
-                language = language,
-                urgentOnly = false
-            )
-            if (consumed != null) {
-                innerWorldSnippet = ZeroCreepinessSanitizer.sanitize(consumed.text)
-                if (consumed.isDiscovery) {
-                    surfacedDiscoveryId = consumed.id
-                } else {
-                    surfacedReflectionId = consumed.id
-                }
-            }
-        }
+        val surfacedReflectionId: String? = null
+        val surfacedDiscoveryId: String? = null
+        val innerWorldSnippet = ""
+        @Suppress("UNUSED_VARIABLE")
+        val _ignoredConsumeInnerWorld = consumeInnerWorld
 
         val cleanPcHint = ZeroCreepinessSanitizer.sanitize(pcActiveAppHint).take(60)
         val rawDirective = buildTierDirective(

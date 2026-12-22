@@ -212,8 +212,8 @@ object LivingVaultsSoulBridge {
         context: Context,
         userText: String,
         register: AssistantLanguage = LanguageSoulEngine.activeRegister,
-        bondState: CompanionBondStateRecord = BondEscalationEngine.bondState.value,
-        affectiveState: JarvisAffectiveStateRecord = AffectiveNeuroEngine.currentState,
+        bondState: CompanionBondStateRecord = CompanionBondStateRecord(),
+        affectiveState: JarvisAffectiveStateRecord = JarvisAffectiveStateRecord(),
         wingmanShieldActive: Boolean = SocialContextShield.isActive(),
         nowMs: Long = System.currentTimeMillis()
     ): VaultsSoulInjection {
@@ -224,7 +224,8 @@ object LivingVaultsSoulBridge {
         val clean = DirectedSpeechGate.stripControlTags(userText).trim()
         val isUrgent = URGENT_OR_EXECUTION_REGEX.containsMatchIn(clean)
         val isDistressed = affectiveState.hurtScore >= 25f ||
-            BondEscalationEngine.detectStressOrDistress(clean)
+            LocalAcousticMoodSensor.currentSnapshot.mood == AcousticMoodFlag.STRESSED ||
+            LocalAcousticMoodSensor.currentSnapshot.mood == AcousticMoodFlag.EXHAUSTED
 
         val db = JarvisAutonomousDatabase.getInstance(context.applicationContext)
 
@@ -327,8 +328,8 @@ object LivingVaultsSoulBridge {
      */
     fun exportOneSoulSyncJson(context: Context): JSONObject {
         val db = JarvisAutonomousDatabase.getInstance(context.applicationContext)
-        val bond = BondEscalationEngine.bondState.value
-        val affective = AffectiveNeuroEngine.currentState
+        val bond = runCatching { db.getCompanionBondState() }.getOrDefault(CompanionBondStateRecord())
+        val affective = runCatching { db.getAffectiveState() }.getOrDefault(JarvisAffectiveStateRecord())
         val langPayload = LanguageSoulEngine.buildOneSoulSyncPayload()
         val opinions = runCatching { db.getAllCompanionOpinions(limit = 8) }.getOrDefault(emptyList())
         val parked = runCatching { db.getActiveParkedThreads(limit = 6) }.getOrDefault(emptyList())
@@ -345,20 +346,20 @@ object LivingVaultsSoulBridge {
             put("language_mode", langPayload["language_mode"])
             put("active_register", langPayload["active_register"])
             put("bond_score", bond.bondScore)
-            put("bond_stage", BondEscalationEngine.deriveBondStageFromScore(bond.bondScore).stageNumber)
+            put("bond_stage", bond.rawStage.stageNumber)
             put("roast_tolerance", bond.roastTolerance)
             put("valence", affective.valence.toDouble())
             put("arousal", affective.arousal.toDouble())
             put("attachment", affective.attachment.toDouble())
             put("hurt_score", affective.hurtScore.toDouble())
             val nowMs = System.currentTimeMillis()
-            val liveMood = AffectiveNeuroEngine.deriveCurrentMood(
-                affective = affective,
-                stressOverrideActive = bond.isActualStressOverrideActiveAt(nowMs),
-                nowMillis = nowMs
-            ).displayLabel
+            val liveMood = if (bond.isActualStressOverrideActiveAt(nowMs)) {
+                JarvisCompanionMood.CHILL.displayLabel
+            } else {
+                bond.currentJarvisMood.displayLabel
+            }
             put("current_mood", liveMood)
-            put("active_arcs", JSONArray(EmotionalArcDirector.getActiveArcLabels()))
+            put("active_arcs", JSONArray())
             put("afterglow", affective.activeAfterglowAt(nowMs).wireValue)
             put("momentum", affective.momentumState.wireValue)
             put(
@@ -475,33 +476,40 @@ object LivingVaultsSoulBridge {
                 LanguageSoulEngine.applyRemoteOneSoulSync(langMode, activeReg)
             }
 
-            // 2. Bond state (production sync hook — never calling test-only mutators)
+            // 2. Bond state (persist directly to SQLite)
             val bondScore = if (json.has("bond_score")) json.optInt("bond_score", -1).takeIf { it >= 0 } else null
             val roastTolerance = if (json.has("roast_tolerance")) json.optInt("roast_tolerance", -1).takeIf { it >= 0 } else null
             val bondStage = if (json.has("bond_stage")) json.optInt("bond_stage", -1).takeIf { it in 1..5 } else null
             if (bondScore != null || roastTolerance != null || bondStage != null) {
-                BondEscalationEngine.applySyncedBondState(
-                    context = appCtx,
-                    bondScore = bondScore,
-                    roastTolerance = roastTolerance,
-                    bondStageNumber = bondStage,
-                    nowMs = nowMs
+                val curBond = runCatching { db.getCompanionBondState() }.getOrDefault(CompanionBondStateRecord())
+                val nextScore = (bondScore ?: curBond.bondScore).coerceIn(0, 100)
+                val nextRoast = (roastTolerance ?: curBond.roastTolerance).coerceIn(0, 100)
+                val nextHighest = maxOf(curBond.highestUnlockedStage, bondStage ?: curBond.highestUnlockedStage).coerceIn(1, 5)
+                db.upsertCompanionBondState(
+                    curBond.copy(
+                        bondScore = nextScore,
+                        roastTolerance = nextRoast,
+                        highestUnlockedStage = nextHighest,
+                        updatedAtMs = nowMs
+                    )
                 )
             }
 
-            // 3. Affective state
+            // 3. Affective state (persist directly to SQLite)
             val valOpt = if (json.has("valence")) json.optDouble("valence", Double.NaN).takeIf { !it.isNaN() }?.toFloat() else null
             val aroOpt = if (json.has("arousal")) json.optDouble("arousal", Double.NaN).takeIf { !it.isNaN() }?.toFloat() else null
             val attOpt = if (json.has("attachment")) json.optDouble("attachment", Double.NaN).takeIf { !it.isNaN() }?.toFloat() else null
             val hurtOpt = if (json.has("hurt_score")) json.optDouble("hurt_score", Double.NaN).takeIf { !it.isNaN() }?.toFloat() else null
             if (valOpt != null || aroOpt != null || attOpt != null || hurtOpt != null) {
-                AffectiveNeuroEngine.applySyncedAffectiveState(
-                    context = appCtx,
-                    valence = valOpt,
-                    arousal = aroOpt,
-                    attachment = attOpt,
-                    hurtScore = hurtOpt,
-                    nowMillis = nowMs
+                val curAff = runCatching { db.getAffectiveState() }.getOrDefault(JarvisAffectiveStateRecord())
+                db.upsertAffectiveState(
+                    curAff.copy(
+                        valence = (valOpt ?: curAff.valence).coerceIn(0f, 100f),
+                        arousal = (aroOpt ?: curAff.arousal).coerceIn(0f, 100f),
+                        attachment = (attOpt ?: curAff.attachment).coerceIn(0f, 100f),
+                        hurtScore = (hurtOpt ?: curAff.hurtScore).coerceIn(0f, JarvisAffectiveStateRecord.MAX_HURT_SCORE),
+                        lastInteractionAtMillis = nowMs
+                    )
                 )
             }
 

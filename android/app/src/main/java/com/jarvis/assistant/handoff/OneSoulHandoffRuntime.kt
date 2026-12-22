@@ -36,7 +36,7 @@ import java.util.concurrent.atomic.AtomicLong
  * - Persisted monotonic `android_revision` + `last_applied_pc_revision` + bounded crash-safe outbox (`<= 50`)
  * - Coalesced `1.5s` live delta sync (`one_soul_sync`) with Wave 4.5 transcript & memory hygiene
  * - Inbound `one_soul_sync` merge hydrating `LanguageSoulEngine`, `LivingVaultsSoulBridge`,
- *   `EmotionalArcDirector`, `AffectiveNeuroEngine`, and `UnifiedTimelineRepository`
+ *   and `UnifiedTimelineRepository`
  * - Single-arbitrator ritual routing (`PC` when snapshot `<= 75s` & `idle_seconds < 90`, else `Phone`)
  * - Forwarding PC `ritual_friction_skip` & `pc_pattern_signal` into `AdaptiveHabitAndTasteEngine`
  * - Unified Confirmation Arbiter (resolves ONLY the latest non-expired pending approval across

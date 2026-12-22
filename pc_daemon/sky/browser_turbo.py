@@ -86,20 +86,57 @@ class BrowserTurboEngine:
         open_url_fn: Optional[Callable[[str], Any]] = None,
         uia_engine: Any = None,
         step_delay_sec: float = BATCH_STEP_DELAY_SEC,
+        abort_check_fn: Optional[Callable[[], bool]] = None,
+        focus_guard_fn: Optional[Callable[[], bool]] = None,
     ) -> None:
         self._hotkey_fn = hotkey_fn
         self._type_text_fn = type_text_fn
         self._open_url_fn = open_url_fn
         self._uia_engine = uia_engine
         self._step_delay_sec = max(0.0, float(step_delay_sec))
+        self._abort_check_fn = abort_check_fn
+        self._focus_guard_fn = focus_guard_fn
 
     def _pause(self) -> None:
         if self._step_delay_sec > 0:
             time.sleep(self._step_delay_sec)
 
+    def _check_step_guards(self, step_label: str) -> Optional[BrowserTurboResult]:
+        if self._abort_check_fn is not None:
+            try:
+                if bool(self._abort_check_fn()):
+                    return BrowserTurboResult(
+                        ok=False,
+                        message=f"Cancelled before '{step_label}' due to task epoch abort.",
+                        tier_used="ABORT_EPOCH",
+                        error="ABORTED_BY_EPOCH",
+                    )
+            except Exception:
+                pass
+        if self._focus_guard_fn is not None:
+            try:
+                if not bool(self._focus_guard_fn()):
+                    return BrowserTurboResult(
+                        ok=False,
+                        message=f"Stopped before '{step_label}' — active window changed or blocked.",
+                        tier_used="FOCUS_GUARD",
+                        error="FOCUS_LOST",
+                    )
+            except Exception:
+                return BrowserTurboResult(
+                    ok=False,
+                    message=f"Stopped before '{step_label}' — focus guard check failed.",
+                    tier_used="FOCUS_GUARD",
+                    error="FOCUS_CHECK_FAILED",
+                )
+        return None
+
     def execute_batched_navigate(self, url_or_query: str, *, new_tab: bool = True, search_engine: str = "google") -> BrowserTurboResult:
         """Tier 1/2: Open a tab + focus address bar + enter validated URL in ONE local batch."""
         safe_url = build_safe_url(url_or_query, search_engine=search_engine)
+        guard = self._check_step_guards("navigate")
+        if guard is not None:
+            return guard
         if new_tab and self._open_url_fn is not None:
             self._open_url_fn(safe_url)
             return BrowserTurboResult(
@@ -110,15 +147,27 @@ class BrowserTurboEngine:
             )
         steps: List[str] = []
         if new_tab:
+            guard = self._check_step_guards("ctrl+t")
+            if guard is not None:
+                return guard
             self._hotkey_fn(["ctrl", "t"])
             steps.append("ctrl+t")
             self._pause()
+        guard = self._check_step_guards("ctrl+l")
+        if guard is not None:
+            return guard
         self._hotkey_fn(["ctrl", "l"])
         steps.append("ctrl+l")
         self._pause()
+        guard = self._check_step_guards("type_url")
+        if guard is not None:
+            return guard
         self._type_text_fn(safe_url)
         steps.append("type_url")
         self._pause()
+        guard = self._check_step_guards("enter")
+        if guard is not None:
+            return guard
         self._hotkey_fn(["enter"])
         steps.append("enter")
         return BrowserTurboResult(
@@ -132,10 +181,19 @@ class BrowserTurboEngine:
         clean = str(query or "").strip()
         if not clean:
             return BrowserTurboResult(ok=False, message="Search query is required.", tier_used="TIER_2_BATCH_SHORTCUT", error="EMPTY_QUERY")
+        guard = self._check_step_guards("ctrl+f")
+        if guard is not None:
+            return guard
         self._hotkey_fn(["ctrl", "f"])
         self._pause()
+        guard = self._check_step_guards("type_query")
+        if guard is not None:
+            return guard
         self._type_text_fn(clean)
         self._pause()
+        guard = self._check_step_guards("enter")
+        if guard is not None:
+            return guard
         self._hotkey_fn(["enter"])
         return BrowserTurboResult(
             ok=True,
@@ -159,6 +217,9 @@ class BrowserTurboEngine:
         keys = mapping.get(str(action or "").strip().lower())
         if not keys:
             return BrowserTurboResult(ok=False, message=f"Unsupported browser action: {action}", tier_used="TIER_2_BATCH_SHORTCUT", error="UNKNOWN_ACTION")
+        guard = self._check_step_guards("+".join(keys))
+        if guard is not None:
+            return guard
         self._hotkey_fn(list(keys))
         return BrowserTurboResult(
             ok=True,

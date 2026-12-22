@@ -118,9 +118,10 @@ def handle_doc_export_pdf(ctx: ExecutionContext, args: Dict[str, Any]) -> Execut
     if any(tok in hay for tok in ("winword", "word", "excel", "powerpnt", "powerpoint", "wps")):
         info = ctx.send_hotkey_os(["f12"])
         return ExecutionResult(
-            ok=True,
-            message="Opened Office Save-As dialog for PDF export (F12).",
-            data={**info, "method": "office_save_as_f12"},
+            ok=False,
+            message="Opened Office Save-As dialog (F12). Please choose PDF and confirm save.",
+            error="NEEDS_USER_TAP",
+            data={**info, "method": "office_save_as_f12", "status": "DIALOG_OPENED", "needsUserTap": True},
         )
     if any(tok in hay for tok in ("chrome", "msedge", "edge", "brave", "firefox")):
         info = ctx.send_hotkey_os(["ctrl", "p"])
@@ -142,16 +143,18 @@ def handle_doc_export_pdf(ctx: ExecutionContext, args: Dict[str, Any]) -> Execut
             except Exception:
                 pass
         return ExecutionResult(
-            ok=True,
-            message="Opened browser Save-as-PDF print export dialog.",
-            data={**info, "method": "browser_save_as_pdf"},
+            ok=False,
+            message="Opened browser print/PDF dialog. Please tap Save to finish PDF export.",
+            error="NEEDS_USER_TAP",
+            data={**info, "method": "browser_save_as_pdf", "status": "DIALOG_OPENED", "needsUserTap": True},
         )
 
     info = ctx.send_hotkey_os(["ctrl", "shift", "s"])
     return ExecutionResult(
-        ok=True,
-        message="Opened Save-As export flow for active document (Ctrl+Shift+S).",
-        data={**info, "method": "save_as_shortcut"},
+        ok=False,
+        message="Opened Save-As dialog (Ctrl+Shift+S). Please select PDF and tap Save.",
+        error="NEEDS_USER_TAP",
+        data={**info, "method": "save_as_shortcut", "status": "DIALOG_OPENED", "needsUserTap": True},
     )
 
 
@@ -167,7 +170,12 @@ def handle_doc_find_in_document(ctx: ExecutionContext, args: Dict[str, Any]) -> 
 
 def handle_doc_print_document(ctx: ExecutionContext, args: Dict[str, Any]) -> ExecutionResult:
     info = ctx.send_hotkey_os(["ctrl", "p"])
-    return ExecutionResult(ok=True, message="Opened Tier-B confirmed Print dispatch.", data=info)
+    return ExecutionResult(
+        ok=False,
+        message="Opened Print dialog (Ctrl+P). Please confirm printer and tap Print.",
+        error="NEEDS_USER_TAP",
+        data={**info, "status": "DIALOG_OPENED", "needsUserTap": True},
+    )
 
 
 def handle_calc_evaluate_expression(ctx: ExecutionContext, args: Dict[str, Any]) -> ExecutionResult:

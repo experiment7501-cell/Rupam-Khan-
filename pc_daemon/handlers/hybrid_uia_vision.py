@@ -297,10 +297,42 @@ def handle_uia_set_field_value(ctx: ExecutionContext, args: Dict[str, Any]) -> E
 def handle_vision_locate_and_click(ctx: ExecutionContext, args: Dict[str, Any]) -> ExecutionResult:
     x = int(args.get("x", 0))
     y = int(args.get("y", 0))
+    if x < 0 or y < 0:
+        return ExecutionResult(ok=False, message=f"Invalid click coordinates ({x}, {y}).", error="INVALID_COORDS")
+    # Privacy Firewall & UIPI/secure-desktop guard before raw mouse injection
+    firewall = getattr(ctx, "privacy_firewall", None)
+    if firewall is not None and hasattr(firewall, "check_window"):
+        try:
+            cache = getattr(ctx, "active_window_cache", None)
+            snap = cache.get() if cache is not None else None
+            dec = firewall.check_window(
+                window_title=str(getattr(snap, "window_title", "") or ctx.get_foreground_window_title()),
+                process_name=str(getattr(snap, "process_name", "") or ""),
+                is_secure_desktop=False,
+            )
+            if not getattr(dec, "allowed", True):
+                return ExecutionResult(
+                    ok=False,
+                    message=f"Vision click blocked by Privacy Firewall: {getattr(dec, 'reason', 'sensitive window')}.",
+                    error="PRIVACY_FIREWALL_BLOCKED",
+                    blocked_by_safety=True,
+                )
+        except Exception:
+            pass
     if ctx.kill_switch is not None:
+        if ctx.kill_switch.is_aborted():
+            return ExecutionResult(ok=False, message="Vision click aborted by kill-switch.", error="ABORTED_BY_KILL_SWITCH", killed_by_user=True)
         ctx.kill_switch.update_automation_cursor(x, y)
     if sys.platform == "win32" and not ctx.dry_run_os_effects:
         user32 = ctypes.windll.user32
+        # Refuse blind click if workstation is locked / secure desktop (no foreground hwnd)
+        if not user32.GetForegroundWindow():
+            return ExecutionResult(
+                ok=False,
+                message="Vision click blocked — desktop locked or UAC secure screen active.",
+                error="SECURE_DESKTOP_BLOCKED",
+                blocked_by_safety=True,
+            )
         user32.SetCursorPos(x, y)
         user32.mouse_event(0x0002, 0, 0, 0, 0)  # LEFTDOWN
         user32.mouse_event(0x0004, 0, 0, 0, 0)  # LEFTUP
@@ -438,7 +470,25 @@ def handle_vision_ocr_region(ctx: ExecutionContext, args: Dict[str, Any]) -> Exe
 def handle_skill_replay_learned_macro(ctx: ExecutionContext, args: Dict[str, Any]) -> ExecutionResult:
     from . import dispatch_capability
 
+    action = str(args.get("action") or "replay").strip().lower()
     skill_id = str(args.get("skillId") or args.get("name") or "").strip()
+
+    if action in ("save", "save_macro", "record"):
+        raw_steps = list(args.get("steps") or [])
+        saved, err = ctx.save_learned_macro(skill_id, raw_steps)
+        if not saved:
+            return ExecutionResult(
+                ok=False,
+                message=f"Could not save learned macro '{skill_id}': {err}.",
+                error=err or "MACRO_SAVE_FAILED",
+                blocked_by_safety=err in ("BLOCKED_BY_SAFETY", "SENSITIVE_PATH_BLOCKED"),
+            )
+        return ExecutionResult(
+            ok=True,
+            message=f"Saved learned PC macro '{skill_id}' ({len(raw_steps)} steps).",
+            data={"skillId": skill_id, "stepCount": len(raw_steps), "persisted": True},
+        )
+
     steps = ctx.learned_macros.get(skill_id) if skill_id else None
     if steps is None:
         steps = list(args.get("steps") or [])
@@ -451,6 +501,17 @@ def handle_skill_replay_learned_macro(ctx: ExecutionContext, args: Dict[str, Any
             error="EMPTY_SKILL_STEPS",
             data={"skillId": skill_id, "stepCount": 0},
         )
+    # Re-validate persisted/inline steps against TIER_C & sensitive paths before replay
+    validated_steps, val_err = ctx._validate_macro_steps(steps)
+    if val_err is not None:
+        return ExecutionResult(
+            ok=False,
+            message=f"Learned skill '{skill_id or 'inline'}' blocked by safety validation ({val_err}).",
+            error=val_err,
+            blocked_by_safety=val_err in ("BLOCKED_BY_SAFETY", "SENSITIVE_PATH_BLOCKED"),
+            data={"skillId": skill_id, "stepCount": len(steps)},
+        )
+    steps = validated_steps
 
     step_results: List[Dict[str, Any]] = []
     for idx, step in enumerate(steps):

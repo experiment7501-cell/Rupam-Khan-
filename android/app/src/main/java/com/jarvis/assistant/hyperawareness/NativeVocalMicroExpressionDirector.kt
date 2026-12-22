@@ -104,7 +104,7 @@ object NativeVocalMicroExpressionDirector {
 
     fun selectMicroExpression(
         userText: String = "",
-        affectiveState: JarvisAffectiveStateRecord = AffectiveNeuroEngine.currentState,
+        affectiveState: JarvisAffectiveStateRecord = JarvisAffectiveStateRecord(),
         acousticMood: AcousticMoodFlag = LocalAcousticMoodSensor.currentSnapshot.mood,
         typingCue: TypingRhythmCue = TypingRhythmSensor.currentSnapshot.cue,
         dominantDrive: DominantInternalDrive = DominantInternalDrive.NONE,
