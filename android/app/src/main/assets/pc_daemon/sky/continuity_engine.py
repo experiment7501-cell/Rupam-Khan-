@@ -1160,12 +1160,9 @@ class PcContinuityEngine:
                 human_realism_slot,
                 f"Active Companion Addressing: {user_label} (use 'Aap/Aapka/Aapko' in Hindi/Hinglish and 'Apni/Apnar' in Bengali/Banglish).",
                 f"Bond Stage: {s.get('bond_stage')} | Bond Score: {s.get('bond_score')} | Roast Tolerance: {s.get('roast_tolerance')}",
-                f"Mood & Neuro-State: mood={s.get('current_mood')} | valence={eff_neuro['valence']:.2f} | arousal={eff_neuro['arousal']:.2f} | attachment={eff_neuro['attachment']:.2f} | hurt={eff_neuro['hurt']:.3f} | afterglow={s.get('afterglow', 'NONE')} | momentum={s.get('momentum', 'STEADY')}",
-                f"Language & Flags: active_language={s.get('active_language')} | active_register={s.get('active_register')} | quiet_mode={bool(s.get('quiet_mode'))} | empathy_lock={bool(s.get('empathy_lock'))} | stress_override={bool(s.get('stress_override'))}",
+                f"Mood: {s.get('current_mood')}",
+                f"Language & Flags: active_language={s.get('active_language')} | active_register={s.get('active_register')} | quiet_mode={bool(s.get('quiet_mode'))} | stress_override={bool(s.get('stress_override'))}",
             ]
-            active_arcs = list(s.get("active_arcs") or [])[:3]
-            if active_arcs:
-                lines.append("Active Emotional Arcs: " + ", ".join(str(a.get("label") if isinstance(a, dict) else a) for a in active_arcs))
             if s.get("last_vocal_cue"):
                 lines.append(f"Last Vocal Cue: {s['last_vocal_cue']}")
             if corrections:

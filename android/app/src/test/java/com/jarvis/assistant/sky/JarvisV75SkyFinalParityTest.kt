@@ -161,12 +161,6 @@ class JarvisV75SkyFinalParityTest {
         assertEquals("Submit", payload.label)
         assertEquals(6_000L, payload.ttlMs)
         assertEquals(2.0f, payload.dpiScale, 0.01f)
-
-        val overlay = VisualSpotlightOverlay { null }
-        assertTrue(overlay.showSpotlight(payload))
-        assertNotNull(overlay.activeSpotlight)
-        overlay.dismiss("test")
-        assertEquals(null, overlay.activeSpotlight)
     }
 
     @Test

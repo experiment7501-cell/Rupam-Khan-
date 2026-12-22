@@ -160,15 +160,15 @@ class Phase3UltraAutonomousEngineTest {
     }
 
     @Test
-    fun midDelayInterventionMonitor_abortsOnUnlockPickupActiveChatOrBurstAndCompletesCleanly() {
+    fun midDelayInterventionMonitor_doesNotFalseAbortOnUnlockOrPickup_abortsOnDismissChatOrBurst() {
         runBlocking {
-            // 1. Unlocked mid-delay
+            // 1. Unlocked mid-delay must NOT false-abort anymore
             var unlockPolls = 0
             val unlockRes = MidDelayInterventionMonitor.awaitDelayWithInterventionWatch(
                 context = context,
                 packageName = "com.whatsapp",
                 senderName = "Rahul",
-                delayMs = 150L,
+                delayMs = 60L,
                 hasNewerBurst = { false },
                 pollIntervalMs = 20L,
                 probeOverride = {
@@ -179,16 +179,15 @@ class Phase3UltraAutonomousEngineTest {
                     )
                 }
             )
-            assertTrue(unlockRes.aborted)
-            assertEquals(TypingDelayAbortReason.USER_UNLOCKED_PHONE, unlockRes.reason)
-            assertEquals(MidDelayInterventionMonitor.AUDIT_SKIP_USER_INTERVENED, unlockRes.auditSkipReason)
+            assertFalse(unlockRes.aborted)
+            assertEquals(TypingDelayAbortReason.NONE, unlockRes.reason)
 
-            // 2. Pickup spike while screen on
+            // 2. Pickup spike while screen on must NOT false-abort anymore
             val pickupRes = MidDelayInterventionMonitor.awaitDelayWithInterventionWatch(
                 context = context,
                 packageName = "com.whatsapp",
                 senderName = "Rahul",
-                delayMs = 150L,
+                delayMs = 60L,
                 hasNewerBurst = { false },
                 pollIntervalMs = 20L,
                 probeOverride = {
@@ -199,11 +198,24 @@ class Phase3UltraAutonomousEngineTest {
                     )
                 }
             )
-            assertTrue(pickupRes.aborted)
-            assertEquals(TypingDelayAbortReason.USER_PICKED_UP_SCREEN_ON, pickupRes.reason)
-            assertEquals(MidDelayInterventionMonitor.AUDIT_SKIP_USER_INTERVENED, pickupRes.auditSkipReason)
+            assertFalse(pickupRes.aborted)
+            assertEquals(TypingDelayAbortReason.NONE, pickupRes.reason)
 
-            // 3. Opened active chat mid-delay
+            // 3. Notification dismissed mid-delay MUST abort
+            val dismissedRes = MidDelayInterventionMonitor.awaitDelayWithInterventionWatch(
+                context = context,
+                packageName = "com.whatsapp",
+                senderName = "Rahul",
+                delayMs = 150L,
+                hasNewerBurst = { false },
+                pollIntervalMs = 20L,
+                isNotificationStillActive = { false }
+            )
+            assertTrue(dismissedRes.aborted)
+            assertEquals(TypingDelayAbortReason.USER_OPENED_CHAT, dismissedRes.reason)
+            assertEquals(MidDelayInterventionMonitor.AUDIT_SKIP_USER_INTERVENED, dismissedRes.auditSkipReason)
+
+            // 4. Opened active chat mid-delay MUST abort
             val activeChatRes = MidDelayInterventionMonitor.awaitDelayWithInterventionWatch(
                 context = context,
                 packageName = "com.whatsapp",
@@ -222,7 +234,7 @@ class Phase3UltraAutonomousEngineTest {
             assertTrue(activeChatRes.aborted)
             assertEquals(TypingDelayAbortReason.USER_OPENED_CHAT, activeChatRes.reason)
 
-            // 4. Superseded by newer burst
+            // 5. Superseded by newer burst MUST abort
             val burstRes = MidDelayInterventionMonitor.awaitDelayWithInterventionWatch(
                 context = context,
                 packageName = "com.whatsapp",
@@ -234,7 +246,7 @@ class Phase3UltraAutonomousEngineTest {
             assertTrue(burstRes.aborted)
             assertEquals(TypingDelayAbortReason.SUPERSEDED_BY_NEW_BURST, burstRes.reason)
 
-            // 5. Clean un-intervened completion
+            // 6. Clean un-intervened completion
             val cleanRes = MidDelayInterventionMonitor.awaitDelayWithInterventionWatch(
                 context = context,
                 packageName = "com.whatsapp",

@@ -599,6 +599,15 @@ object JarvisPipelineDiagnostics {
         }
     }
 
+    fun recordApiKeyHydrated(maskedTail: String, pcPaired: Boolean = false) {
+        updateLastTurn { cur ->
+            cur.copy(
+                apiKeyMaskedTail = maskedTail,
+                apiKeySyncStatus = if (pcPaired) cur.apiKeySyncStatus else "PHONE_ONLY"
+            )
+        }
+    }
+
     fun recordOcrTimeoutSkipped() {
         updateLastTurn { cur -> cur.copy(ocrTimeoutSkippedCount = cur.ocrTimeoutSkippedCount + 1L) }
     }

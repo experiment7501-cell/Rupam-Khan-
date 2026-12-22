@@ -26,7 +26,6 @@ import com.jarvis.assistant.hyperawareness.JarvisAffectiveStateRecord
 import com.jarvis.assistant.hyperawareness.JarvisFreshStartWiper
 import com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics
 import com.jarvis.assistant.hyperawareness.LiveVoiceAwarenessSnapshot
-import com.jarvis.assistant.hyperawareness.ReactiveTimeMoodEngine
 import com.jarvis.assistant.hyperawareness.UnifiedSoulSnapshotRepository
 import com.jarvis.assistant.hyperawareness.V5DiagnosticsSummary
 import com.jarvis.assistant.pcautomation.PcCapabilityRegistry
@@ -131,14 +130,6 @@ class JarvisV65SentinelStudioAuditTest {
         assertEquals(0, soulSnap.opinionsCount)
         assertEquals(0, soulSnap.bondScore)
         assertEquals(15, soulSnap.roastTolerance)
-
-        // 3. Reactive BioClock Phase updates PipelineDiagnostics & Dev Vault dynamically
-        ReactiveTimeMoodEngine.setSimulatedPreset(BioClockSimulatedPreset.LATE_NIGHT_2AM)
-        assertEquals(BioClockPhase.LATE_NIGHT_SOFT, ReactiveTimeMoodEngine.currentPhase.value)
-        assertEquals(
-            BioClockPhase.LATE_NIGHT_SOFT.wireValue,
-            JarvisPipelineDiagnostics.lastTurnSnapshot.value.bioClockPhase
-        )
 
         // 4. Developer Vault renders dynamic BuildConfig.VERSION_NAME ("6.5.0"), 113 caps, and Unconfigured 0 Live · 0 Chat
         composeRule.setContent {

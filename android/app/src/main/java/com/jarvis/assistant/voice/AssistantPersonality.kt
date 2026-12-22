@@ -23,10 +23,10 @@ import org.json.JSONObject
 object AssistantPersonality {
 
     object ModelConfig {
-        const val PRIMARY_MODEL = "gemini-2.5-flash"
+        const val PRIMARY_MODEL = "gemini-4-hydrogen"
         const val HYDROGEN_PRIMARY_MODEL = "gemini-4-hydrogen"
-        const val FAST_FALLBACK_MODEL = "gemini-2.5-flash-lite"
-        const val LITE_COMPAT_FALLBACK_MODEL = "gemini-2.0-flash"
+        const val FAST_FALLBACK_MODEL = "gemini-3.5-flash-lite"
+        const val LITE_COMPAT_FALLBACK_MODEL = "gemini-3.1-flash-lite"
         const val LIVE_MODEL = "models/gemini-2.5-flash-native-audio-preview-12-2025"
         const val LIVE_FALLBACK_MODEL = "models/gemini-2.5-flash-native-audio-latest"
         const val LIVE_PREVIEW_FALLBACK_MODEL = "models/gemini-live-2.5-flash-preview"
@@ -1056,10 +1056,10 @@ object AssistantPersonality {
         arr.put(
             fn(
                 name = "android_visual_spotlight",
-                description = "Highlight a UI control on the phone or paired PC screen with a non-blocking glowing spotlight ring and arrow ('Show me' / 'Dikhao').",
+                description = "Highlight a UI control on the paired Windows PC screen with a click-through spotlight ring and arrow (Windows PC-only; Android runs overlay-free).",
                 properties = mapOf(
                     "label" to prop("string", "Short label of the button or control to spotlight"),
-                    "target_device" to prop("string", "Target screen: 'phone' or 'pc'"),
+                    "target_device" to prop("string", "Target screen: 'pc' (Windows PC-only)"),
                     "left" to prop("integer", "Optional left pixel coordinate"),
                     "top" to prop("integer", "Optional top pixel coordinate"),
                     "right" to prop("integer", "Optional right pixel coordinate"),
@@ -1110,7 +1110,8 @@ object AssistantPersonality {
                 "toggle_flashlight", "set_alarm_or_timer", "manage_reminder", "resolve_contact",
                 "make_phone_call", "send_message", "read_notifications", "reply_notification",
                 "search_youtube", "control_youtube", "control_device", "screen_action",
-                "android_autonomous_goal", "execute_macro_plan", "manage_memory",
+                "android_autonomous_goal", "android_ui_act", "android_scroll_and_find", "android_screen_inspect",
+                "execute_macro_plan", "manage_memory",
                 "set_user_name", "get_device_status"
             )
             if (pcConnected) {

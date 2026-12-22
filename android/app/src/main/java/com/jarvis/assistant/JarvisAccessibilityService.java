@@ -608,11 +608,6 @@ public class JarvisAccessibilityService extends AccessibilityService {
             try {
                 if (event != null) {
                     int evtType = event.getEventType();
-                    if (evtType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-                        dismissVisualSpotlight("window_state_changed");
-                    } else if (evtType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
-                        dismissVisualSpotlightIfGuideMe("user_tap");
-                    }
                     CharSequence evtPkgSeq = event.getPackageName();
                     String evtPkg = evtPkgSeq != null ? evtPkgSeq.toString() : "";
                     boolean isTextChanged = evtType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED;
@@ -12450,7 +12445,6 @@ public class JarvisAccessibilityService extends AccessibilityService {
             youTubeAutoPlayArmed = false;
             instagramAutoSendArmed = false;
             stopAccessibilityScreenStream();
-            dismissVisualSpotlight("service_destroy");
             if (instance == this) {
                 instance = null;
             }
@@ -12493,38 +12487,5 @@ public class JarvisAccessibilityService extends AccessibilityService {
             }
         } catch (Exception ignored) {
         }
-    }
-
-    private static volatile com.jarvis.assistant.sky.VisualSpotlightOverlay visualSpotlightOverlay;
-
-    public static com.jarvis.assistant.sky.VisualSpotlightOverlay getVisualSpotlightOverlay() {
-        com.jarvis.assistant.sky.VisualSpotlightOverlay existing = visualSpotlightOverlay;
-        if (existing == null) {
-            existing = new com.jarvis.assistant.sky.VisualSpotlightOverlay(() -> instance);
-            visualSpotlightOverlay = existing;
-        }
-        return existing;
-    }
-
-    public static boolean showVisualSpotlight(com.jarvis.assistant.sky.SkyVisualSpotlightPayload payload) {
-        if (payload == null) return false;
-        return getVisualSpotlightOverlay().showSpotlight(payload);
-    }
-
-    public static void dismissVisualSpotlight(String reason) {
-        com.jarvis.assistant.sky.VisualSpotlightOverlay existing = visualSpotlightOverlay;
-        if (existing != null) {
-            existing.dismiss(reason != null ? reason : "manual");
-        }
-    }
-
-    public static boolean dismissVisualSpotlightIfGuideMe(String reason) {
-        com.jarvis.assistant.sky.VisualSpotlightOverlay existing = visualSpotlightOverlay;
-        return existing != null && existing.dismissIfGuideMeActive(reason != null ? reason : "user_tap");
-    }
-
-    public static boolean dismissVisualSpotlightForEpoch(long abortedEpoch, String reason) {
-        com.jarvis.assistant.sky.VisualSpotlightOverlay existing = visualSpotlightOverlay;
-        return existing != null && existing.dismissForEpoch(abortedEpoch, reason != null ? reason : "abort_epoch");
     }
 }

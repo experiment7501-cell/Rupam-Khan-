@@ -48,9 +48,8 @@ data class TypingDelayWatchResult(
  */
 object MidDelayInterventionMonitor {
 
-    const val AUDIT_SKIP_USER_INTERVENED = "Skipped: Aborted — User picked up / opened chat"
+    const val AUDIT_SKIP_USER_INTERVENED = "Skipped: Aborted — User opened chat"
     private const val DEFAULT_POLL_INTERVAL_MS = 120L
-    private const val PICKUP_DELTA_THRESHOLD = 2.4f
 
     suspend fun awaitDelayWithInterventionWatch(
         context: Context,
@@ -59,6 +58,7 @@ object MidDelayInterventionMonitor {
         delayMs: Long,
         hasNewerBurst: () -> Boolean,
         pollIntervalMs: Long = DEFAULT_POLL_INTERVAL_MS,
+        isNotificationStillActive: () -> Boolean = { true },
         probeOverride: (() -> InterventionProbeState)? = null
     ): TypingDelayWatchResult {
         if (hasNewerBurst()) {
@@ -73,113 +73,56 @@ object MidDelayInterventionMonitor {
         }
 
         val appCtx = context.applicationContext
-        val initialProbe = probeOverride?.invoke() ?: readDefaultProbe(appCtx, packageName, senderName)
-        val wasLockedInitially = initialProbe.isDeviceLocked
+        val safePoll = pollIntervalMs.coerceIn(10L, 250L)
+        var remainingMs = delayMs
+        while (remainingMs > 0L) {
+            val stepMs = minOf(safePoll, remainingMs)
+            delay(stepMs)
+            remainingMs -= stepMs
 
-        var sensorManager: SensorManager? = null
-        var handlerThread: HandlerThread? = null
-        var accelListener: SensorEventListener? = null
-        val pickupSpikeDetected = AtomicBoolean(false)
-
-        if (probeOverride == null) {
-            runCatching {
-                val sm = appCtx.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
-                val accel = sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-                if (sm != null && accel != null) {
-                    val ht = HandlerThread("JarvisMidDelayWatch").apply { start() }
-                    handlerThread = ht
-                    sensorManager = sm
-                    var baselineMag = -1f
-                    val listener = object : SensorEventListener {
-                        override fun onSensorChanged(event: SensorEvent?) {
-                            if (event == null || event.values.size < 3) return
-                            val mag = sqrt(
-                                event.values[0] * event.values[0] +
-                                    event.values[1] * event.values[1] +
-                                    event.values[2] * event.values[2]
-                            )
-                            if (baselineMag < 0f) {
-                                baselineMag = mag
-                            } else if (abs(mag - baselineMag) >= PICKUP_DELTA_THRESHOLD) {
-                                pickupSpikeDetected.set(true)
-                            }
-                        }
-
-                        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
-                    }
-                    accelListener = listener
-                    sm.registerListener(listener, accel, SensorManager.SENSOR_DELAY_UI, Handler(ht.looper))
-                }
-            }
-        }
-
-        try {
-            val safePoll = pollIntervalMs.coerceIn(10L, 250L)
-            var remainingMs = delayMs
-            while (remainingMs > 0L) {
-                val stepMs = minOf(safePoll, remainingMs)
-                delay(stepMs)
-                remainingMs -= stepMs
-
-                if (hasNewerBurst()) {
-                    return TypingDelayWatchResult(
-                        aborted = true,
-                        reason = TypingDelayAbortReason.SUPERSEDED_BY_NEW_BURST,
-                        auditSkipReason = ""
-                    )
-                }
-
-                val current = probeOverride?.invoke() ?: readDefaultProbe(
-                    context = appCtx,
-                    packageName = packageName,
-                    senderName = senderName,
-                    pickupSpikeFromSensor = pickupSpikeDetected.get()
+            if (hasNewerBurst()) {
+                return TypingDelayWatchResult(
+                    aborted = true,
+                    reason = TypingDelayAbortReason.SUPERSEDED_BY_NEW_BURST,
+                    auditSkipReason = ""
                 )
-                if (current.hasNewerBurst) {
-                    return TypingDelayWatchResult(
-                        aborted = true,
-                        reason = TypingDelayAbortReason.SUPERSEDED_BY_NEW_BURST,
-                        auditSkipReason = ""
-                    )
-                }
-                if (wasLockedInitially && !current.isDeviceLocked) {
-                    return TypingDelayWatchResult(
-                        aborted = true,
-                        reason = TypingDelayAbortReason.USER_UNLOCKED_PHONE,
-                        auditSkipReason = AUDIT_SKIP_USER_INTERVENED
-                    )
-                }
-                if (current.isScreenOn && current.hasPickupSpike) {
-                    return TypingDelayWatchResult(
-                        aborted = true,
-                        reason = TypingDelayAbortReason.USER_PICKED_UP_SCREEN_ON,
-                        auditSkipReason = AUDIT_SKIP_USER_INTERVENED
-                    )
-                }
-                if (current.isActiveChatOpen) {
-                    return TypingDelayWatchResult(
-                        aborted = true,
-                        reason = TypingDelayAbortReason.USER_OPENED_CHAT,
-                        auditSkipReason = AUDIT_SKIP_USER_INTERVENED
-                    )
-                }
             }
-            return TypingDelayWatchResult(aborted = false)
-        } finally {
-            val sm = sensorManager
-            val l = accelListener
-            if (sm != null && l != null) {
-                runCatching { sm.unregisterListener(l) }
+
+            if (!runCatching { isNotificationStillActive() }.getOrDefault(true)) {
+                return TypingDelayWatchResult(
+                    aborted = true,
+                    reason = TypingDelayAbortReason.USER_OPENED_CHAT,
+                    auditSkipReason = AUDIT_SKIP_USER_INTERVENED
+                )
             }
-            runCatching { handlerThread?.quitSafely() }
+
+            val current = probeOverride?.invoke() ?: readDefaultProbe(
+                context = appCtx,
+                packageName = packageName,
+                senderName = senderName
+            )
+            if (current.hasNewerBurst) {
+                return TypingDelayWatchResult(
+                    aborted = true,
+                    reason = TypingDelayAbortReason.SUPERSEDED_BY_NEW_BURST,
+                    auditSkipReason = ""
+                )
+            }
+            if (current.isActiveChatOpen) {
+                return TypingDelayWatchResult(
+                    aborted = true,
+                    reason = TypingDelayAbortReason.USER_OPENED_CHAT,
+                    auditSkipReason = AUDIT_SKIP_USER_INTERVENED
+                )
+            }
         }
+        return TypingDelayWatchResult(aborted = false)
     }
 
     private fun readDefaultProbe(
         context: Context,
         packageName: String,
-        senderName: String,
-        pickupSpikeFromSensor: Boolean = false
+        senderName: String
     ): InterventionProbeState {
         val isScreenOn = runCatching {
             val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
@@ -202,7 +145,7 @@ object MidDelayInterventionMonitor {
         return InterventionProbeState(
             isScreenOn = isScreenOn,
             isDeviceLocked = isLocked,
-            hasPickupSpike = pickupSpikeFromSensor,
+            hasPickupSpike = false,
             isActiveChatOpen = isActiveChat,
             hasNewerBurst = false
         )

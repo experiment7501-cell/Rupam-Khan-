@@ -13,7 +13,7 @@ import com.jarvis.assistant.data.AssistantLanguage
 import com.jarvis.assistant.data.LiveConnectionState
 import com.jarvis.assistant.hyperawareness.AbsenceAwarenessEngine
 import com.jarvis.assistant.hyperawareness.AbsenceTier
-import com.jarvis.assistant.hyperawareness.AffectiveNeuroEngine
+import com.jarvis.assistant.hyperawareness.AffectiveSignalHelpers
 import com.jarvis.assistant.hyperawareness.AntiRepetitionLedger
 import com.jarvis.assistant.hyperawareness.BackchannelBlendMode
 import com.jarvis.assistant.hyperawareness.BioClockPhase
@@ -25,14 +25,12 @@ import com.jarvis.assistant.hyperawareness.ConsumedInnerWorldSurface
 import com.jarvis.assistant.hyperawareness.ContextBudgetCandidate
 import com.jarvis.assistant.hyperawareness.ContextBudgetOrchestrator
 import com.jarvis.assistant.hyperawareness.DominantInternalDrive
-import com.jarvis.assistant.hyperawareness.EmotionalArcDirector
 import com.jarvis.assistant.hyperawareness.EmotionalMomentumState
 import com.jarvis.assistant.hyperawareness.FriendlyBetStatus
 import com.jarvis.assistant.hyperawareness.FriendlyBetsEngine
 import com.jarvis.assistant.hyperawareness.HumanMemoryRecallFilter
 import com.jarvis.assistant.hyperawareness.HumanSelfCorrectionEngine
 import com.jarvis.assistant.hyperawareness.InnerWorldDiscoveryRecord
-import com.jarvis.assistant.hyperawareness.InnerWorldEngine
 import com.jarvis.assistant.hyperawareness.InnerWorldReflectionRecord
 import com.jarvis.assistant.hyperawareness.JarvisAffectiveStateRecord
 import com.jarvis.assistant.hyperawareness.JarvisBioClock
@@ -98,7 +96,7 @@ import kotlin.random.Random
  * - Gate 8: Battery-Safe RealTimePsychePulse (1 Hz active only, 0 standby loops, lazy reconcile)
  * - Gate 9: ContextBudgetOrchestrator (<= 100 tokens, priority veto, !isModelSpeaking dispatch)
  * - Gate 10: 40-Turn Encrypted SQLite AntiRepetitionLedger + Day-0 Wipe Parity
- * - Gate 11: Layer 1 EmotionalArcDirector (2/3/4 beats, <=0.45 delta, Turn-1 Sadness) + Layer 2 Matrix
+ * - Gate 11: Layer 1 baseline arc (2/3/4 beats, <=0.45 delta, Turn-1 Sadness) + Layer 2 Matrix
  * - Gate 12: Layer 3 ProsodySculptor (Complete witGain=0.0 safety veto incl. Wingman Shield) + Live Affective
  * - Gate 13: Layer 4 InnerWorld + Quota-Safe Google Search Grounding + SQLite v21 + WorkManager Safety
  * - Gate 14: Layer 4 Contiguous 7-Tier Absence Gradient & Shielded 10s Auto-Mic
@@ -117,11 +115,8 @@ class JarvisV7HyperHumanVoiceAuditTest {
         context = ApplicationProvider.getApplicationContext()
         JarvisFreshStartWiper.executeCompleteFreshStartWipe(context, nowMs = 1_760_000_000_000L)
         JarvisBioClock.clearSimulationForTesting()
-        AffectiveNeuroEngine.clearForTesting()
         RealTimePsychePulse.resetForTesting()
-        EmotionalArcDirector.clearForTesting()
         AntiRepetitionLedger.resetToDay0(context)
-        InnerWorldEngine.resetToDay0(context)
         AbsenceAwarenessEngine.clearForTesting()
         UnifiedAmbientFusionEngine.clearForTesting()
         Layer6TurnArbitrator.clearForTesting()
@@ -136,10 +131,7 @@ class JarvisV7HyperHumanVoiceAuditTest {
     fun tearDown() {
         JarvisBioClock.clearSimulationForTesting()
         RealTimePsychePulse.resetForTesting()
-        EmotionalArcDirector.clearForTesting()
-        AffectiveNeuroEngine.clearForTesting()
         AntiRepetitionLedger.resetToDay0(context)
-        InnerWorldEngine.resetToDay0(context)
         AbsenceAwarenessEngine.clearForTesting()
         UnifiedAmbientFusionEngine.clearForTesting()
         Layer6TurnArbitrator.clearForTesting()
@@ -148,73 +140,6 @@ class JarvisV7HyperHumanVoiceAuditTest {
         PrivacyShieldFirewall.setManualPause(false)
         ProactiveFollowUpMicController.clearForTesting(context)
         GeminiModelResolver.clearCacheForTesting()
-    }
-
-    @Test
-    fun gate7_elasticNeuroDeSaturation_convergesNearBioPhaseWithoutV99Pinning_whileGenuinePeaksBreach88() {
-        // Verify BioPhase equilibrium windows remain strictly inside [58..66] V and [45..55] A
-        BioClockPhase.entries.forEach { phase ->
-            val (eqV, eqA) = AffectiveNeuroEngine.computeBioPhaseEquilibrium(phase)
-            assertTrue("Equilibrium V for $phase out of range: $eqV", eqV in 58f..66f)
-            assertTrue("Equilibrium A for $phase out of range: $eqA", eqA in 45f..55f)
-        }
-
-        JarvisBioClock.setSimulatedPreset(BioClockSimulatedPreset.PEAK_DAY_2PM, nowMillis = 1_760_000_000_000L)
-        val db = JarvisAutonomousDatabase.getInstance(context)
-        db.upsertAffectiveState(
-            JarvisAffectiveStateRecord(
-                valence = 95f,
-                arousal = 84f,
-                attachment = 48f,
-                hurtScore = 0f,
-                lastInteractionAtMillis = 1_760_000_000_000L,
-                lastDecayAtMillis = 1_760_000_000_000L
-            )
-        )
-
-        // 28 neutral/casual turns should breathe naturally back toward SHARP_DAY equilibrium (60V / 51A),
-        // NEVER creep up to V=99 / A=81.
-        var t = 1_760_000_000_000L
-        lateinit var settled: JarvisAffectiveStateRecord
-        repeat(28) { idx ->
-            t += 20_000L
-            settled = AffectiveNeuroEngine.onUserTurnObservedSync(
-                context = context,
-                userText = "aur bata normal din chal raha hai update ${idx + 1}",
-                nowMillis = t
-            )
-        }
-        assertTrue("Neutral turns failed to settle V near center (was ${settled.valence})", settled.valence in 56f..67f)
-        assertTrue("Neutral turns failed to settle A near center (was ${settled.arousal})", settled.arousal in 46f..56f)
-        assertTrue("Must NEVER pin at V=99 on casual chatter", settled.valence < 72f)
-
-        // Genuine big emotional peaks can still exceed 88 naturally
-        JarvisBioClock.setSimulatedPreset(BioClockSimulatedPreset.EVENING_8PM, nowMillis = t)
-        val peaks = listOf(
-            "Bhai I cracked it and got the job!!",
-            "Dream come true yaar won first prize!!",
-            "Biggest win of the year promoted!! Best day ever!!"
-        )
-        lateinit var peakState: JarvisAffectiveStateRecord
-        peaks.forEach { msg ->
-            t += 15_000L
-            peakState = AffectiveNeuroEngine.onUserTurnObservedSync(context, msg, nowMillis = t)
-        }
-        assertTrue("Genuine celebration peak should exceed 88 (was ${peakState.valence})", peakState.valence >= 88f)
-
-        // Legacy linear hourly decay function remains intact
-        val baseDecay = JarvisAffectiveStateRecord(
-            valence = 85f,
-            arousal = 70f,
-            hurtScore = 30f,
-            lastInteractionAtMillis = 1_000_000L,
-            lastDecayAtMillis = 1_000_000L,
-            lastHurtIncrementAtMillis = 1_000_000L
-        )
-        val after2Hours = AffectiveNeuroEngine.applyHomeostasisDecayPure(baseDecay, nowMillis = 1_000_000L + 2L * 3_600_000L)
-        assertEquals(79f, after2Hours.valence, 0.05f)
-        assertEquals(60f, after2Hours.arousal, 0.05f)
-        assertEquals(6f, after2Hours.hurtScore, 0.05f)
     }
 
     @Test
@@ -271,7 +196,7 @@ class JarvisV7HyperHumanVoiceAuditTest {
 
     @Test
     fun gate9_contextBudgetOrchestrator_enforces100TokenCap_suppressesOptionalUnderVeto_andRespectsIsModelSpeaking() {
-        val happyArc = EmotionalArcDirector.planTurnArc(
+        val happyArc = AffectiveSignalHelpers.planBaselineTurnArc(
             userText = "Yaar weekend pe cricket khelne chale kya mast maza aayega",
             affectiveState = JarvisAffectiveStateRecord(valence = 72f, arousal = 64f, attachment = 65f)
         )
@@ -498,9 +423,9 @@ class JarvisV7HyperHumanVoiceAuditTest {
     fun gate11_extremeLayer1EmotionalArcAndTurn1SadnessLock_plusLayer2MicroMacroStillnessAndHurtInertia() {
         // 1. Beat granularity (2, 3, 4 beats) + [-1.0, +1.0] bounds + <= 0.45 delta clamp
         val baseRecord = JarvisAffectiveStateRecord(valence = 62f, arousal = 50f, attachment = 60f)
-        val shortArc = EmotionalArcDirector.planTurnArc("Hey kya scene hai", baseRecord)
-        val mediumArc = EmotionalArcDirector.planTurnArc("Yaar aaj kaam bohot smooth tha aur mood ekdum sahi lag raha hai", baseRecord)
-        val longArc = EmotionalArcDirector.planTurnArc(
+        val shortArc = AffectiveSignalHelpers.planBaselineTurnArc("Hey kya scene hai", baseRecord)
+        val mediumArc = AffectiveSignalHelpers.planBaselineTurnArc("Yaar aaj kaam bohot smooth tha aur mood ekdum sahi lag raha hai", baseRecord)
+        val longArc = AffectiveSignalHelpers.planBaselineTurnArc(
             "Bhai aaj subah se coding kar raha hoon phir coffee pee ke walk pe gaya aur ab lag raha hai poora feature end to end ready ho gaya",
             baseRecord
         )
@@ -508,7 +433,7 @@ class JarvisV7HyperHumanVoiceAuditTest {
         assertEquals(3, mediumArc.beatCount)
         assertEquals(4, longArc.beatCount)
         listOf(shortArc, mediumArc, longArc).forEach { plan ->
-            assertTrue(plan.maxIntraTurnStepDelta <= EmotionalArcDirector.MAX_DELTA_PER_BEAT + 0.001f)
+            assertTrue(plan.maxIntraTurnStepDelta <= AffectiveSignalHelpers.MAX_DELTA_PER_BEAT + 0.001f)
             plan.beats.forEach { b ->
                 assertTrue(b.valence in -1.0f..1.0f)
                 assertTrue(b.arousal in -1.0f..1.0f)
@@ -523,7 +448,7 @@ class JarvisV7HyperHumanVoiceAuditTest {
             "Aj mon kharap, khub eka lagche"
         )
         sadnessInputs.forEach { input ->
-            val sadArc = EmotionalArcDirector.planTurnArc(input, baseRecord)
+            val sadArc = AffectiveSignalHelpers.planBaselineTurnArc(input, baseRecord)
             assertTrue("Expected SADNESS_EMPATHY_LOCK for '$input'", sadArc.sadnessEmpathyLock)
             assertFalse("Toxic silver lining must be blocked", sadArc.allowSilverLining)
             assertEquals(0.0f, sadArc.witGainCeiling, 0.0001f)
@@ -562,29 +487,12 @@ class JarvisV7HyperHumanVoiceAuditTest {
         )
         assertEquals(StillnessGear.NATURAL_FLOW, naturalMatrix.stillnessGear)
         assertTrue(naturalMatrix.pauseTargetMs in 480..900)
-
-        // 4. Rare expressive throttling (earned peak fires once, then cools down)
-        EmotionalArcDirector.clearForTesting()
-        val firstPeak = EmotionalArcDirector.planTurnArc("Bhai finally cracked the dream job!!", baseRecord)
-        val secondPeakTooSoon = EmotionalArcDirector.planTurnArc("No way won first prize too!!", baseRecord)
-        assertTrue(firstPeak.rareExpressiveUsed.isNotBlank())
-        assertEquals("", secondPeakTooSoon.rareExpressiveUsed)
-
-        // 5. Dignified Hurt inertia over neutral turns + warm repair acceleration
-        var t = 1_760_030_000_000L
-        val hurtState = AffectiveNeuroEngine.onUserTurnObservedSync(context, "chup bakwaas mat kar", nowMillis = t)
-        assertTrue(hurtState.hurtScore >= 25f)
-        val neutralCheck = AffectiveNeuroEngine.onUserTurnObservedSync(context, "acha sun ek kaam tha", nowMillis = t + 10_000L)
-        assertTrue("Hurt should linger gently across early neutral turns (${neutralCheck.hurtScore})", neutralCheck.hurtScore > 15f)
-        val repaired = AffectiveNeuroEngine.onUserTurnObservedSync(context, "arey yaar sorry my bad didn't mean it", nowMillis = t + 20_000L)
-        assertEquals(0f, repaired.hurtScore, 0.01f)
-        assertEquals(EmotionalMomentumState.MOOD_RECOVERY_ARC, repaired.momentumState)
     }
 
     @Test
     fun gate12_extremeLayer3ProsodySculptor_completeWitGainZeroSafetyOverride_andSingleAffectiveDowngrade() {
         val calmState = JarvisAffectiveStateRecord(valence = 70f, arousal = 62f, attachment = 72f, hurtScore = 0f)
-        val happyArc = EmotionalArcDirector.planTurnArc("Bro let's joke around after finishing the sprint", calmState)
+        val happyArc = AffectiveSignalHelpers.planBaselineTurnArc("Bro let's joke around after finishing the sprint", calmState)
         val calmBond = CompanionBondStateRecord(bondScore = 220, roastTolerance = 75)
         val happyMatrix = MicroMacroAffectMatrix.evaluate(happyArc, calmState, calmBond)
 
@@ -602,7 +510,7 @@ class JarvisV7HyperHumanVoiceAuditTest {
         assertEquals(BackchannelBlendMode.MIX_SNAP_AND_HMM, safeStoryPlan.backchannelMode)
 
         // Complete witGain = 0.0f veto across ALL 4 required safety conditions
-        val sadArc = EmotionalArcDirector.planTurnArc("I feel so sad today", calmState)
+        val sadArc = AffectiveSignalHelpers.planBaselineTurnArc("I feel so sad today", calmState)
         val sadPlan = ProsodySculptor.sculpt(
             arcPlan = sadArc,
             matrixDecision = MicroMacroAffectMatrix.evaluate(sadArc, calmState, calmBond),
@@ -681,189 +589,6 @@ class JarvisV7HyperHumanVoiceAuditTest {
     // =========================================================================
 
     @Test
-    fun gate13_layer4InnerWorld_quotaSafeSearchGrounding_sqliteV21_andWorkManagerSafety(): Unit = runBlocking {
-        val db = JarvisAutonomousDatabase.getInstance(context)
-        assertEquals(23, JarvisAutonomousDatabase.DB_VERSION)
-
-        // Read-only SQLite guard must not crash on readOnly handles (Lock 6)
-        val roPath = context.getDatabasePath(JarvisAutonomousDatabase.DB_NAME).absolutePath
-        SQLiteDatabase.openDatabase(roPath, null, SQLiteDatabase.OPEN_READONLY).use { roDb ->
-            assertTrue(roDb.isReadOnly)
-            db.ensureSupplementalPhase3SchemaLocked(roDb)
-        }
-
-        val t0 = 1_760_100_000_000L
-        InnerWorldEngine.clockOverrideForTesting = Clock.fixed(Instant.ofEpochMilli(t0), ZoneId.systemDefault())
-
-        // Verify Search Grounding JSON contract (Lock 2)
-        val searchPayload = InnerWorldEngine.buildSearchDiscoveryPayload("Kotlin Compose Canvas", t0)
-        val toolsArr = searchPayload.getJSONArray("tools")
-        assertTrue(toolsArr.getJSONObject(0).has("googleSearch"))
-        assertFalse(searchPayload.optJSONObject("generationConfig")?.has("responseMimeType") ?: false)
-
-        // Privacy scrubbing: ONLY sensitive seeds -> 0 API calls made
-        val apiCallCount = AtomicInteger(0)
-        val timelineRepo = UnifiedTimelineRepository.getInstance(context)
-        timelineRepo.upsertOpenCommitment(
-            OpenCommitmentRecord(
-                id = "c_sensitive",
-                summary = "HDFC netbanking password otp 441299 urgent",
-                createdAtMs = t0
-            )
-        )
-        val sensitiveOnlySkip = InnerWorldEngine.runCognitiveCycle(
-            context = context,
-            nowMillis = t0,
-            isOnlineOverride = true,
-            apiKeyOverride = "AIzaSyTestDummyKey123456789012345678901",
-            reflectionGenerator = {
-                apiCallCount.incrementAndGet()
-                "Should never invoke"
-            },
-            searchClientOverride = { _, _ ->
-                apiCallCount.incrementAndGet()
-                null
-            }
-        )
-        assertEquals(0, apiCallCount.get())
-        assertFalse(sensitiveOnlySkip.executed)
-
-        // Add safe active projects -> run cognitive cycle over MockWebServer via GeminiModelResolver
-        JarvisFreshStartWiper.executeCompleteFreshStartWipe(context, nowMs = t0)
-        InnerWorldEngine.clockOverrideForTesting = Clock.fixed(Instant.ofEpochMilli(t0), ZoneId.systemDefault())
-        timelineRepo.upsertOpenCommitment(
-            OpenCommitmentRecord(
-                id = "c_safe_1",
-                summary = "Android Compose Canvas animation sprint",
-                createdAtMs = t0
-            )
-        )
-        db.upsertPendingFollowUp(
-            senderName = "Work",
-            appPackage = "com.work.chat",
-            appLabel = "WorkChat",
-            commitment = ExtractedCommitment(
-                summary = "Jetpack WorkManager optimization benchmark",
-                triggerAtMillis = t0 + 3600_000L
-            ),
-            createdAtMs = t0,
-            id = "fu_safe_2",
-            sourceMessageId = "src_2"
-        )
-
-        val server = MockWebServer()
-        val modelsJson = """{"models":[{"name":"models/gemini-2.5-flash","supportedGenerationMethods":["generateContent"]}]}"""
-        val reflectionJson = """{"candidates":[{"content":{"parts":[{"text":"Been thinking about that Canvas sprint and background task tuning — seems close to clicking."}]}}]}"""
-        val discoveryJson = """{"candidates":[{"content":{"parts":[{"text":"Android announced a new Compose performance trace update today helpful for animation sprints."}]},"groundingMetadata":{"groundingChunks":[{"web":{"uri":"https://developer.android.com/compose","title":"Android Compose"}}]}}]}"""
-
-        server.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest): MockResponse {
-                val path = request.path.orEmpty()
-                return when {
-                    path.contains("/models?") -> MockResponse().setResponseCode(200).setBody(modelsJson)
-                    path.contains(":generateContent") -> {
-                        val body = request.body.readUtf8()
-                        if (body.contains("googleSearch")) {
-                            MockResponse().setResponseCode(200).setBody(discoveryJson)
-                        } else {
-                            MockResponse().setResponseCode(200).setBody(reflectionJson)
-                        }
-                    }
-                    else -> MockResponse().setResponseCode(200).setBody("{}")
-                }
-            }
-        }
-        server.start()
-        try {
-            val baseUrl = server.url("").toString()
-            GeminiModelResolver.baseUrlOverrideForTesting = baseUrl
-            InnerWorldEngine.generateContentBaseUrlOverrideForTesting = baseUrl
-            val testKey = "AIzaSyMockServerTestKey12345678901234567"
-
-            val res1 = InnerWorldEngine.runCognitiveCycle(
-                context = context,
-                nowMillis = t0,
-                isOnlineOverride = true,
-                apiKeyOverride = testKey
-            )
-            assertTrue(res1.executed)
-            assertTrue(res1.workerShouldSucceed)
-            assertTrue(res1.reflectionsCreated >= 1)
-            assertTrue(res1.discoveriesCreated >= 1)
-            assertEquals(2, InnerWorldEngine.getSearchQueriesUsedToday(context, t0))
-
-            // Encrypted persistence check (raw sqlite cipher columns != plaintext)
-            val savedReflects = db.getEligibleInnerWorldReflections(t0, limit = 10, includeSurfaced = true)
-            val savedDisc = db.getEligibleInnerWorldDiscoveries(t0, limit = 10, includeSurfaced = true)
-            assertTrue(savedReflects.isNotEmpty())
-            assertTrue(savedDisc.isNotEmpty())
-            assertTrue(savedDisc.first().sourceUrl.startsWith("https://"))
-            db.readableDatabase.rawQuery(
-                "SELECT reflection_enc FROM ${JarvisAutonomousDatabase.TABLE_INNER_WORLD_REFLECTIONS} LIMIT 1",
-                null
-            ).use { c ->
-                assertTrue(c.moveToFirst())
-                assertFalse(c.getString(0).contains("Canvas"))
-            }
-
-            // Enforce hard <= 4 daily search query cap across multiple cycles
-            for (extra in 1..4) {
-                InnerWorldEngine.runCognitiveCycle(
-                    context = context,
-                    nowMillis = t0 + extra * 1_000L,
-                    isOnlineOverride = true,
-                    apiKeyOverride = testKey,
-                    reflectionGenerator = { "Second thought $extra on your side quests." },
-                    searchClientOverride = { topic, _ ->
-                        InnerWorldDiscoveryRecord(
-                            id = "cap_$extra",
-                            topic = topic,
-                            summary = "Fresh note on $topic milestone $extra.",
-                            createdAtMs = t0 + extra * 1_000L
-                        )
-                    }
-                )
-            }
-            assertTrue(
-                "Daily search quota must never exceed 4 (got ${InnerWorldEngine.getSearchQueriesUsedToday(context, t0)})",
-                InnerWorldEngine.getSearchQueriesUsedToday(context, t0) <= InnerWorldEngine.MAX_DAILY_SEARCH_QUERIES
-            )
-
-            // Verify atomic single-surfacing + 24h TTL expiry + AntiRepetitionLedger recording
-            val firstSurface = InnerWorldEngine.consumeSingleOrganicSurfacing(context, nowMillis = t0 + 10_000L)
-            assertNotNull(firstSurface)
-            // After 25h all 24h-TTL records expire cleanly
-            assertNull(InnerWorldEngine.consumeSingleOrganicSurfacing(context, nowMillis = t0 + 25L * 3600_000L))
-
-            // Verify 429 / 403 returns graceful Result.success() (never infinite retry loop)
-            val retryServer = MockWebServer()
-            retryServer.enqueue(MockResponse().setResponseCode(429).setBody("""{"error":{"code":429}}"""))
-            retryServer.start()
-            try {
-                InnerWorldEngine.generateContentBaseUrlOverrideForTesting = retryServer.url("").toString()
-                val res429 = InnerWorldEngine.runCognitiveCycle(
-                    context = context,
-                    nowMillis = t0 + 86_400_000L,
-                    isOnlineOverride = true,
-                    apiKeyOverride = testKey
-                )
-                assertTrue(res429.workerShouldSucceed)
-                assertEquals("quota_or_auth_graceful_skip", res429.skippedReason)
-            } finally {
-                retryServer.shutdown()
-            }
-        } finally {
-            server.shutdown()
-        }
-
-        // Day-0 fresh wipe clears v21 InnerWorld tables & prefs completely
-        val wipe = JarvisFreshStartWiper.executeCompleteFreshStartWipe(context, nowMs = t0 + 2_000L)
-        assertTrue(wipe.success)
-        assertEquals(0, db.countInnerWorldReflections(includeSurfaced = true))
-        assertEquals(0, db.countInnerWorldDiscoveries(includeSurfaced = true))
-    }
-
-    @Test
     fun gate14_layer4Contiguous7TierAbsenceGradient_andShielded10sAutoMicHandoff() {
         val tBase = 1_760_200_000_000L
 
@@ -908,8 +633,6 @@ class JarvisV7HyperHumanVoiceAuditTest {
             assertFalse(AbsenceAwarenessEngine.containsBannedAbsenceCliche(assess.suggestedLine))
             assertFalse(ZeroCreepinessSanitizer.containsForbiddenTelemetryLeak(assess.openerDirective))
         }
-        // Consumed discovery cannot surface a second time
-        assertNull(InnerWorldEngine.consumeSingleOrganicSurfacing(context, nowMillis = tBase + 10_000L))
 
         // Shielded 10s Auto-Mic rules (Decision #2 + Lock 4): blocks all 6 forbidden states cleanly
         val urgentCandidate = ConsumedInnerWorldSurface(
@@ -1260,7 +983,7 @@ class JarvisV7HyperHumanVoiceAuditTest {
 
         // Competing Wave 3 + Wave 4 candidates stay strictly <= 100 tokens inside ContextBudgetOrchestrator
         val rec = JarvisAffectiveStateRecord(valence = 68f, arousal = 56f, attachment = 72f)
-        val arc = EmotionalArcDirector.planTurnArc("Let's check progress after that sprint", rec)
+        val arc = AffectiveSignalHelpers.planBaselineTurnArc("Let's check progress after that sprint", rec)
         val mat = MicroMacroAffectMatrix.evaluate(arc, rec, CompanionBondStateRecord(bondScore = 160))
         val pro = ProsodySculptor.sculpt(
             arcPlan = arc,
@@ -1673,7 +1396,7 @@ class JarvisV7HyperHumanVoiceAuditTest {
         assertFalse("Concurrent active > 3 cap must block 4th proposal", cappedProp.accepted)
         assertEquals("max_active_bets_reached", cappedProp.rejectedReason)
 
-        // 4. Due bet surfacing via InnerWorldEngine seeds + Layer6TurnArbitrator + ContextBudgetOrchestrator (<=100 tokens)
+        // 4. Due bet surfacing via Layer6TurnArbitrator + ContextBudgetOrchestrator (<=100 tokens)
         //    and complete suppression under stress / hurt / sadness / Wingman Shield
         val dueAtMs = t0 + 29L * 3600_000L
         assertNull(
@@ -1691,12 +1414,6 @@ class JarvisV7HyperHumanVoiceAuditTest {
         assertNull(
             "Due bet cue MUST be suppressed under SADNESS_EMPATHY_LOCK",
             FriendlyBetsEngine.collectDueBetCallback(db, nowMs = dueAtMs, sadnessLockActive = true, markSurfacedInSession = false)
-        )
-
-        val seeds = InnerWorldEngine.collectNonSensitiveMemorySeeds(context, db, dueAtMs)
-        assertTrue(
-            "InnerWorldEngine seeds should include safe FRIENDLY_BET seed",
-            seeds.any { it.first == "FRIENDLY_BET" && it.second.contains("night coding sprint", ignoreCase = true) }
         )
 
         val arb = Layer6TurnArbitrator.arbitrateCasualTurn(
@@ -1719,7 +1436,7 @@ class JarvisV7HyperHumanVoiceAuditTest {
 
         val betCandidates = Layer6TurnArbitrator.buildWave5ContextCandidates(arb)
         val aff = JarvisAffectiveStateRecord(valence = 70f, arousal = 56f, attachment = 70f)
-        val arc = EmotionalArcDirector.planTurnArc("hey bro aaj ka kya scene hai", aff)
+        val arc = AffectiveSignalHelpers.planBaselineTurnArc("hey bro aaj ka kya scene hai", aff)
         val mat = MicroMacroAffectMatrix.evaluate(arc, aff, CompanionBondStateRecord(bondScore = 160))
         val pro = ProsodySculptor.sculpt(arc, mat, aff, acousticStress = 0.2f, wingmanShieldActive = false)
         val orchestrated = ContextBudgetOrchestrator.composeLiveWhisper(

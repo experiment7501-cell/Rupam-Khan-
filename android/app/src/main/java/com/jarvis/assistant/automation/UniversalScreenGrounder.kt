@@ -166,7 +166,11 @@ object UniversalScreenGrounder {
         val w = metrics?.widthPixels?.takeIf { it > 0 } ?: widthPx
         val h = metrics?.heightPixels?.takeIf { it > 0 } ?: heightPx
         val root = try {
-            service.rootInActiveWindow
+            service.rootInActiveWindow ?: run {
+                service.windows
+                    ?.sortedByDescending { win -> if (win.isActive || win.isFocused) 1 else 0 }
+                    ?.firstNotNullOfOrNull { win -> win.root }
+            }
         } catch (_: Exception) {
             null
         }

@@ -446,6 +446,38 @@ class DefaultStepExecutor:
                 data=ys,
             )
 
+        # 5b2. Live BrowserTurboEngine fast-path (per-step epoch + focus guard)
+        if action_lower == "sky_browser_turbo":
+            bt = getattr(self, "browser_turbo", None) or getattr(self.exec_ctx, "browser_turbo", None)
+            if bt is None:
+                return StepOutcome(ok=False, error="BROWSER_TURBO_UNAVAILABLE", verified=False)
+            bt_action = str(args.get("action") or "navigate").strip().lower()
+            try:
+                if bt_action == "navigate":
+                    br = bt.execute_batched_navigate(
+                        str(args.get("url") or args.get("query") or ""),
+                        new_tab=bool(args.get("new_tab", True)),
+                        search_engine=str(args.get("search_engine") or "google"),
+                    )
+                elif bt_action == "find":
+                    br = bt.execute_find_in_page(str(args.get("query") or ""))
+                elif bt_action == "click":
+                    br = bt.click_semantic_element(
+                        str(args.get("label") or ""),
+                        confirmed=bool(args.get("confirmed", False)),
+                    )
+                else:
+                    br = bt.execute_tab_shortcut(bt_action)
+                return StepOutcome(
+                    ok=bool(br.ok),
+                    message=str(br.message or ""),
+                    error=str(br.error or ""),
+                    verified=bool(br.ok),
+                    data=dict(br.data or {}),
+                )
+            except Exception as exc:
+                return StepOutcome(ok=False, error=str(exc), verified=False)
+
         # 5c. Wave 4.5 Skydive-class Windows Shortcut Turbo & Mouse/Keyboard Actions
         if action_lower in ("sky_execute_shortcut", "sky_mouse_keyboard_act", "sky_resume_yielded_chain"):
             if self.shortcut_turbo is None:

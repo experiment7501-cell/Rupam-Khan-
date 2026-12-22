@@ -13,7 +13,6 @@ import com.jarvis.assistant.hyperawareness.CuriosityEngine
 import com.jarvis.assistant.hyperawareness.JarvisFreshStartWiper
 import com.jarvis.assistant.hyperawareness.LanguageSoulEngine
 import com.jarvis.assistant.hyperawareness.LivingVaultsSoulBridge
-import com.jarvis.assistant.hyperawareness.ReactiveTimeMoodEngine
 import com.jarvis.assistant.memory.TimelineEventRecord
 import com.jarvis.assistant.memory.UnifiedTimelineRepository
 import com.jarvis.assistant.pcautomation.PcDaemonBundleExporter
@@ -368,16 +367,6 @@ class JarvisV6SovereignAuditTest {
         AntiRepetitionLedger.recordOpener("Arre kya scene hai bhai", context)
         assertTrue(AntiRepetitionLedger.isOpenerRepeated("Arre kya scene hai bhai"))
         assertFalse(AntiRepetitionLedger.isOpenerRepeated("Subah se coding chal rahi hai kya?"))
-
-        val lateNight = ZonedDateTime.of(2026, 6, 15, 23, 40, 0, 0, ZoneId.of("Asia/Kolkata"))
-            .toInstant().toEpochMilli()
-        val presence = ReactiveTimeMoodEngine.computePresence(
-            nowMs = lateNight,
-            zoneId = ZoneId.of("Asia/Kolkata"),
-            userName = "Rupam",
-            register = AssistantLanguage.HINGLISH
-        )
-        assertTrue(presence.headline.contains("Late night", ignoreCase = true))
 
         val repo = UnifiedTimelineRepository.getInstance(context)
         repo.appendEvent(TimelineEventRecord(surface = "CHAT", role = "user", content = "Pre-wipe memory test"))

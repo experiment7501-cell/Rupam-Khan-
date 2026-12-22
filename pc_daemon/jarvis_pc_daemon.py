@@ -857,6 +857,7 @@ class JarvisPcDaemonServer:
             abort_token=self.abort_token,
         )
         self.floating_overlay.set_undo_action_callback(self._execute_unified_undo_sync)
+        self.floating_overlay.set_abort_epoch_callback(self._on_pill_stop_abort_epoch)
         self.approval_coordinator.set_phone_callbacks(
             push_cb=self._on_approval_request_phone_push_sync,
             has_tunnel_fn=lambda: bool(self._push_clients),
@@ -899,7 +900,7 @@ class JarvisPcDaemonServer:
             continuity_engine=self.continuity_engine,
             abort_token=self.abort_token,
             default_executor=self.default_step_executor,
-            hud_update_cb=lambda msg, st: self.floating_overlay.update_hud(msg, status=st),
+            hud_update_cb=self._on_chainer_hud_update,
             shortcut_turbo=self.shortcut_turbo,
             spotlight_cb=lambda sp: self.floating_overlay.show_visual_spotlight(
                 rect=sp["rect"],
@@ -1021,7 +1022,10 @@ class JarvisPcDaemonServer:
             vision_streamer=self.live_vision_streamer,
             continuity_engine=self.continuity_engine,
             tool_router_fn=self._route_pc_live_voice_tool,
-            hud_status_fn=lambda msg: self.floating_overlay.update_hud(msg, status="live_voice"),
+            hud_status_fn=lambda msg: (
+                self.floating_overlay.update_hud(msg, status="live_voice") if msg else None
+            ),
+            on_state_change_fn=self._on_pc_live_voice_state_change,
         )
         self.live_vision_streamer.set_send_frame_callback(
             lambda data, mime: self.pc_live_voice.enqueue_video_frame(data, mime_type=mime)
@@ -1359,6 +1363,124 @@ class JarvisPcDaemonServer:
                 capability=str(clean_args.get("capability") or ""),
                 args=clean_args.get("args") if isinstance(clean_args.get("args"), dict) else {},
             )
+        # Sky-Mode Live Voice RPC Parity (no silent fallthrough to dispatch_capability)
+        if clean_tool == "sky_uia_inspect":
+            target_hwnd = clean_args.get("hwnd")
+            url = str(clean_args.get("url") or "")
+            raw_logical = bool(clean_args.get("rawIsLogical", clean_args.get("raw_is_logical", False)))
+            try:
+                snap = self.uia_engine.inspect_window(
+                    int(target_hwnd) if target_hwnd is not None else None,
+                    url,
+                    raw_logical,
+                )
+                out = snap.to_dict()
+                out["tool"] = clean_tool
+                return out
+            except Exception as exc:
+                return {"ok": False, "tool": clean_tool, "error": str(exc)}
+        if clean_tool == "sky_uia_act":
+            try:
+                target_hwnd = clean_args.get("hwnd")
+                raw_node_id = clean_args.get("nodeId", clean_args.get("node_id"))
+                query = str(clean_args.get("name") or clean_args.get("query") or "").strip().lower()
+                action_name = str(clean_args.get("action") or clean_args.get("desired_action") or "invoke").strip()
+                value_arg = clean_args.get("value")
+                scroll_amt = int(clean_args.get("scroll_amount", clean_args.get("scrollAmount", 0)) or 0)
+                snap = self.uia_engine.inspect_window(
+                    int(target_hwnd) if target_hwnd is not None else None,
+                    str(clean_args.get("url") or ""),
+                    bool(clean_args.get("rawIsLogical", False)),
+                )
+                if not snap.ok:
+                    out = snap.to_dict()
+                    out["tool"] = clean_tool
+                    return out
+                matched_node = None
+                if raw_node_id is not None:
+                    nid = int(raw_node_id)
+                    matched_node = next((n for n in snap.nodes if int(n.node_id) == nid), None)
+                if matched_node is None and query:
+                    matched_node = next((n for n in snap.nodes if query in (n.name or "").lower()), None)
+                if matched_node is None:
+                    return {"ok": False, "tool": clean_tool, "error": "UIA_NODE_NOT_FOUND"}
+                act_res = self.uia_engine.execute_semantic_action(
+                    target_hwnd=int(snap.hwnd),
+                    node=matched_node,
+                    desired_action=action_name,
+                    value=str(value_arg) if value_arg is not None else None,
+                    scroll_amount=scroll_amt,
+                )
+                return {
+                    "ok": bool(act_res.ok),
+                    "tool": clean_tool,
+                    "patternUsed": act_res.pattern_used,
+                    "fallbackNeeded": bool(act_res.fallback_needed),
+                    "privacyBlocked": bool(act_res.privacy_blocked),
+                    "elevatedBlocked": bool(act_res.elevated_blocked),
+                    "error": act_res.error,
+                    "message": act_res.message,
+                    "data": act_res.data,
+                }
+            except Exception as exc:
+                return {"ok": False, "tool": clean_tool, "error": str(exc)}
+        if clean_tool == "sky_visual_spotlight":
+            rect = clean_args.get("rect") if isinstance(clean_args.get("rect"), dict) else {"left": 100, "top": 100, "right": 260, "bottom": 160}
+            spot = self.floating_overlay.show_visual_spotlight(
+                rect=rect,
+                label=str(clean_args.get("label") or clean_args.get("target_query") or ""),
+                arrow_dir=str(clean_args.get("arrow_dir") or "down"),
+                ttl_ms=int(clean_args.get("ttl_ms") or 6000),
+                spotlight_id=str(clean_args.get("spotlight_id") or ""),
+                dpi_scale=float(clean_args.get("dpi_scale") or 1.0),
+                mode=str(clean_args.get("mode") or "auto_act"),
+                task_epoch=int(clean_args.get("task_epoch") or clean_args.get("taskEpoch") or 0),
+                coords_are_physical=bool(clean_args.get("coords_are_physical", clean_args.get("coordsArePhysical", False))),
+            )
+            return {"ok": True, "tool": clean_tool, "spotlight": spot}
+        if clean_tool in ("sky_execute_chain", "sky_cross_app_chain"):
+            self.abort_token.reset()
+            api_key = str(clean_args.get("apiKey") or self.secure_key_vault.get_api_key() or "")
+            raw_steps = clean_args.get("steps")
+            coro = self.cross_app_chainer.execute_chain(
+                goal=str(clean_args.get("goal") or ""),
+                steps=raw_steps if isinstance(raw_steps, list) else None,
+                initial_ui_context=str(clean_args.get("initialUiContext") or clean_args.get("initial_ui_context") or ""),
+                api_key=api_key,
+                max_allowed_tier=str(clean_args.get("maxAllowedTier") or clean_args.get("max_allowed_tier") or "TIER_C"),
+                chain_id=clean_args.get("chainId") or clean_args.get("chain_id"),
+                approval_timeout_sec=(
+                    float(clean_args["approvalTimeoutSec"]) if clean_args.get("approvalTimeoutSec") is not None else None
+                ),
+            )
+            try:
+                try:
+                    asyncio.get_running_loop()
+                    running_here = True
+                except RuntimeError:
+                    running_here = False
+                if not running_here:
+                    chain_res = asyncio.run(coro)
+                elif self._loop is not None and not self._loop.is_closed():
+                    chain_res = asyncio.run_coroutine_threadsafe(coro, self._loop).result(timeout=12.0)
+                else:
+                    coro.close()
+                    return {"ok": False, "tool": clean_tool, "error": "EVENT_LOOP_UNAVAILABLE"}
+                out = chain_res.to_dict()
+                out["tool"] = clean_tool
+                return out
+            except Exception as exc:
+                return {"ok": False, "tool": clean_tool, "error": str(exc)}
+        if clean_tool == "sky_abort_epoch":
+            new_epoch = int(clean_args.get("task_epoch") or clean_args.get("taskEpoch") or 0)
+            reason = str(clean_args.get("reason") or "LIVE_STEERING_ABORT")
+            self.abort_token.cancel(reason=reason)
+            pivot_snap = self.cross_app_chainer.abort_epoch(new_epoch, reason=reason)
+            self.floating_overlay.clear_visual_spotlight_for_epoch(pivot_snap["taskEpoch"], reason=reason)
+            self.live_vision_streamer.pause_to_idle()
+            if self.pc_live_voice.state == "IDLE":
+                self.floating_overlay.set_pill_state("idle")
+            return {"ok": True, "tool": clean_tool, **pivot_snap}
         # Real Privacy Firewall check before dispatching OS actions
         try:
             blocked, reason = self._check_live_vision_privacy()
@@ -1417,6 +1539,39 @@ class JarvisPcDaemonServer:
         except Exception as exc:
             return {"ok": False, "error": str(exc), "capability": clean_cap}
 
+    def _on_pc_live_voice_state_change(self, next_state: str) -> None:
+        st = str(next_state or "IDLE").strip().upper()
+        if st == "IDLE":
+            self.floating_overlay.set_pill_state("idle")
+        elif st == "FOLLOW_UP_10S":
+            self.floating_overlay.set_pill_state("listening", detail="Listening 10s...")
+        elif st in ("CONTINUOUS_LIVE", "HOLD_PTT_RECORDING"):
+            self.floating_overlay.set_pill_state("listening", detail="Listening...")
+        elif st == "PROCESSING_AND_SPEAKING":
+            self.floating_overlay.set_pill_state("speaking", detail="Speaking...")
+
+    def _on_chainer_hud_update(self, msg: str, status: str) -> None:
+        self.floating_overlay.update_hud(msg, status=status)
+        st = str(status or "").strip().lower()
+        if st in ("idle", "completed", "done", "cancelled", "aborted", "failed"):
+            if self.pc_live_voice.state == "IDLE" and self.floating_overlay.active_visual_spotlight() is None:
+                self.floating_overlay.set_pill_state("idle")
+        elif st in ("running", "working", "planning", "verifying", "healing", "self_healing", "info"):
+            if self.pc_live_voice.state == "IDLE":
+                self.floating_overlay.set_pill_state("working", detail=msg or "Working...")
+
+    def _on_pill_stop_abort_epoch(self, task_epoch: int, reason: str) -> None:
+        rsn = str(reason or "PILL_STOP")
+        self.abort_token.cancel(reason=rsn)
+        try:
+            self.cross_app_chainer.abort_epoch(int(task_epoch or 0), reason=rsn)
+        except Exception:
+            pass
+        self.floating_overlay.clear_visual_spotlight(reason=rsn)
+        self.live_vision_streamer.pause_to_idle()
+        self.pc_live_voice.stop_to_idle(reason=rsn)
+        self.wasapi_duck.restore_immediately()
+
     def _on_hotkey_tap_live_toggle(self) -> None:
         self.voice_arbitrator.claim_pc(reason="hotkey_ctrl_space_tap", explicit_user_action=True)
         self.pc_live_voice.on_hotkey_tap_toggle()
@@ -1433,6 +1588,7 @@ class JarvisPcDaemonServer:
         self.pc_live_voice.stop_to_idle(reason="ESC_DOUBLE_TAP")
         self.wasapi_duck.restore_immediately()
         self.floating_overlay.clear_visual_spotlight()
+        self.floating_overlay.set_pill_state("idle")
 
     def build_daemon_hello(self) -> Dict[str, Any]:
         return {
@@ -2798,7 +2954,12 @@ class JarvisPcDaemonServer:
             }
 
         if method == "sky_voice_endpoint_handoff":
-            applied = self.voice_arbitrator.apply_remote_envelope({**payload, "type": "voice_endpoint_handoff"})
+            norm_env = {**payload, "type": "voice_endpoint_handoff"}
+            if not norm_env.get("owner") and norm_env.get("target_owner"):
+                norm_env["owner"] = norm_env.get("target_owner")
+            if norm_env.get("revision") is None:
+                norm_env["revision"] = int(self.voice_arbitrator.snapshot().get("revision", 0)) + 1
+            applied = self.voice_arbitrator.apply_remote_envelope(norm_env)
             return {
                 "type": "rpc_response",
                 "requestId": req_id,

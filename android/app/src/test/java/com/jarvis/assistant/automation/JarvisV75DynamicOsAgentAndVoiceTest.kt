@@ -19,7 +19,6 @@ import com.jarvis.assistant.hyperawareness.ArbitratorState
 import com.jarvis.assistant.hyperawareness.BioClockSimulatedPreset
 import com.jarvis.assistant.hyperawareness.BondStage
 import com.jarvis.assistant.hyperawareness.CompanionBondStateRecord
-import com.jarvis.assistant.hyperawareness.EmotionalArcDirector
 import com.jarvis.assistant.hyperawareness.JarvisAffectiveStateRecord
 import com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics
 import com.jarvis.assistant.hyperawareness.LiveVoiceAwarenessSnapshot
@@ -103,10 +102,6 @@ class JarvisV75DynamicOsAgentAndVoiceTest {
         )
         assertTrue(soulPrompt.contains("ANTI-PARROT LOCK"))
         assertFalse(soulPrompt.contains("You may optionally place expressive delivery tags"))
-
-        // Internal emotion ingestion feeds EmotionalArcDirector
-        EmotionalArcDirector.ingestInternalEmotionSignal(res.extractedUserEmotion, null)
-        assertEquals("stressed", EmotionalArcDirector.activeInternalEmotionHint())
 
         // New autonomous agent tools registered in AssistantPersonality
         val decls = AssistantPersonality.buildFunctionDeclarations(

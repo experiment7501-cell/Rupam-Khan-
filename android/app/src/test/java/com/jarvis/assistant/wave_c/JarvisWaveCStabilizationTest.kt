@@ -14,7 +14,6 @@ import com.jarvis.assistant.autoreply.MediaShareKind
 import com.jarvis.assistant.autoreply.UserPersonalizationConfig
 import com.jarvis.assistant.data.AssistantLanguage
 import com.jarvis.assistant.hyperawareness.FriendshipChapterRecord
-import com.jarvis.assistant.hyperawareness.FriendshipChaptersEngine
 import com.jarvis.assistant.hyperawareness.UnifiedConversationMemory
 import com.jarvis.assistant.hyperawareness.UnifiedDialogueRole
 import com.jarvis.assistant.hyperawareness.UnifiedDialogueSurface
@@ -252,19 +251,8 @@ class JarvisWaveCStabilizationTest {
         }
         assertEquals(14, db.getPendingEvictedTurnsCount())
 
-        // Rollup with simulated LLM 503 failure -> extractive milestone fallback commits durably
-        val chapter = FriendshipChaptersEngine.rollupEvictedTurnsIfDue(
-            context = context,
-            forceOnSessionClose = false,
-            nowMs = nowMs,
-            summarizer = { throw IllegalStateException("HTTP 503") }
-        )
-        assertNotNull(chapter)
-        assertEquals(0, db.getPendingEvictedTurnsCount())
-        assertTrue(db.getFriendshipChaptersCount() >= 1)
-
         // Add 105 chapters to verify truthful COUNT(*) (not capped at 24) and prompt budget safety
-        for (c in 2..105) {
+        for (c in 1..105) {
             db.upsertFriendshipChapter(
                 FriendshipChapterRecord(
                     chapterNum = c,
@@ -275,18 +263,6 @@ class JarvisWaveCStabilizationTest {
             )
         }
         assertEquals(105, db.getFriendshipChaptersCount())
-
-        val retrieved = FriendshipChaptersEngine.retrieveRelevantChaptersForPrompt(
-            context = context,
-            query = "solar drone battery controller",
-            nowMs = nowMs,
-            maxResults = 4,
-            maxTokens = 280,
-            language = AssistantLanguage.HINGLISH
-        )
-        assertTrue(retrieved.isNotEmpty())
-        val retrievedTokens = retrieved.sumOf { AssistantPersonality.estimateTokens(it) }
-        assertTrue("Retrieved chapters exceeded 280 tokens: $retrievedTokens", retrievedTokens <= 280)
 
         // Enforce 1450-token prompt budget with 100+ chapters -> Human-Realism Core & Emotion/Arc NEVER dropped
         val hugeChapters = (1..120).joinToString("\n") {

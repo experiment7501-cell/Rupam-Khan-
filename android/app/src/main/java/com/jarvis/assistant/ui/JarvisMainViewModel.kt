@@ -554,7 +554,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     private fun hardStopAllAudioAndJobs() {
         audioEngine.interruptPlayback()
         val pivot = com.jarvis.assistant.automation.TaskEpochCoordinator.abortAndPivot(reason = "hard_stop")
-        runCatching { com.jarvis.assistant.JarvisAccessibilityService.dismissVisualSpotlight("hard_stop") }
         if (zeroTouchTunnelSnapshot.value.isConnected) {
             viewModelScope.launch(Dispatchers.IO) {
                 runCatching {
@@ -934,7 +933,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             override fun onBargeInInterrupted() {
                 audioEngine.interruptPlayback()
                 val pivot = com.jarvis.assistant.automation.TaskEpochCoordinator.abortAndPivot(reason = "barge_in")
-                runCatching { com.jarvis.assistant.JarvisAccessibilityService.dismissVisualSpotlightForEpoch(pivot.nextEpoch, "barge_in") }
                 if (zeroTouchTunnelSnapshot.value.isConnected) {
                     viewModelScope.launch(Dispatchers.IO) {
                         runCatching {
@@ -1125,13 +1123,11 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                                 }
                             )
                         }
-                    } else if (Regex(
-                            "(?:\\bshow\\s+me\\b|\\bdikhao\\b|\\bhighlight\\s+karo\\b|\\bkahan\\s+hai\\b)",
-                            RegexOption.IGNORE_CASE
-                        ).containsMatchIn(cleanIncoming)
+                    } else if (zeroTouchTunnelSnapshot.value.isConnected &&
+                        Regex("\\b(?:pc|laptop|computer|desktop)\\b", RegexOption.IGNORE_CASE).containsMatchIn(cleanIncoming) &&
+                        Regex("(?:\\bshow\\s+me\\b|\\bdikhao\\b|\\bhighlight\\s+karo\\b|\\bkahan\\s+hai\\b)", RegexOption.IGNORE_CASE)
+                            .containsMatchIn(cleanIncoming)
                     ) {
-                        val onPc = zeroTouchTunnelSnapshot.value.isConnected &&
-                            Regex("\\b(?:pc|laptop|computer|desktop)\\b", RegexOption.IGNORE_CASE).containsMatchIn(cleanIncoming)
                         val label = cleanIncoming.replace(
                             Regex("(?i)\\b(show\\s+me|dikhao|highlight\\s+karo|kahan\\s+hai|pc|laptop|pe|par|where\\s+is)\\b"),
                             ""
@@ -1150,16 +1146,12 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                             coordsArePhysical = true
                         )
                         viewModelScope.launch(Dispatchers.IO) {
-                            val ok = if (onPc) {
-                                val env = sp.toJson()
-                                    .put("type", "rpc_request")
-                                    .put("method", "sky_visual_spotlight")
-                                com.jarvis.assistant.pcautomation.ZeroTouchPcTunnel.getInstance(appContext).sendPushEnvelope(env)
-                            } else {
-                                com.jarvis.assistant.JarvisAccessibilityService.showVisualSpotlight(sp)
-                            }
+                            val env = sp.toJson()
+                                .put("type", "rpc_request")
+                                .put("method", "sky_visual_spotlight")
+                            val ok = com.jarvis.assistant.pcautomation.ZeroTouchPcTunnel.getInstance(appContext).sendPushEnvelope(env)
                             liveClient.sendSystemStatusUpdate(
-                                if (ok) "[VISUAL_SPOTLIGHT_SHOWN] Highlighting '$label'." else "[VISUAL_SPOTLIGHT_PENDING] Accessibility overlay unavailable."
+                                if (ok) "[VISUAL_SPOTLIGHT_SHOWN] Highlighting '$label' on Windows PC." else "[VISUAL_SPOTLIGHT_PENDING] PC tunnel offline."
                             )
                         }
                     } else if (zeroTouchTunnelSnapshot.value.isConnected &&
@@ -1918,6 +1910,13 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             runCatching {
                 _bondState.value = autonomousDb.getCompanionBondState()
                 _affectiveState.value = autonomousDb.getAffectiveState()
+                val storedKey = settingsStore.current.geminiApiKey
+                if (com.jarvis.assistant.data.JarvisSettings.isValidGeminiApiKeyFormat(storedKey)) {
+                    com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordApiKeyHydrated(
+                        maskedTail = com.jarvis.assistant.voice.GeminiModelResolver.maskApiKeyTail(storedKey),
+                        pcPaired = zeroTouchTunnelSnapshot.value.isConnected
+                    )
+                }
             }
         }
 

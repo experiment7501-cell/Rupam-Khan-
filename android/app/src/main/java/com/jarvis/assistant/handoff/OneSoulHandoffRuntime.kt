@@ -680,8 +680,8 @@ class OneSoulHandoffRuntime private constructor(private val appContext: Context)
                 )
             }
             "sky_visual_spotlight" -> {
-                val payload = com.jarvis.assistant.sky.SkyVisualSpotlightPayload.fromJson(envelope)
-                com.jarvis.assistant.JarvisAccessibilityService.showVisualSpotlight(payload)
+                // Visual spotlight HUD is Windows PC-only; Android automation runs 100% overlay-free.
+                false
             }
             else -> false
         }

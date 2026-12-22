@@ -1230,6 +1230,10 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                     synchronized(pendingBursts) {
                         pendingBursts.containsKey(burst.convKey)
                     }
+                },
+                isNotificationStillActive = {
+                    val active = runCatching { activeNotifications }.getOrNull() ?: return@awaitDelayWithInterventionWatch true
+                    active.any { it.key == burst.latestSbnKey }
                 }
             )
             if (watchResult.aborted) {

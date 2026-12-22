@@ -104,7 +104,20 @@ class GeminiAgentActionPlanner(
         return try {
             val body = withContext(Dispatchers.IO) {
                 httpClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) null else resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        if (resp.code == 429 || resp.code == 404) {
+                            GeminiModelResolver.recordModelFailure(
+                                lane = com.jarvis.assistant.voice.ModelLane.CHAT,
+                                modelId = modelId,
+                                httpOrWsCode = resp.code,
+                                detail = "Agent planner HTTP ${resp.code}",
+                                cooldownMsOverride = if (resp.code == 429) 60_000L else null
+                            )
+                        }
+                        null
+                    } else {
+                        resp.body?.string().orEmpty()
+                    }
                 }
             } ?: return null
             val text = JSONObject(body)
@@ -236,6 +249,15 @@ class AndroidAutonomousAgent(
                 )
             }
             val before = backend.captureSnapshot()
+            if (before.blockReason == "ACCESSIBILITY_OFFLINE") {
+                TaskEpochCoordinator.completeEpoch(effEpoch)
+                return AutonomousAgentOutcome(
+                    ok = false,
+                    status = "BLOCKED",
+                    message = "Accessibility permission is OFF — please turn on JARVIS Accessibility in Settings so I can tap and navigate apps.",
+                    stepsExecuted = step
+                )
+            }
             if (before.privacyBlocked) {
                 return AutonomousAgentOutcome(
                     ok = false,
@@ -264,8 +286,18 @@ class AndroidAutonomousAgent(
 
             val planned = cachedSteps?.getOrNull(step)
                 ?: planner.planNextAction(cleanGoal, before, history, apiKey)
+                ?: findLocalAccessibilityFallbackAction(cleanGoal, before, history)
                 ?: run {
-                    // Fallback: try Vision SoM locate once if planner offline (with local A11y [1],[2] tags)
+                    // Tier 3: Vision SoM fallback ONLY when Accessibility is online & quota is NOT blocked
+                    if (GeminiModelResolver.isChatQuotaBlockedNow(clockMs())) {
+                        TaskEpochCoordinator.completeEpoch(effEpoch)
+                        return AutonomousAgentOutcome(
+                            ok = false,
+                            status = "QUOTA_BLOCKED",
+                            message = "API quota limit hit — wait 1 minute and try again.",
+                            stepsExecuted = step
+                        )
+                    }
                     val vis = visionEngine.locateTargetWithVision(
                         goal = cleanGoal,
                         activePackageName = before.packageName,
@@ -276,10 +308,17 @@ class AndroidAutonomousAgent(
                         PlannedAgentAction("tap_xy", targetText = vis.label, xPct = vis.xPct, yPct = vis.yPct, rationale = "vision_som")
                     } else {
                         TaskEpochCoordinator.completeEpoch(effEpoch)
+                        val honestMsg = when (vis.reason) {
+                            "SCREENSHOT_API_UNAVAILABLE", "SCREENSHOT_FAILED" ->
+                                "Could not inspect screen via Accessibility or screenshot. Check Accessibility permission in Settings."
+                            "MISSING_API_KEY" -> "API key is missing — add your key in Settings to use multi-step planning."
+                            "QUOTA_EXCEEDED_429" -> "API quota limit hit — wait 1 minute and try again."
+                            else -> "Could not verify the next safe step on this screen (${vis.reason})."
+                        }
                         return AutonomousAgentOutcome(
                             ok = false,
                             status = "EXHAUSTED",
-                            message = "Agla safe step abhi verify nahi ho paya.",
+                            message = honestMsg,
                             stepsExecuted = step
                         )
                     }
@@ -399,22 +438,6 @@ class AndroidAutonomousAgent(
                     screen.findByQuery(action.targetText)
                 }
                 if (target != null) {
-                    runCatching {
-                        com.jarvis.assistant.JarvisAccessibilityService.showVisualSpotlight(
-                            com.jarvis.assistant.sky.SkyVisualSpotlightPayload(
-                                spotlightId = "auto_${taskEpoch}_${target.id}",
-                                left = target.left,
-                                top = target.top,
-                                right = target.right,
-                                bottom = target.bottom,
-                                label = target.label.ifBlank { "Tap" }.split(Regex("\\s+")).take(2).joinToString(" "),
-                                ttlMs = 2_200L,
-                                mode = com.jarvis.assistant.sky.SpotlightMode.AUTO_ACT,
-                                taskEpoch = taskEpoch,
-                                coordsArePhysical = true
-                            )
-                        )
-                    }
                     val xPct = (target.centerX.toFloat() / screen.widthPx.coerceAtLeast(1)) * 100f
                     val yPct = (target.centerY.toFloat() / screen.heightPx.coerceAtLeast(1)) * 100f
                     gestureEngine.tapNormalized(xPct, yPct)
@@ -432,6 +455,40 @@ class AndroidAutonomousAgent(
             "home" -> gestureEngine.performHome()
             else -> GestureExecutionResult(false, action.action, "Unsupported action.")
         }
+    }
+
+    /**
+     * Tier 2 zero-API-call Accessibility node matcher executed BEFORE ever escalating to Vision SoM.
+     */
+    internal fun findLocalAccessibilityFallbackAction(
+        goal: String,
+        screen: GroundedScreenSnapshot,
+        history: List<String>
+    ): PlannedAgentAction? {
+        if (screen.elements.isEmpty()) return null
+        val g = goal.trim().lowercase()
+        val tokens = g.split(Regex("[^a-z0-9]+"))
+            .filter { it.length >= 3 && it !in STOP_WORDS }
+        val clickable = screen.elements.filter { it.isClickable && !it.isPassword && it.label.isNotBlank() }
+        val bestHit = clickable.firstOrNull { el ->
+            val lbl = el.label.lowercase()
+            tokens.any { tok -> lbl == tok || (tok.length >= 4 && lbl.contains(tok)) }
+        }
+        if (bestHit != null && history.none { it.startsWith("tap_element:") && it.contains("ok") }) {
+            return PlannedAgentAction(
+                action = "tap_element",
+                targetId = bestHit.id,
+                targetText = bestHit.label,
+                rationale = "tier2_a11y_local"
+            )
+        }
+        if (history.none { it.startsWith("scroll:") } &&
+            screen.elements.any { it.isScrollable } &&
+            Regex("\\b(scroll|find|search|neeche|down|show|dekho)\\b").containsMatchIn(g)
+        ) {
+            return PlannedAgentAction(action = "scroll", direction = "down", rationale = "tier2_a11y_scroll")
+        }
+        return null
     }
 
     companion object {
@@ -452,6 +509,9 @@ class AndroidAutonomousAgent(
         private val DANGEROUS_POPUP_DENY_REGEX = Regex(
             "\\b(?:permission|allow\\s+access|camera|microphone|location|uac|security|bank|upi|otp|payment|checkout|pay\\s+now|buy\\s+now|transfer|delete|remove\\s+permanently|uninstall|confirm|submit|send\\s+money)\\b",
             RegexOption.IGNORE_CASE
+        )
+        private val STOP_WORDS = setOf(
+            "the", "and", "for", "with", "that", "this", "from", "into", "karo", "kar", "par", "mein", "please", "open", "tap", "click", "app"
         )
     }
 }

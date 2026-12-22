@@ -75,7 +75,23 @@ LOGGER = logging.getLogger("jarvis.pc_daemon.sky.overlay")
 WS_EX_TOPMOST = 0x00000008
 WS_EX_TOOLWINDOW = 0x00000080
 WS_EX_NOACTIVATE = 0x08000000
+WS_EX_TRANSPARENT = 0x00000020
+WS_EX_LAYERED = 0x00080000
+MA_NOACTIVATE = 3
+
+# Base non-activating toolwindow style
 SKY_EX_STYLE_MASK = WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW
+# Click-through Mode A/B Spotlight strictly keeps WS_EX_TRANSPARENT
+SPOTLIGHT_EX_STYLE_MASK = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW
+# Top-Center Mini Status Pill omits WS_EX_TRANSPARENT so its X Stop button is clickable without stealing focus
+PILL_EX_STYLE_MASK = WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW
+
+# Active-Only Top-Center Mini Status Pill States
+PILL_STATE_IDLE = "idle"
+PILL_STATE_LISTENING = "listening"
+PILL_STATE_SPEAKING = "speaking"
+PILL_STATE_WORKING = "working"
+PILL_STATE_GUIDE = "guide"
 
 # Warm Terracotta Clay Palette Tokens
 SKY_BAR_BG = "#211A17"
@@ -86,12 +102,100 @@ SKY_BAR_SUBTEXT = "#D8C3B4"
 SKY_BAR_WARN = "#D98A3C"
 SKY_BAR_ABORT = "#B84A39"
 
+PILL_ACCENTS: Dict[str, str] = {
+    PILL_STATE_LISTENING: "#22C55E",
+    PILL_STATE_SPEAKING: "#3B82F6",
+    PILL_STATE_WORKING: SKY_BAR_ACCENT,
+    PILL_STATE_GUIDE: "#14B8A6",
+    PILL_STATE_IDLE: SKY_BAR_SUBTEXT,
+}
+
 DEFAULT_OVERLAY_WIDTH = 460
 DEFAULT_OVERLAY_HEIGHT = 84
+DEFAULT_PILL_WIDTH = 276
+DEFAULT_PILL_HEIGHT = 40
+PILL_STOP_BUTTON_WIDTH = 34
 DEFAULT_MODIFIER_WAIT_SEC = 0.120
 DEFAULT_CLIPBOARD_RETRIES = 5
 DEFAULT_CLIPBOARD_RETRY_BACKOFF_SEC = 0.025
 DEFAULT_CLIPBOARD_SEQ_POLL_SEC = 0.150
+
+
+def normalize_pill_state(state: str) -> str:
+    s = str(state or "").strip().lower()
+    if s in ("listening", "listen", "continuous_live", "hold_ptt_recording", "follow_up_10s", "live_voice"):
+        return PILL_STATE_LISTENING
+    if s in ("speaking", "speak", "processing_and_speaking"):
+        return PILL_STATE_SPEAKING
+    if s in ("guide", "guide_me", "spotlight_guide", "pointer"):
+        return PILL_STATE_GUIDE
+    if s in ("working", "auto_act", "thinking", "acting", "running", "info"):
+        return PILL_STATE_WORKING
+    return PILL_STATE_IDLE
+
+
+def format_pill_label(state: str, detail: str = "") -> str:
+    norm = normalize_pill_state(state)
+    clean_detail = " ".join(str(detail or "").strip().split())
+    if norm == PILL_STATE_IDLE:
+        return ""
+    if norm == PILL_STATE_LISTENING:
+        if clean_detail and len(clean_detail) <= 26 and "listen" in clean_detail.lower():
+            return clean_detail
+        return "Listening..."
+    if norm == PILL_STATE_SPEAKING:
+        return "Speaking..."
+    if norm == PILL_STATE_GUIDE:
+        if clean_detail:
+            trimmed = clean_detail[:26].rstrip()
+            return trimmed if trimmed.lower().startswith("guide:") else f"Guide: {trimmed}"
+        return "Guide: Click highlighted item"
+    # PILL_STATE_WORKING
+    if clean_detail:
+        trimmed = clean_detail[:24].rstrip()
+        if len(clean_detail) > 24:
+            trimmed += "..."
+        return trimmed if trimmed.lower().startswith("working:") else f"Working: {trimmed}"
+    return "Working..."
+
+
+def compute_top_center_pill_bounds(
+    work_area: OverlayWorkArea,
+    dpi_scale: Optional[float] = None,
+    top_margin_dp: int = 10,
+) -> Tuple[int, int, int, int, Tuple[int, int, int, int]]:
+    """
+    Computes Per-Monitor DPI-V2 top-center pill bounds strictly inside the monitor work area.
+    Returns `(x, y, width, height, close_btn_local_rect)`.
+    """
+    scale = float(dpi_scale) if dpi_scale is not None else max(0.5, float(work_area.dpi_x or 96) / 96.0)
+    scale = max(0.75, min(3.0, scale))
+    wr = work_area.work_rect
+    eff_w = min(max(180, int(round(DEFAULT_PILL_WIDTH * scale))), max(180, wr.width - 24))
+    eff_h = min(max(34, int(round(DEFAULT_PILL_HEIGHT * scale))), max(34, wr.height - 24))
+    margin_y = max(6, int(round(top_margin_dp * scale)))
+    x = wr.left + (wr.width - eff_w) // 2
+    y = wr.top + margin_y
+    x = max(wr.left + 8, min(max(wr.left + 8, wr.right - eff_w - 8), x))
+    y = max(wr.top + 4, min(max(wr.top + 4, wr.bottom - eff_h - 4), y))
+    btn_w = max(28, int(round(PILL_STOP_BUTTON_WIDTH * scale)))
+    close_rect_local = (eff_w - btn_w, 0, eff_w, eff_h)
+    return (int(x), int(y), int(eff_w), int(eff_h), close_rect_local)
+
+
+def is_point_in_rect(x: int, y: int, rect: Tuple[int, int, int, int]) -> bool:
+    left, top, right, bottom = rect
+    return left <= int(x) < right and top <= int(y) < bottom
+
+
+def _hex_to_colorref(hex_color: str) -> int:
+    h = str(hex_color or SKY_BAR_BG).strip().lstrip("#")
+    if len(h) != 6:
+        h = "211A17"
+    r = int(h[0:2], 16)
+    g = int(h[2:4], 16)
+    b = int(h[4:6], 16)
+    return (b << 16) | (g << 8) | r
 
 _AI_PREAMBLE_PATTERNS = (
     re.compile(r"^\s*(?:sure!?|certainly!?|of course!?|absolutely!?)\s+", re.IGNORECASE),
@@ -420,6 +524,27 @@ class FloatingSkyOverlay:
         self._last_snapshot: Optional[WindowSnapshot] = None
         self._visible: bool = False
 
+        # Active-Only Top-Center Mini Status Pill & System Tray state
+        self._pill_state: str = PILL_STATE_IDLE
+        self._pill_detail: str = ""
+        self._pill_label: str = ""
+        self._pill_accent: str = PILL_ACCENTS[PILL_STATE_IDLE]
+        self._pill_visible: bool = False
+        self._pill_task_epoch: int = 0
+        self._pill_driven_by_spotlight: bool = False
+        self._pill_bounds: Tuple[int, int, int, int] = (0, 0, DEFAULT_PILL_WIDTH, DEFAULT_PILL_HEIGHT)
+        self._pill_close_rect: Tuple[int, int, int, int] = (
+            DEFAULT_PILL_WIDTH - PILL_STOP_BUTTON_WIDTH,
+            0,
+            DEFAULT_PILL_WIDTH,
+            DEFAULT_PILL_HEIGHT,
+        )
+        self._abort_epoch_cb: Optional[Callable[[int, str], Any]] = None
+        self._tray_icon: _Win32SystemTrayIcon = _Win32SystemTrayIcon(tooltip="JARVIS PC — Ready")
+        self._pill_window: _Win32MiniStatusPillWindow = _Win32MiniStatusPillWindow(
+            on_stop_cb=self.trigger_pill_stop
+        )
+
         # Single unified undo stack & single approval coordinator (injected by daemon in production)
         self.unified_undo_stack: UnifiedUndoStack = undo_stack or UnifiedUndoStack(
             firewall=self.firewall,
@@ -475,7 +600,12 @@ class FloatingSkyOverlay:
     def _on_abort_signal(self, generation: int, reason: str) -> None:
         self.approval_coordinator.cancel_all(reason="CANCELLED", source="esc_abort")
         self.clear_visual_spotlight(reason=reason or "abort")
+        self.set_pill_state(PILL_STATE_IDLE)
         self.hide(reason=reason)
+
+    def set_abort_epoch_callback(self, cb: Optional[Callable[[int, str], Any]]) -> None:
+        with self._lock:
+            self._abort_epoch_cb = cb
 
     def set_undo_action_callback(self, cb: Optional[Callable[..., Dict[str, Any]]]) -> None:
         with self._lock:
@@ -500,9 +630,17 @@ class FloatingSkyOverlay:
         self._cmd_queue.put(("shutdown", {}))
         if thread is not None:
             thread.join(timeout=2.0)
+        # Guaranteed idempotent tray cleanup even if OverlayThread exited abnormally
+        try:
+            self._tray_icon.remove()
+        except Exception:
+            pass
         with self._lock:
             self._thread = None
             self._visible = False
+            self._pill_visible = False
+            self._pill_state = PILL_STATE_IDLE
+            self._pill_label = ""
             self._overlay_thread_id = None
 
     def is_alive(self) -> bool:
@@ -552,6 +690,117 @@ class FloatingSkyOverlay:
     @property
     def approval_timeouts_count(self) -> int:
         return self.approval_coordinator.timeouts_count
+
+    @property
+    def pill_ex_style(self) -> int:
+        return PILL_EX_STYLE_MASK
+
+    @property
+    def spotlight_ex_style(self) -> int:
+        return SPOTLIGHT_EX_STYLE_MASK
+
+    def pill_state(self) -> str:
+        with self._lock:
+            return self._pill_state
+
+    def is_pill_visible(self) -> bool:
+        with self._lock:
+            return self._pill_visible
+
+    def pill_snapshot(self) -> Dict[str, Any]:
+        with self._lock:
+            return {
+                "state": self._pill_state,
+                "visible": self._pill_visible,
+                "label": self._pill_label,
+                "accent": self._pill_accent,
+                "bounds": list(self._pill_bounds),
+                "closeRectLocal": list(self._pill_close_rect),
+                "exStyle": PILL_EX_STYLE_MASK,
+                "clickThrough": False,
+                "noActivate": True,
+                "taskEpoch": self._pill_task_epoch,
+            }
+
+    def tray_status(self) -> Dict[str, Any]:
+        return self._tray_icon.status()
+
+    def set_pill_state(
+        self,
+        state: str,
+        detail: str = "",
+        task_epoch: int = 0,
+        work_area: Optional[OverlayWorkArea] = None,
+        from_spotlight: bool = False,
+    ) -> Dict[str, Any]:
+        norm = normalize_pill_state(state)
+        label = format_pill_label(norm, detail)
+        accent = PILL_ACCENTS.get(norm, SKY_BAR_ACCENT)
+        if norm == PILL_STATE_IDLE:
+            with self._lock:
+                self._pill_state = PILL_STATE_IDLE
+                self._pill_detail = ""
+                self._pill_label = ""
+                self._pill_accent = PILL_ACCENTS[PILL_STATE_IDLE]
+                self._pill_visible = False
+                self._pill_driven_by_spotlight = False
+                self._pill_task_epoch = 0
+                snap = {
+                    "state": PILL_STATE_IDLE,
+                    "visible": False,
+                    "label": "",
+                    "accent": self._pill_accent,
+                    "exStyle": PILL_EX_STYLE_MASK,
+                }
+            self._enqueue("hide_pill", {})
+            self._enqueue("update_tray", {"tooltip": "JARVIS PC — Ready"})
+            return snap
+
+        wa = work_area or self.backend.get_monitor_work_area(self.backend.get_active_hwnd())
+        x, y, w, h, close_rect = compute_top_center_pill_bounds(wa)
+        with self._lock:
+            self._pill_state = norm
+            self._pill_detail = str(detail or "").strip()
+            self._pill_label = label
+            self._pill_accent = accent
+            self._pill_visible = True
+            self._pill_bounds = (x, y, w, h)
+            self._pill_close_rect = close_rect
+            if task_epoch > 0:
+                self._pill_task_epoch = int(task_epoch)
+            self._pill_driven_by_spotlight = bool(from_spotlight)
+            payload = {
+                "state": norm,
+                "visible": True,
+                "label": label,
+                "accent": accent,
+                "bounds": [x, y, w, h],
+                "closeRectLocal": list(close_rect),
+                "exStyle": PILL_EX_STYLE_MASK,
+                "clickThrough": False,
+                "noActivate": True,
+                "taskEpoch": self._pill_task_epoch,
+            }
+        self._enqueue("show_pill", {"payload": payload})
+        self._enqueue("update_tray", {"tooltip": f"JARVIS PC — {label}"})
+        return payload
+
+    def trigger_pill_stop(self, reason: str = "PILL_STOP") -> Dict[str, Any]:
+        """Non-activating X Stop button handler: immediately aborts active epoch and hides pill/spotlight."""
+        with self._lock:
+            epoch = int(self._pill_task_epoch)
+            cb = self._abort_epoch_cb
+        self.clear_visual_spotlight(reason=reason)
+        self.set_pill_state(PILL_STATE_IDLE)
+        self.hide(reason=reason)
+        if cb is not None:
+            try:
+                cb(epoch, reason)
+            except Exception as exc:
+                LOGGER.debug("Pill abort callback failed: %s", exc)
+        else:
+            self.abort_token.cancel(reason=reason)
+        return {"ok": True, "aborted": True, "reason": reason, "taskEpoch": epoch}
 
 
 
@@ -636,6 +885,12 @@ class FloatingSkyOverlay:
         return msg
 
     def hide(self, reason: str = "") -> None:
+        with self._lock:
+            if self._pill_state in (PILL_STATE_WORKING, PILL_STATE_GUIDE):
+                self._pill_state = PILL_STATE_IDLE
+                self._pill_label = ""
+                self._pill_visible = False
+                self._pill_driven_by_spotlight = False
         self._enqueue("hide", {"reason": reason})
 
     def show_visual_spotlight(
@@ -702,6 +957,16 @@ class FloatingSkyOverlay:
             self._spotlight_timer = timer
             timer.start()
         self._enqueue("show_visual_spotlight", {"payload": payload})
+        # Drive active-only Top-Center Mini Status Pill without overwriting active voice states
+        with self._lock:
+            cur_pill = self._pill_state
+        if cur_pill not in (PILL_STATE_LISTENING, PILL_STATE_SPEAKING):
+            self.set_pill_state(
+                PILL_STATE_GUIDE if eff_mode == "guide_me" else PILL_STATE_WORKING,
+                detail="Click highlighted item" if eff_mode == "guide_me" else clean_label,
+                task_epoch=int(task_epoch),
+                from_spotlight=True,
+            )
         return payload
 
     def clear_visual_spotlight(self, reason: str = "manual") -> None:
@@ -714,7 +979,10 @@ class FloatingSkyOverlay:
                     pass
                 self._spotlight_timer = None
             self._active_visual_spotlight = None
+            hide_pill = self._pill_driven_by_spotlight and self._pill_state in (PILL_STATE_GUIDE, PILL_STATE_WORKING)
         self._enqueue("clear_visual_spotlight", {"reason": reason})
+        if hide_pill:
+            self.set_pill_state(PILL_STATE_IDLE)
 
     def clear_visual_spotlight_for_epoch(self, aborted_epoch: int, reason: str = "abort_epoch") -> bool:
         with self._lock:
@@ -832,9 +1100,13 @@ class FloatingSkyOverlay:
 
 
         spotlight_win = _Win32LayeredSpotlightWindow()
+        pill_win = self._pill_window
+        tray_icon = self._tray_icon
         try:
+            tray_icon.ensure_added()
             while True:
                 spotlight_win.pump_messages()
+                pill_win.pump_messages()
                 try:
                     cmd, data = self._cmd_queue.get(timeout=0.05)
                 except queue.Empty:
@@ -848,6 +1120,8 @@ class FloatingSkyOverlay:
 
                 if cmd == "shutdown":
                     spotlight_win.destroy()
+                    pill_win.destroy()
+                    tray_icon.remove()
                     self.backend.hide_hud()
                     break
 
@@ -894,10 +1168,17 @@ class FloatingSkyOverlay:
                             tk_label.configure(text=str(merged.get("message") or ""))
                         except Exception:
                             pass
+                elif cmd == "show_pill":
+                    pill_payload = dict(data.get("payload") or {})
+                    pill_win.show(pill_payload)
+                elif cmd == "hide_pill":
+                    pill_win.hide()
+                elif cmd == "update_tray":
+                    tray_icon.update_tooltip(str(data.get("tooltip") or "JARVIS PC — Ready"))
                 elif cmd == "show_visual_spotlight":
                     sp_payload = dict(data.get("payload") or {})
                     sp_rect = dict(sp_payload.get("rect") or {})
-                    ex_style = int(sp_payload.get("ex_style") or (0x00000020 | 0x00080000 | SKY_EX_STYLE_MASK))
+                    ex_style = int(sp_payload.get("ex_style") or SPOTLIGHT_EX_STYLE_MASK)
                     spotlight_win.show(sp_payload)
                     self.backend.render_hud(
                         {"type": "visual_spotlight", **sp_payload},
@@ -915,6 +1196,8 @@ class FloatingSkyOverlay:
                         self._active_spotlight_rendered = None
                 elif cmd == "hide":
                     spotlight_win.hide()
+                    if self._pill_state == PILL_STATE_IDLE:
+                        pill_win.hide()
                     self.backend.hide_hud()
                     if tk_root is not None:
                         try:
@@ -926,6 +1209,14 @@ class FloatingSkyOverlay:
         finally:
             try:
                 spotlight_win.destroy()
+            except Exception:
+                pass
+            try:
+                pill_win.destroy()
+            except Exception:
+                pass
+            try:
+                tray_icon.remove()
             except Exception:
                 pass
             if tk_root is not None:
@@ -1071,6 +1362,388 @@ class _Win32LayeredSpotlightWindow:
 
     def destroy(self) -> None:
         self._visible = False
+        if sys.platform != "win32" or not self._hwnd:
+            return
+        try:
+            import ctypes
+
+            ctypes.windll.user32.DestroyWindow(self._hwnd)
+        except Exception:
+            pass
+        finally:
+            self._hwnd = 0
+
+
+class _Win32SystemTrayIcon:
+    """
+    Native Win32 System Tray icon (`Shell_NotifyIconW`) representing idle PC daemon presence.
+    Guarantees idempotent `Shell_NotifyIconW(NIM_DELETE)` on shutdown / `try-finally` so zero
+    ghost tray icons linger in the Windows taskbar. Clean headless no-op on non-Windows CI.
+    """
+
+    NIM_ADD = 0x00000000
+    NIM_MODIFY = 0x00000001
+    NIM_DELETE = 0x00000002
+    NIF_MESSAGE = 0x00000001
+    NIF_ICON = 0x00000002
+    NIF_TIP = 0x00000004
+    TRAY_UID = 7501
+
+    def __init__(self, tooltip: str = "JARVIS PC — Ready") -> None:
+        self._lock = threading.RLock()
+        self._tooltip: str = str(tooltip or "JARVIS PC — Ready")[:127]
+        self._added: bool = False
+        self._deleted: bool = False
+        self._delete_calls: int = 0
+        self._hwnd: int = 0
+
+    def status(self) -> Dict[str, Any]:
+        with self._lock:
+            return {
+                "added": self._added,
+                "deleted": self._deleted,
+                "delete_calls": self._delete_calls,
+                "tooltip": self._tooltip,
+            }
+
+    def _call_shell_notify(self, message: int, hwnd: int = 0) -> bool:
+        if sys.platform != "win32":
+            return True
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            class NOTIFYICONDATAW(ctypes.Structure):
+                _fields_ = [
+                    ("cbSize", wintypes.DWORD),
+                    ("hWnd", wintypes.HWND),
+                    ("uID", wintypes.UINT),
+                    ("uFlags", wintypes.UINT),
+                    ("uCallbackMessage", wintypes.UINT),
+                    ("hIcon", wintypes.HICON),
+                    ("szTip", wintypes.WCHAR * 128),
+                ]
+
+            nid = NOTIFYICONDATAW()
+            nid.cbSize = ctypes.sizeof(NOTIFYICONDATAW)
+            nid.hWnd = hwnd or self._hwnd or 0
+            nid.uID = self.TRAY_UID
+            nid.uFlags = self.NIF_TIP | (self.NIF_ICON if message == self.NIM_ADD else 0)
+            nid.szTip = self._tooltip[:127]
+            if message == self.NIM_ADD:
+                IDI_APPLICATION = 32512
+                nid.hIcon = ctypes.windll.user32.LoadIconW(None, ctypes.c_void_p(IDI_APPLICATION))
+            return bool(ctypes.windll.shell32.Shell_NotifyIconW(message, ctypes.byref(nid)))
+        except Exception as exc:
+            LOGGER.debug("Shell_NotifyIconW(%s) skipped: %s", message, exc)
+            return False
+
+    def ensure_added(self, hwnd: int = 0) -> bool:
+        with self._lock:
+            if hwnd:
+                self._hwnd = int(hwnd)
+            if self._added and not self._deleted:
+                return True
+            ok = self._call_shell_notify(self.NIM_ADD, hwnd=self._hwnd)
+            self._added = bool(ok)
+            self._deleted = False
+            return self._added
+
+    def update_tooltip(self, tooltip: str) -> None:
+        with self._lock:
+            clean = str(tooltip or "JARVIS PC — Ready")[:127]
+            if clean == self._tooltip and self._added:
+                return
+            self._tooltip = clean
+            if self._added and not self._deleted:
+                self._call_shell_notify(self.NIM_MODIFY, hwnd=self._hwnd)
+
+    def remove(self) -> bool:
+        with self._lock:
+            if not self._added or self._deleted:
+                return False
+            self._delete_calls += 1
+            self._call_shell_notify(self.NIM_DELETE, hwnd=self._hwnd)
+            self._deleted = True
+            self._added = False
+            return True
+
+
+class _Win32MiniStatusPillWindow:
+    """
+    Active-Only Top-Center Mini Status Pill (`WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW`).
+    Strictly omits `WS_EX_TRANSPARENT` so its `X` Stop button accepts mouse clicks, while returning
+    `MA_NOACTIVATE (3)` from `WM_MOUSEACTIVATE` so clicking `X` triggers `ABORT_EPOCH` without stealing focus.
+    Clean headless no-op on non-Windows CI.
+    """
+
+    def __init__(self, on_stop_cb: Optional[Callable[[], Any]] = None) -> None:
+        self._hwnd: int = 0
+        self._class_registered: bool = False
+        self._visible: bool = False
+        self._on_stop_cb = on_stop_cb
+        self._last_payload: Optional[Dict[str, Any]] = None
+        self._close_rect_local: Tuple[int, int, int, int] = (
+            DEFAULT_PILL_WIDTH - PILL_STOP_BUTTON_WIDTH,
+            0,
+            DEFAULT_PILL_WIDTH,
+            DEFAULT_PILL_HEIGHT,
+        )
+        self._pressed_close: bool = False
+        self._bounds: Tuple[int, int, int, int] = (0, 0, DEFAULT_PILL_WIDTH, DEFAULT_PILL_HEIGHT)
+
+    @property
+    def visible(self) -> bool:
+        return self._visible
+
+    @property
+    def ex_style(self) -> int:
+        return PILL_EX_STYLE_MASK
+
+    def _fire_stop(self) -> None:
+        cb = self._on_stop_cb
+        if cb is not None:
+            try:
+                cb()
+            except Exception as exc:
+                LOGGER.debug("Mini pill stop callback failed: %s", exc)
+
+    def simulate_click_local(self, x: int, y: int) -> bool:
+        """Headless-safe hit-test helper matching Win32 WM_LBUTTONDOWN/WM_LBUTTONUP logic."""
+        if not self._visible:
+            return False
+        if is_point_in_rect(x, y, self._close_rect_local):
+            self._fire_stop()
+            return True
+        return False
+
+    def _paint_pill(self, hwnd: int) -> None:
+        if sys.platform != "win32" or not hwnd:
+            return
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            user32 = ctypes.windll.user32
+            gdi32 = ctypes.windll.gdi32
+
+            class PAINTSTRUCT(ctypes.Structure):
+                _fields_ = [
+                    ("hdc", wintypes.HDC),
+                    ("fErase", wintypes.BOOL),
+                    ("rcPaint", wintypes.RECT),
+                    ("fRestore", wintypes.BOOL),
+                    ("fIncUpdate", wintypes.BOOL),
+                    ("rgbReserved", ctypes.c_byte * 32),
+                ]
+
+            ps = PAINTSTRUCT()
+            hdc = user32.BeginPaint(hwnd, ctypes.byref(ps))
+            if not hdc:
+                return
+            try:
+                payload = self._last_payload or {}
+                w = max(120, int(self._bounds[2]))
+                h = max(32, int(self._bounds[3]))
+                accent_ref = _hex_to_colorref(str(payload.get("accent") or SKY_BAR_ACCENT))
+                bg_ref = _hex_to_colorref(SKY_BAR_BG)
+                text_ref = _hex_to_colorref(SKY_BAR_TEXT)
+                sub_ref = _hex_to_colorref(SKY_BAR_SUBTEXT)
+                close_l, close_t, close_r, close_b = self._close_rect_local
+
+                bg_brush = gdi32.CreateSolidBrush(bg_ref)
+                border_pen = gdi32.CreatePen(0, 1, accent_ref)
+                old_brush = gdi32.SelectObject(hdc, bg_brush)
+                old_pen = gdi32.SelectObject(hdc, border_pen)
+                gdi32.RoundRect(hdc, 0, 0, w, h, h // 2, h // 2)
+
+                # Status indicator dot
+                dot_brush = gdi32.CreateSolidBrush(accent_ref)
+                gdi32.SelectObject(hdc, dot_brush)
+                dot_r = max(4, h // 7)
+                dot_cx = 16
+                dot_cy = h // 2
+                gdi32.Ellipse(hdc, dot_cx - dot_r, dot_cy - dot_r, dot_cx + dot_r, dot_cy + dot_r)
+
+                # Subtle divider before X stop button
+                div_pen = gdi32.CreatePen(0, 1, _hex_to_colorref(SKY_BAR_SURFACE))
+                gdi32.SelectObject(hdc, div_pen)
+                gdi32.MoveToEx(hdc, close_l, 8, None)
+                gdi32.LineTo(hdc, close_l, h - 8)
+
+                # Label text
+                gdi32.SetBkMode(hdc, 1)  # TRANSPARENT
+                gdi32.SetTextColor(hdc, text_ref)
+                label = str(payload.get("label") or "")
+                txt_rect = wintypes.RECT(dot_cx + dot_r + 10, 0, close_l - 6, h)
+                DT_LEFT = 0x0000
+                DT_VCENTER = 0x0004
+                DT_SINGLELINE = 0x0020
+                DT_END_ELLIPSIS = 0x8000
+                user32.DrawTextW(hdc, label, -1, ctypes.byref(txt_rect), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS)
+
+                # X Stop glyph
+                gdi32.SetTextColor(hdc, sub_ref)
+                x_rect = wintypes.RECT(close_l, close_t, close_r, close_b)
+                DT_CENTER = 0x0001
+                user32.DrawTextW(hdc, "\u2715", -1, ctypes.byref(x_rect), DT_CENTER | DT_VCENTER | DT_SINGLELINE)
+
+                gdi32.SelectObject(hdc, old_brush)
+                gdi32.SelectObject(hdc, old_pen)
+                gdi32.DeleteObject(bg_brush)
+                gdi32.DeleteObject(border_pen)
+                gdi32.DeleteObject(dot_brush)
+                gdi32.DeleteObject(div_pen)
+            finally:
+                user32.EndPaint(hwnd, ctypes.byref(ps))
+        except Exception as exc:
+            LOGGER.debug("Mini pill paint error: %s", exc)
+
+    def _ensure_created(self) -> int:
+        if sys.platform != "win32":
+            return 0
+        if self._hwnd:
+            return self._hwnd
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            user32 = ctypes.windll.user32
+            kernel32 = ctypes.windll.kernel32
+            h_inst = kernel32.GetModuleHandleW(None)
+            cls_name = "JarvisSkyMiniStatusPill"
+            if not self._class_registered:
+                WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+
+                WM_PAINT = 0x000F
+                WM_MOUSEACTIVATE = 0x0021
+                WM_LBUTTONDOWN = 0x0201
+                WM_LBUTTONUP = 0x0202
+
+                def _wnd_proc(hwnd: int, msg: int, wparam: int, lparam: int) -> int:
+                    if msg == WM_MOUSEACTIVATE:
+                        return MA_NOACTIVATE
+                    if msg == WM_LBUTTONDOWN:
+                        lx = ctypes.c_short(lparam & 0xFFFF).value
+                        ly = ctypes.c_short((lparam >> 16) & 0xFFFF).value
+                        self._pressed_close = is_point_in_rect(lx, ly, self._close_rect_local)
+                        return 0
+                    if msg == WM_LBUTTONUP:
+                        lx = ctypes.c_short(lparam & 0xFFFF).value
+                        ly = ctypes.c_short((lparam >> 16) & 0xFFFF).value
+                        was_pressed = self._pressed_close
+                        self._pressed_close = False
+                        if was_pressed and is_point_in_rect(lx, ly, self._close_rect_local):
+                            self._fire_stop()
+                        return 0
+                    if msg == WM_PAINT:
+                        self._paint_pill(hwnd)
+                        return 0
+                    return int(user32.DefWindowProcW(hwnd, msg, wparam, lparam))
+
+                self._wnd_proc_ref = WNDPROC(_wnd_proc)
+
+                class WNDCLASSEXW(ctypes.Structure):
+                    _fields_ = [
+                        ("cbSize", wintypes.UINT),
+                        ("style", wintypes.UINT),
+                        ("lpfnWndProc", WNDPROC),
+                        ("cbClsExtra", ctypes.c_int),
+                        ("cbWndExtra", ctypes.c_int),
+                        ("hInstance", wintypes.HINSTANCE),
+                        ("hIcon", wintypes.HICON),
+                        ("hCursor", wintypes.HANDLE),
+                        ("hbrBackground", wintypes.HBRUSH),
+                        ("lpszMenuName", wintypes.LPCWSTR),
+                        ("lpszClassName", wintypes.LPCWSTR),
+                        ("hIconSm", wintypes.HICON),
+                    ]
+
+                wc = WNDCLASSEXW()
+                wc.cbSize = ctypes.sizeof(WNDCLASSEXW)
+                wc.lpfnWndProc = self._wnd_proc_ref
+                wc.hInstance = h_inst
+                wc.lpszClassName = cls_name
+                user32.RegisterClassExW(ctypes.byref(wc))
+                self._class_registered = True
+
+            WS_POPUP = 0x80000000
+            # Strictly NO WS_EX_TRANSPARENT so X Stop button receives clicks without stealing focus
+            hwnd = int(user32.CreateWindowExW(PILL_EX_STYLE_MASK, cls_name, "", WS_POPUP, 0, 0, 1, 1, None, None, h_inst, None) or 0)
+            if hwnd:
+                user32.SetLayeredWindowAttributes(hwnd, 0, 238, 0x2)  # LWA_ALPHA
+                self._hwnd = hwnd
+            return self._hwnd
+        except Exception as exc:
+            LOGGER.debug("Win32 mini pill window unavailable: %s", exc)
+            return 0
+
+    def show(self, payload: Dict[str, Any]) -> None:
+        self._last_payload = dict(payload)
+        b = payload.get("bounds")
+        if isinstance(b, (list, tuple)) and len(b) == 4:
+            self._bounds = (int(b[0]), int(b[1]), max(120, int(b[2])), max(32, int(b[3])))
+        cr = payload.get("closeRectLocal")
+        if isinstance(cr, (list, tuple)) and len(cr) == 4:
+            self._close_rect_local = (int(cr[0]), int(cr[1]), int(cr[2]), int(cr[3]))
+        self._visible = True
+        if sys.platform != "win32":
+            return
+        hwnd = self._ensure_created()
+        if not hwnd:
+            return
+        try:
+            import ctypes
+
+            user32 = ctypes.windll.user32
+            gdi32 = ctypes.windll.gdi32
+            x, y, w, h = self._bounds
+            HWND_TOPMOST = -1
+            SWP_NOACTIVATE = 0x0010
+            SWP_SHOWWINDOW = 0x0040
+            rgn = gdi32.CreateRoundRectRgn(0, 0, w + 1, h + 1, h, h)
+            if rgn:
+                user32.SetWindowRgn(hwnd, rgn, True)
+            user32.SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW)
+            user32.InvalidateRect(hwnd, None, True)
+            self.pump_messages()
+        except Exception as exc:
+            LOGGER.debug("Win32 mini pill show error: %s", exc)
+
+    def hide(self) -> None:
+        self._visible = False
+        self._pressed_close = False
+        if sys.platform != "win32" or not self._hwnd:
+            return
+        try:
+            import ctypes
+
+            ctypes.windll.user32.ShowWindow(self._hwnd, 0)  # SW_HIDE
+            self.pump_messages()
+        except Exception:
+            pass
+
+    def pump_messages(self) -> None:
+        if sys.platform != "win32" or not self._hwnd:
+            return
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            user32 = ctypes.windll.user32
+            msg = wintypes.MSG()
+            PM_REMOVE = 0x0001
+            for _ in range(32):
+                if not user32.PeekMessageW(ctypes.byref(msg), self._hwnd, 0, 0, PM_REMOVE):
+                    break
+                user32.TranslateMessage(ctypes.byref(msg))
+                user32.DispatchMessageW(ctypes.byref(msg))
+        except Exception:
+            pass
+
+    def destroy(self) -> None:
+        self._visible = False
+        self._pressed_close = False
         if sys.platform != "win32" or not self._hwnd:
             return
         try:

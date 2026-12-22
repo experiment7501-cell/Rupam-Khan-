@@ -235,7 +235,10 @@ class TestFifteenFixesPcHandlers(unittest.TestCase):
             active_window_cache=_FakeWindowCache("WINWORD.EXE", "Proposal.docx - Word"),
         )
         res = dispatch_capability(word_ctx, "#087", {})
-        self.assertTrue(res.ok)
+        self.assertFalse(res.ok)
+        self.assertEqual(res.error, "NEEDS_USER_TAP")
+        self.assertEqual(res.data["status"], "DIALOG_OPENED")
+        self.assertTrue(res.data["needsUserTap"])
         self.assertEqual(res.data["method"], "office_save_as_f12")
         self.assertEqual(res.data["keys"], ["f12"])
 

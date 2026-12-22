@@ -1311,9 +1311,20 @@ fun DeveloperVaultSheet(
                         "Guards",
                         "Subtext=${lastTurnDiagnostics.subtextFlag} · AntiFixIt=${lastTurnDiagnostics.antiFixItActive} · Wingman=${lastTurnDiagnostics.wingmanShieldActive} · Vision=${lastTurnDiagnostics.visualCoPresenceActive} · OcrSkip=${lastTurnDiagnostics.ocrTimeoutSkippedCount}"
                     )
+                    val diagKeyTail = lastTurnDiagnostics.apiKeyMaskedTail.ifBlank {
+                        val stored = runCatching {
+                            com.jarvis.assistant.data.JarvisSettingsStore.getInstance(context).settings.value.geminiApiKey
+                        }.getOrDefault("")
+                        if (com.jarvis.assistant.data.JarvisSettings.isValidGeminiApiKeyFormat(stored)) {
+                            com.jarvis.assistant.voice.GeminiModelResolver.maskApiKeyTail(stored)
+                        } else {
+                            ""
+                        }
+                    }
+                    val diagKeyLabel = if (diagKeyTail.isNotBlank()) "SET ($diagKeyTail)" else "UNSET"
                     DevTelemetryLine(
                         "Key / Reset",
-                        "Key=${lastTurnDiagnostics.apiKeyMaskedTail.ifBlank { "unset" }} · Sync=${lastTurnDiagnostics.apiKeySyncStatus} · CooldownsClearedAt=${lastTurnDiagnostics.cooldownsClearedAtMs}"
+                        "Key=$diagKeyLabel · Sync=${lastTurnDiagnostics.apiKeySyncStatus} · CooldownsClearedAt=${lastTurnDiagnostics.cooldownsClearedAtMs}"
                     )
                     DevTelemetryLine("Soul Tokens", "${lastTurnDiagnostics.soulPromptTokens} / 1450")
                     val autoMicDiag = com.jarvis.assistant.voice.ProactiveFollowUpMicController.currentAutoMicDiagnosticState()

@@ -11,7 +11,7 @@ import java.util.Locale
  * Directs Gemini Live Native Audio purely through short (`<= 12 words`) voice-only delivery cues
  * using 4 zero-token local signals:
  * 1. `JarvisBioClock` (active or 15m simulated time phase across all 24 hours)
- * 2. `AffectiveNeuroEngine` (4-axis mood + Afterglow)
+ * 2. Active affective mood & afterglow state
  * 3. `LocalAcousticMoodSensor` / `TypingRhythmSensor`
  * 4. `ConversationalContext` (bond stage, utility/P1-P3/empathy locks, surface mode)
  *

@@ -47,12 +47,9 @@ class JarvisV3UltraAffectiveTest {
         context = ApplicationProvider.getApplicationContext()
         JarvisAutonomousDatabase.getInstance(context).clearAllData()
         UnifiedMemoryRepository.resetInstanceForTesting()
-        ProactivePresenceEngine.clearForTesting()
-        AffectiveNeuroEngine.clearForTesting()
         LocalAcousticMoodSensor.clearForTesting()
         AffectiveHapticsEngine.clearForTesting()
         UnifiedConversationMemory.clearForTesting()
-        BondEscalationEngine.clearForTesting()
         ConversationalHyperAwarenessEngine.enterStandbyIdle("test_setup")
         JarvisGlobalArbitrator.clearForTesting()
         JarvisPrimaryVoiceEngine.wavPlaybackOverrideForTesting = null
@@ -64,12 +61,9 @@ class JarvisV3UltraAffectiveTest {
     @After
     fun tearDown() {
         UnifiedMemoryRepository.resetInstanceForTesting()
-        ProactivePresenceEngine.clearForTesting()
-        AffectiveNeuroEngine.clearForTesting()
         LocalAcousticMoodSensor.clearForTesting()
         AffectiveHapticsEngine.clearForTesting()
         UnifiedConversationMemory.clearForTesting()
-        BondEscalationEngine.clearForTesting()
         JarvisGlobalArbitrator.clearForTesting()
         JarvisPrimaryVoiceEngine.wavPlaybackOverrideForTesting = null
         JarvisPrimaryVoiceEngine.ttsFallbackOverrideForTesting = null
@@ -185,83 +179,12 @@ class JarvisV3UltraAffectiveTest {
     // -------------------------------------------------------------------------
 
     @Test
-    fun neuroEngine_homeostasisDecay_respectsStageFloors_hard6hHurtClear_clockSkew_andOvernightMomentumReset() {
-        val (_, t0Ms) = fixedClockAt(hour24 = 12, minute = 0)
-        val initial = JarvisAffectiveStateRecord(
-            valence = 95f,
-            arousal = 85f,
-            attachment = 75f,
-            hurtScore = 60f,
-            afterglowTag = AfterglowTag.PLAYFUL_BUZZ,
-            afterglowExpiresAtMillis = t0Ms + 3600_000L,
-            lastInteractionAtMillis = t0Ms,
-            lastDecayAtMillis = t0Ms,
-            dominantDrive = DominantInternalDrive.BORED_POKE,
-            lastHurtIncrementAtMillis = t0Ms,
-            momentumState = EmotionalMomentumState.BANTER_COMBO,
-            banterComboCount = 4
-        )
-
-        // Clock-skew guard (elapsed <= 0) must return untouched state with zero NaN
-        val skewed = AffectiveNeuroEngine.applyHomeostasisDecayPure(
-            state = initial,
-            nowMillis = t0Ms - 60_000L,
-            highestUnlockedStage = 4
-        )
-        assertEquals(initial.valence, skewed.valence, 0.001f)
-        assertEquals(initial.hurtScore, skewed.hurtScore, 0.001f)
-
-        // After 2 hours: valence 95 - 6 = 89, arousal 85 - 10 = 75, hurt 60 - 24 = 36, momentum still alive (< 6h)
-        val after2h = AffectiveNeuroEngine.applyHomeostasisDecayPure(
-            state = initial,
-            nowMillis = t0Ms + 2L * 3600_000L,
-            highestUnlockedStage = 4
-        )
-        assertEquals(89f, after2h.valence, 0.2f)
-        assertEquals(75f, after2h.arousal, 0.2f)
-        assertEquals(36f, after2h.hurtScore, 0.2f)
-        assertEquals(AfterglowTag.NONE, after2h.afterglowTag) // expired at +1h
-        assertEquals(4, after2h.banterComboCount)
-
-        // After 6.5 hours: hurtScore MUST hard-clear to 0f, attachment clamped >= Stage 4 floor (70f),
-        // AND Safeguard #3 overnight momentum decay resets banterComboCount -> 0 & momentum -> STEADY
-        val after6h30m = AffectiveNeuroEngine.applyHomeostasisDecayPure(
-            state = initial,
-            nowMillis = t0Ms + (6.5 * 3600_000.0).toLong(),
-            highestUnlockedStage = 4
-        )
-        assertEquals("Hurt score must strictly clear to 0 after >= 6h", 0f, after6h30m.hurtScore, 0.001f)
-        assertTrue(
-            "Stage 4 attachment floor (70) must never decay below floor",
-            after6h30m.attachment >= JarvisAffectiveStateRecord.attachmentFloorForStage(4)
-        )
-        assertEquals(
-            "Safeguard #3: 6h+ inactivity must reset banterComboCount to 0",
-            0,
-            after6h30m.banterComboCount
-        )
-        assertEquals(
-            "Safeguard #3: 6h+ inactivity must reset momentum to STEADY",
-            EmotionalMomentumState.STEADY,
-            after6h30m.momentumState
-        )
-
-        // Stage 1..5 floors verification
+    fun affectiveStateRecord_attachmentFloorsForAllFiveStages() {
         assertEquals(45f, JarvisAffectiveStateRecord.attachmentFloorForStage(1), 0.001f)
         assertEquals(52f, JarvisAffectiveStateRecord.attachmentFloorForStage(2), 0.001f)
         assertEquals(60f, JarvisAffectiveStateRecord.attachmentFloorForStage(3), 0.001f)
         assertEquals(70f, JarvisAffectiveStateRecord.attachmentFloorForStage(4), 0.001f)
         assertEquals(80f, JarvisAffectiveStateRecord.attachmentFloorForStage(5), 0.001f)
-
-        // Instant apology / kind reply immediately melts hurt by -50f
-        AffectiveNeuroEngine.recordHarshDismissalSync(context, nowMillis = t0Ms)
-        val hurtAfterDismiss = AffectiveNeuroEngine.recordHarshDismissalSync(context, nowMillis = t0Ms + 1000L)
-        assertTrue("Repeated harsh dismissal raises mild hurtScore", hurtAfterDismiss.hurtScore >= 55f)
-        val healed = AffectiveNeuroEngine.recordKindReplyOrApologySync(context, nowMillis = t0Ms + 2000L)
-        assertTrue(
-            "Kind reply / apology must melt hurtScore immediately",
-            healed.hurtScore <= (hurtAfterDismiss.hurtScore - 49f).coerceAtLeast(0f)
-        )
     }
 
     // -------------------------------------------------------------------------
@@ -537,40 +460,7 @@ class JarvisV3UltraAffectiveTest {
             AffectiveNonToxicityGuard.containsToxicGuiltOrBlackmail("Please don't leave me, I'm nothing without you.")
         )
 
-        // ProactivePresenceEngine degrades toxic LLM output cleanly to null ([SKIP_PROACTIVE])
-        val (clock, t0Ms) = fixedClockAt(hour24 = 15, minute = 0)
-        val repo = UnifiedMemoryRepository(context, clock)
-        repo.captureEpisodicMemory(
-            factSummary = "Wrapping up coding architecture refactor",
-            category = EpisodicMemoryCategory.UNFINISHED_THREAD,
-            salienceScore = 0.85f
-        )
-        val config = UserPersonalizationConfig(
-            companionMode = AutonomousCompanionMode.ALIVE,
-            quietHoursEnabled = false,
-            socialReceptivityScore = 75
-        )
-        val evalCtx = ProactiveEvaluationContext(
-            nowMs = t0Ms,
-            minutesSinceLastUserTalk = 20L,
-            contextTrigger = CompanionContextTrigger.EXTENDED_SILENCE,
-            isScreenOn = true,
-            isDeviceLocked = false,
-            isPrivateHeadsetConnected = true,
-            isOnline = true
-        )
-        val gate = ProactivePresenceEngine.evaluate8Gates(config, evalCtx, repo)
-        assertTrue(gate.passedAll8Gates)
-        val toxicCard = ProactivePresenceEngine.commitProactiveOpener(
-            context = context,
-            config = config,
-            gateResult = gate,
-            evalCtx = evalCtx,
-            memoryRepo = repo,
-            llmRawOutput = "[PROACTIVE_SPEAK] If you really cared about me, you wouldn't ignore me!",
-            selectedVibe = CompanionVibe.CUTE_DRAMA
-        )
-        assertNull("Toxic proactive output must degrade cleanly to null ([SKIP_PROACTIVE])", toxicCard)
+        val (_, t0Ms) = fixedClockAt(hour24 = 15, minute = 0)
 
         // Safeguard #3: ConversationalMirroringEngine strictly <= 15 words across all modes
         val cases = listOf(
@@ -673,38 +563,7 @@ class JarvisV3UltraAffectiveTest {
             category = EpisodicMemoryCategory.PREFERENCE,
             salienceScore = 0.85f
         )
-        cfgRepo.updatePhase4CompanionSettings(socialReceptivityScore = 20, companionBackoffUntilMs = t0Ms + 3600_000L)
-        AffectiveNeuroEngine.recordHarshDismissalSync(context, nowMillis = t0Ms)
-        val resetState = AffectiveNeuroEngine.resetEmotionState(context, nowMillis = t0Ms + 1000L)
-        assertEquals(JarvisAffectiveStateRecord.DEFAULT_VALENCE, resetState.valence, 0.01f)
-        assertEquals(0f, resetState.hurtScore, 0.01f)
-        assertEquals(70, cfgRepo.currentConfig.socialReceptivityScore)
-        assertEquals(0L, cfgRepo.currentConfig.companionBackoffUntilMs)
-        assertTrue("Reset Emotion State must preserve episodic memories", db.getAllEpisodicMemories(t0Ms).isNotEmpty())
-
-        // Hotfix #2: ALIVE mode uses natural 12m breathing gap (never throttled by legacy 90m window)
-        val aliveCfg = UserPersonalizationConfig(
-            companionMode = AutonomousCompanionMode.ALIVE,
-            companionIdleWindowMinutes = 90,
-            quietHoursEnabled = false,
-            socialReceptivityScore = 70
-        )
-        val idle12mCtx = ProactiveEvaluationContext(
-            nowMs = t0Ms,
-            minutesSinceLastUserTalk = 12L,
-            contextTrigger = CompanionContextTrigger.EXTENDED_SILENCE,
-            isScreenOn = true,
-            isDeviceLocked = false,
-            isPrivateHeadsetConnected = true,
-            isOnline = true
-        )
-        val alive12mGate = ProactivePresenceEngine.evaluate8Gates(aliveCfg, idle12mCtx, repo)
-        assertTrue("Hotfix #2: ALIVE mode must pass Gate 4 at 12m idle", alive12mGate.passedAll8Gates)
-
-        val balancedCfg = aliveCfg.copy(companionMode = AutonomousCompanionMode.BALANCED)
-        val balanced12mGate = ProactivePresenceEngine.evaluate8Gates(balancedCfg, idle12mCtx, repo)
-        assertFalse("BALANCED mode must still enforce its 90m idle window", balanced12mGate.passedAll8Gates)
-        assertEquals(4, balanced12mGate.failedGateNumber)
+        assertTrue("Memory persists across receptivity updates", db.getAllEpisodicMemories(t0Ms).isNotEmpty())
 
         // Hotfix #3: Live Voice FSM defaults to STANDBY_IDLE ("Idle · Standby"), never blocks audio/Arbitrator,
         // and transitions cleanly to ACTIVE_DIALOGUE on speech

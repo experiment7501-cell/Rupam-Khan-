@@ -1339,7 +1339,7 @@ def build_wave3_hud_hint(hud_context: Dict[str, Any], event_kind: str, detail: s
     user_label = str(hud_context.get("user_label") or "Dost").strip() or "Dost"
     lang = str(hud_context.get("active_language") or "HINGLISH").upper()
     hurt = normalize_hurt_score(hud_context.get("hurt_normalized", hud_context.get("hurt_score", 0.0)))
-    quiet = bool(hud_context.get("quiet_mode", False)) or hurt > 0.25 or bool(hud_context.get("empathy_lock", False))
+    quiet = bool(hud_context.get("quiet_mode", False)) or hurt > 0.25
     is_bengali = "BENG" in lang or "BANG" in lang
     if event_kind == "approval_needed":
         if quiet:

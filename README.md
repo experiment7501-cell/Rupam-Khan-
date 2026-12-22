@@ -48,7 +48,7 @@ Built from the ground up for real-world Indian multilingual life — fluent acro
 | Capability | Ordinary AI Chatbots | JARVIS AI Assistant V7.5 |
 | :--- | :--- | :--- |
 | **OS Execution** | Text-only suggestions inside one app | **114 Android capabilities**, **113 Windows PC capabilities**, and **18 Sky RPCs** |
-| **Skydive OODA & HUD** | Blind guesses or premature *"Done!"* replies | Tiered **OS API → `browser_turbo` → UIA/A11y → SoM `[1],[2]`** execution with **Mode A/B click-through HUD** (`<=6s` watchdog) and `Pre-Act → Act → Post-Act` verification |
+| **Skydive OODA & HUD** | Blind guesses or premature *"Done!"* replies | Tiered **OS API → `browser_turbo` → UIA/A11y → SoM `[1],[2]`** execution with **Windows PC-only Mode A/B click-through HUD + active-only Top-Center Mini Status Pill** (`<=6s` watchdog) and **100% overlay-free Android** |
 | **Live Steering & Pivot** | Rigid chains that restart from zero on interrupt | Monotonic **`task_epoch` `<150ms` barge-in abort** with one-shot (`<=60` token) pivot context injection |
 | **Media Co-Existence Hearing** | Goes silent or crashes whenever YouTube plays | Keeps hearing inside **YouTube, Reels & video apps** (playing or paused) with transient ducking & GSM/VoIP call handoff |
 | **Lean Local Memory** | Forgets basics or bloats every prompt | Instant Turn-1 fact extraction backed by **SQLite v23** and a bounded **`<= 200`-token** local memory budget (`<= 1450`-token core prompt) |
@@ -78,10 +78,10 @@ Built from the ground up for real-world Indian multilingual life — fluent acro
 
 ## What JARVIS Can Do on Android
 
-### Skydive OODA, Mode A/B HUD & On-Demand Watch Mode
+### Skydive OODA, 100% Overlay-Free Execution & On-Demand Watch Mode
 - Unified **`VisionFrameArbitrator`** emits **1 immediate cropped keyframe** whenever Watch Mode starts or a visual query fires, then enforces **`0 FPS` static suppression** (`diff <= 2.5%`) to protect Free-Tier quota — plus zero-popup Accessibility **`takeScreenshot`** fallback (`<= 1 FPS`).
-- **Click-Through Mode A/B Transparent HUD:** Highlights targets automatically during actions (**Mode A** Terracotta ring + click ripple + 2–3 word tag) and points clearly when you need to tap (**Mode B** Teal circle + arrow) — auto-dismissing on your next tap, app switch, abort, or **`<= 6s` hard watchdog**.
-- **Local Set-of-Mark (`[1],[2]`) & Safe Benign Popup Guard:** Overlays compact local numbered tags from clickable non-password Accessibility bounds when the planner needs visual grounding, and auto-dismisses strictly allowlisted cookie/newsletter banners (never OS permissions, UAC, banking, or `Delete`/`Confirm`).
+- **100% Overlay-Free on Android (Zero Bubbles, Zero Edge-Glow, Zero HUD Circles):** Android automation runs cleanly and silently with strict **Tier 1 (OS Intent) → Tier 2 (local A11y node match) → Tier 3 (Vision SoM fallback)** execution, while the **Click-Through Transparent HUD (Mode A / Mode B)** and **Top-Center Mini Status Pill** remain strictly **Windows PC-only** (with automatic Phone → E2EE Tunnel → PC spotlight forwarding).
+- **Local Set-of-Mark (`[1],[2]`) & Safe Benign Popup Guard:** Computes compact local numbered tags from clickable non-password Accessibility bounds strictly in-memory when visual grounding is needed, and auto-dismisses strictly allowlisted cookie/newsletter banners (never OS permissions, UAC, banking, or `Delete`/`Confirm`).
 - **`<300ms` Fast Feed Navigation:** Instant hands-free Accessibility swipes for **Instagram Reels & YouTube Shorts** (*"scroll karo"*, *"next reel"*, *"pichhli reel"*) without wasting screenshot roundtrips.
 - **Bulletproof YouTube Track Switching & Auto-Ad-Skip:** Devanagari/Bengali-to-Latin aware track matching, organic non-channel/non-Short selection, ad-safe watch-page confirmation, and automatic **Skip Ad** tapping.
 - Single-flight automation leases with an **8-step safe check-in** restore your original camera/screen baseline cleanly in `finally` blocks and surface a one-tap Accessibility Settings shortcut if blocked.
@@ -110,7 +110,7 @@ Built from the ground up for real-world Indian multilingual life — fluent acro
 
 - **Control Your Entire PC From Bed via Phone Live Call:** Talk naturally on your phone while your PC sits across the room — launch apps, run browser workflows, play YouTube tracks, control volume/media, take screenshots, sync clipboard, or lock/sleep Windows (**113 registered capabilities** + **18 Sky RPCs**). Keeps audio on your phone by default, with an optional **`Auto-transfer active call to PC on unlock`** toggle.
 - **Skydive Speed & Pre-Action Safety:** Combines **`active_window_cache`** (zero scan lag), **`browser_turbo`** (direct URL/YouTube/batched shortcut launch), **real Windows UIA COM patterns** (`Invoke`, `Value`, `Text`, `Toggle`, `SelectionItem`, `Scroll`), a **`<1ms` Pre-Action Focus Guard**, and **`task_epoch` `<150ms` abort/pivot** with an **8-step safe check-in**.
-- **On-Demand DXGI Sky-Vision & Click-Through Spotlight:** Emits **1 immediate cropped active-window keyframe** (`<=768px`, JPEG `q=60`) on Watch Mode start or query, then suppresses static frames (`0 FPS` when `diff <= 2.5%`). Renders non-activating click-through Win32 spotlights (`<=6s` watchdog) and honestly detects **locked (`Win+L`) or UAC secure desktops**.
+- **On-Demand DXGI Sky-Vision, Active-Only Mini Status Pill & Click-Through HUD (Windows PC-Only):** Emits **1 immediate cropped active-window keyframe** (`<=768px`, JPEG `q=60`) on Watch Mode start or query, then suppresses static frames (`0 FPS` when `diff <= 2.5%`). When **idle**, the desktop stays completely clear (presence lives in the **Windows System Tray** with clean `NIM_DELETE` teardown on exit). During active voice or automation, a **non-activating Top-Center Mini Status Pill** (`Listening...`, `Speaking...`, `Working: <task>`, `Guide: Click highlighted item`) appears with a clickable **`✕` Stop** button (`MA_NOACTIVATE`) that aborts immediately without stealing focus — paired with **click-through Mode A/B Win32 spotlights** (`WS_EX_TRANSPARENT`, `<=6s` watchdog) and honest **locked (`Win+L`) / UAC** detection.
 - **Direct E2EE Zero-Touch Pairing & Resilience:** Sets up via a **1-line PowerShell installer** or **Offline ZIP bundle**, pairs with an **Encrypted QR Code** over local Wi-Fi or Phone Hotspot, and stays hardened with a **Win32 single-instance mutex**, **UTF-8 safe logging** for Hindi/Bengali output, and automatic **sleep/wake tunnel recovery**.
 
 ---
@@ -150,8 +150,8 @@ Built from the ground up for real-world Indian multilingual life — fluent acro
 
 | Path | Description |
 | :--- | :--- |
-| `android/` | Native Android app (`com.jarvis.assistant`, Kotlin, Jetpack Compose, **114 capabilities**, **18 Sky RPCs**, SQLite v23, Vision Arbitrator, Mode A/B HUD, `task_epoch` Pivot, Robolectric test suite) |
-| `pc_daemon/` | Windows PC Companion V7.5 (`pc_daemon`, **113 capabilities**, **18 Sky RPCs**, `browser_turbo`, `active_window_cache`, real UIA COM patterns, DXGI Sky-Vision, DPAPI vault, E2EE pairing, `unittest` suite) |
+| `android/` | Native Android app (`com.jarvis.assistant`, Kotlin, Jetpack Compose, **114 capabilities**, **18 Sky RPCs**, SQLite v23, Vision Arbitrator, **100% overlay-free execution**, `task_epoch` Pivot, Robolectric test suite) |
+| `pc_daemon/` | Windows PC Companion V7.5 (`pc_daemon`, **113 capabilities**, **18 Sky RPCs**, `browser_turbo`, `active_window_cache`, real UIA COM patterns, DXGI Sky-Vision, **Windows PC-only Top-Center Mini Status Pill + Mode A/B Click-Through HUD**, System Tray, DPAPI vault, E2EE pairing, `unittest` suite) |
 | `docs/assets/` | GitHub-safe pure inline SVG showcase visuals (`jarvis-hero-banner.svg`, CTA pills, and `jarvis-architecture.svg`) |
 | `.github/workflows/` | Automated 5-gate CI verification, Android Lint, signed APK release publishing, and Windows `pc_daemon` checks |
 | `public/` | Legacy assets retained intact for CI monorepo isolation |

@@ -6,9 +6,7 @@ import com.jarvis.assistant.autoreply.JarvisAutonomousDatabase
 import com.jarvis.assistant.data.AssistantLanguage
 import com.jarvis.assistant.data.LanguageMode
 import com.jarvis.assistant.hyperawareness.AdaptiveHabitAndTasteEngine
-import com.jarvis.assistant.hyperawareness.AffectiveNeuroEngine
 import com.jarvis.assistant.hyperawareness.AntiRepetitionLedger
-import com.jarvis.assistant.hyperawareness.BondEscalationEngine
 import com.jarvis.assistant.hyperawareness.CompanionOpinionRecord
 import com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics
 import com.jarvis.assistant.hyperawareness.LanguageSoulEngine
@@ -80,8 +78,6 @@ class JarvisWaveAStabilizationTest {
         JarvisPipelineDiagnostics.clearAll()
         LivingVaultsSoulBridge.resetToDay0()
         LanguageSoulEngine.resetToDay0()
-        BondEscalationEngine.clearForTesting()
-        AffectiveNeuroEngine.clearForTesting()
         AntiRepetitionLedger.resetToDay0(context)
         JarvisAutonomousDatabase.getInstance(context).clearAllData()
     }
@@ -453,9 +449,6 @@ class JarvisWaveAStabilizationTest {
         db.clearAllData()
         assertTrue(LivingVaultsSoulBridge.applyCanonicalOneSoulSnapshot(context, populatedPayload, nowMs = t0 + 5_000L))
 
-        assertEquals(68, BondEscalationEngine.bondState.value.bondScore)
-        assertEquals(74, BondEscalationEngine.bondState.value.roastTolerance)
-        assertEquals(79.5f, AffectiveNeuroEngine.currentState.valence, 0.2f)
         assertEquals(2, db.getOpinionEvolutionDeltas(limit = 10).size)
         assertTrue(AntiRepetitionLedger.snapshot().recentOpeners.contains("ki khobor bondhu"))
         assertEquals(AssistantLanguage.BENGLISH, LanguageSoulEngine.activeRegister)
@@ -465,7 +458,6 @@ class JarvisWaveAStabilizationTest {
             .put("schema", "jarvis_one_soul_v7")
             .put("bond_score", 72)
         assertTrue(LivingVaultsSoulBridge.applyCanonicalOneSoulSnapshot(context, partial, nowMs = t0 + 10_000L))
-        assertEquals(72, BondEscalationEngine.bondState.value.bondScore)
         assertEquals(2, db.getOpinionEvolutionDeltas(limit = 10).size)
     }
 }

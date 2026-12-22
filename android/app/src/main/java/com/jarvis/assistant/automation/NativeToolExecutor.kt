@@ -28,6 +28,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.Executors
 
@@ -972,34 +973,39 @@ class NativeToolExecutor(
 
             "android_visual_spotlight" -> {
                 val label = args.optString("label", "Here").trim().ifBlank { "Here" }
-                val targetDevice = args.optString("target_device", "phone").trim().lowercase()
+                val targetDevice = args.optString("target_device", "pc").trim().lowercase(Locale.ROOT)
                 val left = args.optInt("left", 160)
                 val top = args.optInt("top", 320)
                 val right = args.optInt("right", left + 260)
                 val bottom = args.optInt("bottom", top + 120)
-                val payload = com.jarvis.assistant.sky.SkyVisualSpotlightPayload(
-                    spotlightId = "sp_${System.currentTimeMillis()}",
-                    left = left,
-                    top = top,
-                    right = right,
-                    bottom = bottom,
-                    label = label,
-                    arrowDir = "down",
-                    ttlMs = 6_000L
-                )
-                val ok = if (targetDevice == "pc") {
+                if (targetDevice != "pc") {
+                    JSONObject()
+                        .put("ok", false)
+                        .put("target_device", targetDevice)
+                        .put("label", label)
+                        .put("error", "PC_ONLY_HUD")
+                        .put("message", "Visual spotlight HUD is Windows PC-only; Android automation runs cleanly with zero screen overlays.")
+                } else {
+                    val payload = com.jarvis.assistant.sky.SkyVisualSpotlightPayload(
+                        spotlightId = "sp_${System.currentTimeMillis()}",
+                        left = left,
+                        top = top,
+                        right = right,
+                        bottom = bottom,
+                        label = label,
+                        arrowDir = "down",
+                        ttlMs = 6_000L
+                    )
                     val env = payload.toJson()
                         .put("type", "rpc_request")
                         .put("method", "sky_visual_spotlight")
-                    com.jarvis.assistant.pcautomation.ZeroTouchPcTunnel.getInstance(appContext).sendPushEnvelope(env)
-                } else {
-                    com.jarvis.assistant.JarvisAccessibilityService.showVisualSpotlight(payload)
+                    val ok = com.jarvis.assistant.pcautomation.ZeroTouchPcTunnel.getInstance(appContext).sendPushEnvelope(env)
+                    JSONObject()
+                        .put("ok", ok)
+                        .put("target_device", "pc")
+                        .put("label", label)
+                        .put("message", if (ok) "PC screen pe '$label' highlight kar diya." else "PC offline hai — spotlight bhejne ke liye PC connect kijiye.")
                 }
-                JSONObject()
-                    .put("ok", ok)
-                    .put("target_device", targetDevice)
-                    .put("label", label)
-                    .put("message", if (ok) "Yahan dekhiye — '$label' highlight kar diya." else "Screen spotlight abhi available nahi hai.")
             }
 
             "execute_macro_plan" -> {

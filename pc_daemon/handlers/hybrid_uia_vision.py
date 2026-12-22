@@ -504,12 +504,34 @@ def handle_skill_replay_learned_macro(ctx: ExecutionContext, args: Dict[str, Any
     # Re-validate persisted/inline steps against TIER_C & sensitive paths before replay
     validated_steps, val_err = ctx._validate_macro_steps(steps)
     if val_err is not None:
+        from .base import TIER_C_BLOCKED_IDS, is_sensitive_path
+        failed_idx = 0
+        eff_err = val_err
+        for i, st in enumerate(steps):
+            if isinstance(st, str):
+                ck = st.strip()
+                sa: Dict[str, Any] = {}
+            elif isinstance(st, dict):
+                ck = str(st.get("capabilityId") or st.get("codeName") or st.get("action") or "").strip()
+                raw_sa = st.get("arguments") if isinstance(st.get("arguments"), dict) else st.get("args")
+                sa = dict(raw_sa) if isinstance(raw_sa, dict) else {}
+            else:
+                failed_idx = i
+                break
+            nk = ck.lower().removeprefix("pc_")
+            if ck == "#106" or nk == "skill_replay_learned_macro":
+                failed_idx = i
+                eff_err = "RECURSIVE_MACRO_BLOCKED"
+                break
+            if ck in TIER_C_BLOCKED_IDS or any(isinstance(v, str) and is_sensitive_path(v) for v in sa.values()):
+                failed_idx = i
+                break
         return ExecutionResult(
             ok=False,
-            message=f"Learned skill '{skill_id or 'inline'}' blocked by safety validation ({val_err}).",
-            error=val_err,
-            blocked_by_safety=val_err in ("BLOCKED_BY_SAFETY", "SENSITIVE_PATH_BLOCKED"),
-            data={"skillId": skill_id, "stepCount": len(steps)},
+            message=f"Learned skill '{skill_id or 'inline'}' blocked by safety validation ({eff_err}).",
+            error=eff_err,
+            blocked_by_safety=eff_err in ("BLOCKED_BY_SAFETY", "SENSITIVE_PATH_BLOCKED", "RECURSIVE_MACRO_BLOCKED"),
+            data={"skillId": skill_id, "stepCount": len(steps), "failedStepIndex": failed_idx},
         )
     steps = validated_steps
 
