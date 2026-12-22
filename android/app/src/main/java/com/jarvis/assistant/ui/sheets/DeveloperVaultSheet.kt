@@ -69,8 +69,6 @@ import com.jarvis.assistant.hyperawareness.CompanionBondStateRecord
 import com.jarvis.assistant.hyperawareness.JarvisAffectiveStateRecord
 import com.jarvis.assistant.hyperawareness.LastTurnPipelineSnapshot
 import com.jarvis.assistant.hyperawareness.LiveVoiceAwarenessSnapshot
-import com.jarvis.assistant.hyperawareness.Phase4ScenarioResult
-import com.jarvis.assistant.hyperawareness.Phase4SimulationScenario
 import com.jarvis.assistant.hyperawareness.PipelineDiagnosticError
 import com.jarvis.assistant.hyperawareness.QuietCoWorkingMode
 import com.jarvis.assistant.hyperawareness.SocialContextShield
@@ -113,7 +111,6 @@ fun DeveloperVaultSheet(
     acousticHardwareStatus: AcousticHardwareStatus,
     v5Summary: V5DiagnosticsSummary,
     simulatedBioClockPreset: BioClockSimulatedPreset,
-    phase4SimResults: List<Phase4ScenarioResult>,
     live5sTestCountdownSec: Int,
     lastTurnDiagnostics: LastTurnPipelineSnapshot = LastTurnPipelineSnapshot(),
     diagnosticErrors: List<PipelineDiagnosticError> = emptyList(),
@@ -131,8 +128,6 @@ fun DeveloperVaultSheet(
     onResetEmotionState: () -> Unit = {},
     onResetCompanionBond: () -> Unit = {},
     onTriggerTest5sReminder: () -> Unit = {},
-    onRunPhase4DryRunScenario: (Phase4SimulationScenario) -> Unit = {},
-    onRunAllPhase4DryRunScenarios: () -> Unit = {},
     onTriggerLive5sCompanionTest: () -> Unit = {},
     onOpenUnifiedEpisodicMemoryBank: () -> Unit = {},
     onExecuteFreshStartWipe: () -> Unit = {},

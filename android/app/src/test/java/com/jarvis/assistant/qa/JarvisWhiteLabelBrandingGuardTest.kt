@@ -234,7 +234,6 @@ class JarvisWhiteLabelBrandingGuardTest {
                     acousticHardwareStatus = com.jarvis.assistant.hyperawareness.AcousticHardwareStatus(),
                     v5Summary = com.jarvis.assistant.hyperawareness.V5DiagnosticsSummary(),
                     simulatedBioClockPreset = com.jarvis.assistant.hyperawareness.BioClockSimulatedPreset.REAL_CLOCK_AUTO,
-                    phase4SimResults = emptyList(),
                     live5sTestCountdownSec = 0,
                     lastTurnDiagnostics = snapshot.copy(liveModelId = rawModelId),
                     diagnosticErrors = errors,

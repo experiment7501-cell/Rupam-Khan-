@@ -154,7 +154,6 @@ class JarvisV65SentinelStudioAuditTest {
                     acousticHardwareStatus = AcousticHardwareStatus(),
                     v5Summary = V5DiagnosticsSummary(),
                     simulatedBioClockPreset = BioClockSimulatedPreset.LATE_NIGHT_2AM,
-                    phase4SimResults = emptyList(),
                     live5sTestCountdownSec = 0,
                     resolvedModelsState = ResolvedModelsSnapshot(status = ModelResolverStatus.UNCONFIGURED),
                     onDismiss = {}

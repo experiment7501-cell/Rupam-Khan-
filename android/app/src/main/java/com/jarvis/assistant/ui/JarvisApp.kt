@@ -182,7 +182,6 @@ fun JarvisApp(
     val unresolvedImprintCount by viewModel.unresolvedImprintCount.collectAsStateWithLifecycle()
     val activeBriefingDigest by viewModel.activeBriefingDigest.collectAsStateWithLifecycle()
     val live5sTestCountdownSec by viewModel.live5sTestCountdownSec.collectAsStateWithLifecycle()
-    val phase4SimResults by viewModel.phase4SimResults.collectAsStateWithLifecycle()
     val companionDisplayName by viewModel.companionDisplayName.collectAsStateWithLifecycle()
     val simulatedBioClockPreset by viewModel.simulatedBioClockPreset.collectAsStateWithLifecycle()
     val v5DiagnosticsSummary by viewModel.v5DiagnosticsSummary.collectAsStateWithLifecycle()
@@ -981,7 +980,6 @@ fun JarvisApp(
                             arbitratorState = arbitratorState,
                             voiceAwareness = liveVoiceAwareness,
                             acousticHardwareStatus = acousticHardwareStatus,
-                            phase4SimResults = phase4SimResults,
                             live5sTestCountdownSec = live5sTestCountdownSec,
                             onUpdatePhase4Settings = { mode, publicGuard, idleMins, hyper, pause, echo ->
                                 viewModel.updatePhase4CompanionSettings(
@@ -996,8 +994,6 @@ fun JarvisApp(
                             onOpenUnifiedEpisodicMemoryBank = {
                                 viewModel.openUnifiedMemoryBank(UnifiedMemoryFilter.EPISODIC)
                             },
-                            onRunPhase4DryRunScenario = viewModel::runPhase4DryRunScenario,
-                            onRunAllPhase4DryRunScenarios = viewModel::runAllPhase4DryRunScenarios,
                             onTriggerLive5sCompanionTest = viewModel::triggerLive5sCompanionTest,
                             bondState = bondState,
                             onResetCompanionBond = viewModel::resetCompanionBondToStage1,
@@ -1020,7 +1016,6 @@ fun JarvisApp(
                             acousticHardwareStatus = acousticHardwareStatus,
                             v5Summary = v5DiagnosticsSummary,
                             simulatedBioClockPreset = simulatedBioClockPreset,
-                            phase4SimResults = phase4SimResults,
                             live5sTestCountdownSec = live5sTestCountdownSec,
                             lastTurnDiagnostics = lastTurnDiagnostics,
                             diagnosticErrors = pipelineDiagnosticErrors,
@@ -1045,8 +1040,6 @@ fun JarvisApp(
                                 }
                                 viewModel.showToast("5-second voice reminder scheduled.")
                             },
-                            onRunPhase4DryRunScenario = viewModel::runPhase4DryRunScenario,
-                            onRunAllPhase4DryRunScenarios = viewModel::runAllPhase4DryRunScenarios,
                             onTriggerLive5sCompanionTest = viewModel::triggerLive5sCompanionTest,
                             onOpenUnifiedEpisodicMemoryBank = {
                                 viewModel.openUnifiedMemoryBank(UnifiedMemoryFilter.EPISODIC)

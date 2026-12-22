@@ -342,7 +342,6 @@ class JarvisV75DynamicOsAgentAndVoiceTest {
                     acousticHardwareStatus = AcousticHardwareStatus(),
                     v5Summary = V5DiagnosticsSummary(),
                     simulatedBioClockPreset = BioClockSimulatedPreset.REAL_CLOCK_AUTO,
-                    phase4SimResults = emptyList(),
                     live5sTestCountdownSec = 0,
                     lastTurnDiagnostics = snap,
                     onDismiss = {}

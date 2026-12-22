@@ -87,8 +87,6 @@ import com.jarvis.assistant.hyperawareness.EpisodicMemoryCategory
 import com.jarvis.assistant.hyperawareness.EpisodicSourceType
 import com.jarvis.assistant.hyperawareness.JarvisGlobalArbitrator
 import com.jarvis.assistant.hyperawareness.LiveVoiceAwarenessSnapshot
-import com.jarvis.assistant.hyperawareness.Phase4ScenarioResult
-import com.jarvis.assistant.hyperawareness.Phase4SimulationScenario
 import com.jarvis.assistant.hyperawareness.BondEscalationEngine
 import com.jarvis.assistant.hyperawareness.BondStage
 import com.jarvis.assistant.hyperawareness.CompanionBondStateRecord
@@ -428,8 +426,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     val activeBriefingDigest: StateFlow<ProactiveBriefingDigest?> = ProactiveBriefingManager.activeBriefingDigest
     private val _live5sTestCountdownSec = MutableStateFlow(0)
     val live5sTestCountdownSec: StateFlow<Int> = _live5sTestCountdownSec.asStateFlow()
-    private val _phase4SimResults = MutableStateFlow<List<Phase4ScenarioResult>>(emptyList())
-    val phase4SimResults: StateFlow<List<Phase4ScenarioResult>> = _phase4SimResults.asStateFlow()
 
     // V5 Living Soul, 5-Tap Hidden Developer Vault (in-memory only — auto-relocks on restart) & Bio-Clock Simulator
     val companionDisplayName: StateFlow<String> =
@@ -5467,7 +5463,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         _pendingAttachment.value = null
         _streamingAssistantDraft.value = ""
         _liveState.value = LiveSessionUiState()
-        _phase4SimResults.value = emptyList()
         _simulatedBioClockPreset.value = com.jarvis.assistant.hyperawareness.BioClockSimulatedPreset.REAL_CLOCK_AUTO
     }
 
@@ -6184,14 +6179,6 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
     fun dismissBriefingDigest() {
         ProactiveBriefingManager.dismissDigest()
-    }
-
-    fun runPhase4DryRunScenario(@Suppress("UNUSED_PARAMETER") scenario: Phase4SimulationScenario) {
-        // Purged synthetic simulator.
-    }
-
-    fun runAllPhase4DryRunScenarios() {
-        // Purged synthetic simulator.
     }
 
     fun triggerLive5sCompanionTest() {

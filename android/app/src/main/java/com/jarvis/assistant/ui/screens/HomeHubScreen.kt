@@ -581,7 +581,7 @@ fun HomeHubScreen(
                     bootIntroPhase = bootIntroPhase,
                     isMuted = liveState.isMuted,
                     affectiveState = affectiveState,
-                    bioClockPhase = com.jarvis.assistant.hyperawareness.BioClockPhase.AFTERNOON_FOCUS,
+                    bioClockPhase = com.jarvis.assistant.hyperawareness.BioClockPhase.SHARP_DAY,
                     bondStage = bondStage
                 )
 

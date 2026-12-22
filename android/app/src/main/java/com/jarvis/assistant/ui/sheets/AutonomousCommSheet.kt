@@ -85,8 +85,6 @@ import com.jarvis.assistant.hyperawareness.AcousticHardwareStatus
 import com.jarvis.assistant.hyperawareness.ArbitratorState
 import com.jarvis.assistant.hyperawareness.CompanionBondStateRecord
 import com.jarvis.assistant.hyperawareness.LiveVoiceAwarenessSnapshot
-import com.jarvis.assistant.hyperawareness.Phase4ScenarioResult
-import com.jarvis.assistant.hyperawareness.Phase4SimulationScenario
 import com.jarvis.assistant.ui.theme.ClayButtonContainer
 import com.jarvis.assistant.ui.theme.ClaySectionLabel
 import com.jarvis.assistant.ui.theme.ClaySegmentedBar
@@ -160,7 +158,6 @@ fun AutonomousCommSheet(
     arbitratorState: ArbitratorState = ArbitratorState(),
     voiceAwareness: LiveVoiceAwarenessSnapshot = LiveVoiceAwarenessSnapshot(),
     acousticHardwareStatus: AcousticHardwareStatus = AcousticHardwareStatus(),
-    phase4SimResults: List<Phase4ScenarioResult> = emptyList(),
     live5sTestCountdownSec: Int = 0,
     onUpdatePhase4Settings: (
         companionMode: AutonomousCompanionMode?,
@@ -171,8 +168,6 @@ fun AutonomousCommSheet(
         antiSelfEcho: Boolean?
     ) -> Unit = { _, _, _, _, _, _ -> },
     onOpenUnifiedEpisodicMemoryBank: () -> Unit = {},
-    onRunPhase4DryRunScenario: (Phase4SimulationScenario) -> Unit = {},
-    onRunAllPhase4DryRunScenarios: () -> Unit = {},
     onTriggerLive5sCompanionTest: () -> Unit = {},
     bondState: CompanionBondStateRecord = CompanionBondStateRecord(),
     onResetCompanionBond: () -> Unit = {},

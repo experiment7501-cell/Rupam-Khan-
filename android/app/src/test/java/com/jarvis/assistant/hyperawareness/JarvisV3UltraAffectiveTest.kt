@@ -751,14 +751,9 @@ class JarvisV3UltraAffectiveTest {
                 nowMs = t0Ms
             )
         )
-        assertTrue(prompt.contains("V3 Affective Neurochemistry:"))
-        assertTrue(prompt.contains("V3 Afterglow & Momentum:"))
-        assertTrue(prompt.contains("V3 Circadian Bio-Clock:"))
-        assertTrue(prompt.contains("V3 Dominant Internal Drive:"))
-        assertTrue(prompt.contains("V3 Passive Acoustic Mood:"))
-        assertTrue(prompt.contains("V3 Mirroring Cadence:"))
-        assertTrue(prompt.contains("<emotional_memory_imprints>"))
-        assertTrue(prompt.contains("Cracked the demo presentation"))
+        assertTrue(prompt.contains("[REAL_HUMAN_SOUL"))
+        assertTrue(prompt.contains("ANTI-YES-MAN"))
+        assertTrue(prompt.contains("Affective Dialog"))
         assertTrue(prompt.contains("Sir"))
         assertFalse("Clean-slate prompt must NEVER hardcode personal name Rupam", prompt.contains("Rupam"))
     }

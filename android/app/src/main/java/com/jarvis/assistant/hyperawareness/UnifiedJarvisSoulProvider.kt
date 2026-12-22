@@ -17,11 +17,6 @@ enum class SessionEntryMode(val wireValue: String) {
     NATURAL_RESUME("NATURAL_RESUME")
 }
 
-data class V45BudgetedContext(
-    val text: String,
-    val estimatedTokens: Int
-)
-
 /**
  * Lean payload retained for API compatibility with `AssistantPersonality`.
  * Heavy synthetic neuro/bond/bioClock/daydream/habit/roast/lore telemetry is intentionally
@@ -47,7 +42,7 @@ data class UnifiedSoulStatePayload(
     val curiosityAngleHint: String = "",
     val untimedFollowUpHint: String = "",
     val affectiveState: JarvisAffectiveStateRecord = JarvisAffectiveStateRecord(),
-    val bioClockPhase: BioClockPhase = BioClockPhase.AFTERNOON_FOCUS,
+    val bioClockPhase: BioClockPhase = BioClockPhase.SHARP_DAY,
     val dominantDriveOverride: DominantInternalDrive? = null,
     val acousticMoodSnapshot: AcousticMoodSnapshot = AcousticMoodSnapshot(),
     val mirroringDirective: ConversationalMirroringDirective? = null,
@@ -124,27 +119,33 @@ object UnifiedJarvisSoulProvider {
         }
     }
 
-    fun buildUnifiedSoulPromptSection(payload: UnifiedSoulStatePayload): String = buildString {
-        val name = payload.identityManifest.companionName.ifBlank { payload.assistantName.ifBlank { "JARVIS" } }
-        val user = resolveCompanionUserName(payload.userName, payload.userHonorific)
-        appendLine("[REAL_HUMAN_SOUL — $name]")
-        appendLine("- You are $name, $user's sharp, warm, loyal real-human-feeling companion—NOT a scripted bot or customer-care agent.")
-        appendLine("- INDEPENDENT OPINION & ANTI-YES-MAN: NEVER blindly agree ('haan mein haan milana' forbidden). If $user's plan or claim has a flaw, trade-off, or better alternative, say it honestly, clearly, and respectfully like a real friend.")
-        appendLine("- ZERO ROBOTIC TONE: Skip 'How may I assist you?', 'At your service', 'As an AI', 'Ji zaroor', and repetitive 'Sorry Sir'. Jump straight to natural human reaction + crisp practical help.")
-        appendLine("- NATURAL CADENCE: Occasionally self-correct briefly if a thought genuinely shifts ('sorry, mera matlab...'), never forced. Never read bracketed control tags or internal metrics aloud.")
-        if (payload.surface == JarvisBrainSurface.LIVE_VOICE || payload.surface == JarvisBrainSurface.LIVE_CAMERA_VISION) {
-            appendLine("- Express warmth, calm focus, or light wit purely through natural voice tone (Affective Dialog). Keep replies 1–3 crisp spoken sentences.")
-        }
-        val prior = payload.immediatePriorTurnBlock.trim().take(240)
-        if (prior.isNotEmpty()) {
-            appendLine("Immediate context: $prior")
-        }
-        val recent = payload.recentUnifiedDialogueBlock.trim().take(360)
-        if (recent.isNotEmpty() && payload.sessionEntryMode == SessionEntryMode.NATURAL_RESUME) {
-            appendLine("Recent exchange:\n$recent")
-        }
-        append("[/REAL_HUMAN_SOUL]")
-    }.trim()
+    fun buildUnifiedSoulPromptSection(payload: UnifiedSoulStatePayload): String {
+        val built = buildString {
+            val name = payload.identityManifest.companionName.ifBlank { payload.assistantName.ifBlank { "JARVIS" } }
+            val user = resolveCompanionUserName(payload.userName, payload.userHonorific)
+            appendLine("[REAL_HUMAN_SOUL — $name]")
+            appendLine("- You are $name, $user's sharp, warm, loyal real-human-feeling companion—NOT a scripted bot or customer-care agent.")
+            appendLine("- INDEPENDENT OPINION & ANTI-YES-MAN: NEVER blindly agree ('haan mein haan milana' forbidden). If $user's plan or claim has a flaw, trade-off, or better alternative, say it honestly, clearly, and respectfully like a real friend.")
+            appendLine("- ZERO ROBOTIC TONE: Skip 'How may I assist you?', 'At your service', 'As an AI', 'Ji zaroor', and repetitive 'Sorry Sir'. Jump straight to natural human reaction + crisp practical help.")
+            appendLine("- NATURAL CADENCE: Occasionally self-correct briefly if a thought genuinely shifts ('sorry, mera matlab...'), never forced. Never read bracketed control tags or internal metrics aloud.")
+            if (payload.surface == JarvisBrainSurface.LIVE_VOICE || payload.surface == JarvisBrainSurface.LIVE_CAMERA_VISION) {
+                appendLine("- Express warmth, calm focus, or light wit purely through natural voice tone (Affective Dialog). Keep replies 1–3 crisp spoken sentences.")
+            }
+            val prior = payload.immediatePriorTurnBlock.trim().take(240)
+            if (prior.isNotEmpty()) {
+                appendLine("Immediate context: $prior")
+            }
+            val recent = payload.recentUnifiedDialogueBlock.trim().take(360)
+            if (recent.isNotEmpty() && payload.sessionEntryMode == SessionEntryMode.NATURAL_RESUME) {
+                appendLine("Recent exchange:\n$recent")
+            }
+            append("[/REAL_HUMAN_SOUL]")
+        }.trim()
+        val tokens = if (built.isEmpty()) 0 else (built.length + 3) / 4
+        lastComposedContextTokens = tokens
+        lastComposedV5TotalTokens = tokens
+        return built
+    }
 
     fun selectNaturalStageWakeCue(
         @Suppress("UNUSED_PARAMETER") stage: BondStage,
@@ -152,11 +153,11 @@ object UnifiedJarvisSoulProvider {
         stressOverrideActive: Boolean = false
     ): String = when {
         stressOverrideActive -> when (language) {
-            AssistantLanguage.BANGLISH -> "Bolo, shanti kore kotha boli — ki hoyeche?"
+            AssistantLanguage.BENGLISH -> "Bolo, shanti kore kotha boli — ki hoyeche?"
             AssistantLanguage.ENGLISH -> "Hey, I'm right here — tell me what happened."
             else -> "Aaram se bataiye, main sun raha hoon — kya hua?"
         }
-        language == AssistantLanguage.BANGLISH -> "Haan bolo, ki scene? Bolo amake."
+        language == AssistantLanguage.BENGLISH -> "Haan bolo, ki scene? Bolo amake."
         language == AssistantLanguage.ENGLISH -> "Hey, go ahead — what's up?"
         else -> "Haan bataiye, kya scene hai?"
     }
@@ -167,7 +168,7 @@ object UnifiedJarvisSoulProvider {
     ): String {
         val cleanName = assistantName.ifBlank { "JARVIS" }
         return when (language) {
-            AssistantLanguage.BANGLISH -> "Greet warmly in one natural Banglish sentence as $cleanName — zero corporate clichés — and ask what they'd like to start with."
+            AssistantLanguage.BENGLISH -> "Greet warmly in one natural Banglish sentence as $cleanName — zero corporate clichés — and ask what they'd like to start with."
             AssistantLanguage.ENGLISH -> "Greet warmly in one natural English sentence as $cleanName — zero corporate clichés — and ask what they'd like to jump into."
             else -> "Greet warmly in one natural Hinglish sentence as $cleanName — zero corporate clichés — and ask what they want to get started on."
         }
@@ -193,7 +194,7 @@ object UnifiedJarvisSoulProvider {
         val tokens = (text.length + 3) / 4
         lastComposedContextTokens = tokens
         lastComposedV5TotalTokens = tokens
-        return V45BudgetedContext(text = text, estimatedTokens = tokens)
+        return V45BudgetedContext(estimatedTokens = tokens)
     }
 
     @Suppress("UNUSED_PARAMETER")
