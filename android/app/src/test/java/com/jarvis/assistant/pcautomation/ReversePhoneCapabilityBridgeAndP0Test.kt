@@ -212,7 +212,12 @@ class ReversePhoneCapabilityBridgeAndP0Test {
         val offlineOutcome = offlineAgent.runGoal("Open Settings search")
         assertFalse(offlineOutcome.ok)
         assertEquals("BLOCKED", offlineOutcome.status)
-        assertTrue(offlineOutcome.message.contains("Accessibility", ignoreCase = true))
+        assertTrue(offlineOutcome.message.contains("Settings", ignoreCase = true))
+        assertTrue(
+            offlineOutcome.message.contains("screen madad", ignoreCase = true) ||
+                offlineOutcome.message.contains("screen assistance", ignoreCase = true)
+        )
+        assertFalse(offlineOutcome.message.contains("ACCESSIBILITY_OFFLINE"))
 
         // Tier 2 local A11y match should find "Search" element and tap it cleanly when planner returns null
         var tapped = false

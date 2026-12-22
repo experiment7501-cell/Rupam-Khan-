@@ -51,12 +51,13 @@ object HumanSpokenErrorFormatter {
         if (maxOptions <= 0) return null
         val clean = utterance.trim().lowercase(Locale.ROOT)
         if (clean.isEmpty()) return null
-        return when {
-            FIRST_CHOICE_REGEX.containsMatchIn(clean) && maxOptions >= 1 -> 0
-            SECOND_CHOICE_REGEX.containsMatchIn(clean) && maxOptions >= 2 -> 1
-            THIRD_CHOICE_REGEX.containsMatchIn(clean) && maxOptions >= 3 -> 2
+        val matched = when {
+            THIRD_CHOICE_REGEX.containsMatchIn(clean) -> 2
+            SECOND_CHOICE_REGEX.containsMatchIn(clean) -> 1
+            FIRST_CHOICE_REGEX.containsMatchIn(clean) -> 0
             else -> null
         }
+        return matched?.takeIf { it < maxOptions }
     }
 
     fun isHardSecurityWall(reason: String): Boolean {

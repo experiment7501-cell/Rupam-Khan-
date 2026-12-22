@@ -449,9 +449,10 @@ class JarvisNotificationEchoGuardTest {
             guides = emptyList(),
             isLiveVoice = true
         )
-        assertTrue(promptBlank.contains("serving Sir."))
+        assertTrue(promptBlank.contains("using \"Sir\""))
         assertTrue(promptBlank.contains("CLEAN SLATE"))
         assertTrue(promptBlank.contains("set_user_name"))
+        assertFalse(promptBlank.contains("using \"User\""))
         assertFalse(promptBlank.contains("serving User"))
 
         val namedCfg = defaultCfg.copy(userName = "Aarav", userHonorific = "Sir")

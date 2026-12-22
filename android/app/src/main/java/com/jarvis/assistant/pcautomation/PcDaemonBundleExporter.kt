@@ -55,13 +55,17 @@ object PcDaemonBundleExporter {
 
     fun listBundledDaemonAssets(context: Context): List<String> {
         val out = mutableListOf<String>()
+        val skippedDirs = setOf("__pycache__", ".pytest_cache", ".venv", "tests")
         fun walk(assetPath: String, relPrefix: String) {
             val children = runCatching { context.assets.list(assetPath) }.getOrNull().orEmpty()
             if (children.isEmpty()) {
-                if (relPrefix.isNotBlank()) out.add(relPrefix)
+                if (relPrefix.isNotBlank() && !relPrefix.endsWith(".pyc") && !relPrefix.endsWith(".log")) {
+                    out.add(relPrefix)
+                }
                 return
             }
             for (child in children.sorted()) {
+                if (child in skippedDirs || child.endsWith(".pyc") || child.endsWith(".log")) continue
                 val nextAsset = "$assetPath/$child"
                 val nextRel = if (relPrefix.isBlank()) child else "$relPrefix/$child"
                 val sub = runCatching { context.assets.list(nextAsset) }.getOrNull().orEmpty()
