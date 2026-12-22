@@ -394,8 +394,10 @@ def _extract_local_ocr_text(ctx: ExecutionContext, args: Dict[str, Any]) -> Tupl
                 "$dec = & $await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder]); "
                 "$bmp = & $await ($dec.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap]); "
                 "$ocr = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages(); "
+                "if ($null -eq $ocr) { $ocr = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage([Windows.Globalization.Language]::new('en-US')) }; "
+                "if ($null -eq $ocr -or $null -eq $bmp) { exit 0 }; "
                 "$res = & $await ($ocr.RecognizeAsync($bmp)) ([Windows.Media.Ocr.OcrResult]); "
-                "Write-Output $res.Text"
+                "if ($null -ne $res -and $null -ne $res.Text) { Write-Output $res.Text }"
             )
             rc, out, _ = ctx.run_safe_command(["powershell", "-NoProfile", "-Command", ps_script], timeout_sec=8.0)
             if rc == 0 and out.strip():

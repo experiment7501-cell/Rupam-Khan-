@@ -1226,6 +1226,296 @@ class FloatingSkyOverlay:
                     pass
 
 
+_WIN32_CLASS_LOCK = threading.RLock()
+_WIN32_OVERLAY_API: Optional[Dict[str, Any]] = None
+_SPOTLIGHT_CLASS_REGISTERED = False
+_SPOTLIGHT_WND_PROC_REF: Any = None
+_SPOTLIGHT_HWND_MAP: Dict[int, "_Win32LayeredSpotlightWindow"] = {}
+_PILL_CLASS_REGISTERED = False
+_PILL_WND_PROC_REF: Any = None
+_PILL_HWND_MAP: Dict[int, "_Win32MiniStatusPillWindow"] = {}
+
+_WM_NCDESTROY = 0x0082
+_WM_PAINT = 0x000F
+_WM_MOUSEACTIVATE = 0x0021
+_WM_LBUTTONDOWN = 0x0201
+_WM_LBUTTONUP = 0x0202
+
+
+def coerce_win32_lresult(value: Any) -> int:
+    """Guarantees ctypes WNDPROC/HOOKPROC callbacks always return an explicit Python int (never None)."""
+    if value is None:
+        return 0
+    try:
+        return int(value)
+    except Exception:
+        return 0
+
+
+def _get_win32_overlay_api() -> Optional[Dict[str, Any]]:
+    global _WIN32_OVERLAY_API
+    if sys.platform != "win32":
+        return None
+    with _WIN32_CLASS_LOCK:
+        if _WIN32_OVERLAY_API is not None:
+            return _WIN32_OVERLAY_API
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+        lresult_t = ctypes.c_ssize_t
+        hbrush_t = getattr(wintypes, "HBRUSH", wintypes.HANDLE)
+        hrgn_t = getattr(wintypes, "HRGN", wintypes.HANDLE)
+
+        user32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        user32.DefWindowProcW.restype = lresult_t
+        user32.RegisterClassExW.argtypes = [ctypes.c_void_p]
+        user32.RegisterClassExW.restype = wintypes.ATOM
+        user32.CreateWindowExW.argtypes = [
+            wintypes.DWORD,
+            wintypes.LPCWSTR,
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            wintypes.HWND,
+            wintypes.HMENU,
+            wintypes.HINSTANCE,
+            wintypes.LPVOID,
+        ]
+        user32.CreateWindowExW.restype = wintypes.HWND
+        user32.DestroyWindow.argtypes = [wintypes.HWND]
+        user32.DestroyWindow.restype = wintypes.BOOL
+        user32.IsWindow.argtypes = [wintypes.HWND]
+        user32.IsWindow.restype = wintypes.BOOL
+        user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.ShowWindow.restype = wintypes.BOOL
+        user32.SetWindowPos.argtypes = [
+            wintypes.HWND,
+            wintypes.HWND,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            wintypes.UINT,
+        ]
+        user32.SetWindowPos.restype = wintypes.BOOL
+        user32.SetWindowRgn.argtypes = [wintypes.HWND, hrgn_t, wintypes.BOOL]
+        user32.SetWindowRgn.restype = ctypes.c_int
+        user32.InvalidateRect.argtypes = [wintypes.HWND, ctypes.c_void_p, wintypes.BOOL]
+        user32.InvalidateRect.restype = wintypes.BOOL
+        user32.SetLayeredWindowAttributes.argtypes = [wintypes.HWND, wintypes.DWORD, wintypes.BYTE, wintypes.DWORD]
+        user32.SetLayeredWindowAttributes.restype = wintypes.BOOL
+        user32.PeekMessageW.argtypes = [
+            ctypes.POINTER(wintypes.MSG),
+            wintypes.HWND,
+            wintypes.UINT,
+            wintypes.UINT,
+            wintypes.UINT,
+        ]
+        user32.PeekMessageW.restype = wintypes.BOOL
+        user32.TranslateMessage.argtypes = [ctypes.POINTER(wintypes.MSG)]
+        user32.TranslateMessage.restype = wintypes.BOOL
+        user32.DispatchMessageW.argtypes = [ctypes.POINTER(wintypes.MSG)]
+        user32.DispatchMessageW.restype = lresult_t
+        user32.BeginPaint.argtypes = [wintypes.HWND, ctypes.c_void_p]
+        user32.BeginPaint.restype = wintypes.HDC
+        user32.EndPaint.argtypes = [wintypes.HWND, ctypes.c_void_p]
+        user32.EndPaint.restype = wintypes.BOOL
+        user32.DrawTextW.argtypes = [wintypes.HDC, wintypes.LPCWSTR, ctypes.c_int, ctypes.POINTER(wintypes.RECT), wintypes.UINT]
+        user32.DrawTextW.restype = ctypes.c_int
+
+        kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+        kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+
+        gdi32.CreateSolidBrush.argtypes = [wintypes.DWORD]
+        gdi32.CreateSolidBrush.restype = hbrush_t
+        gdi32.CreatePen.argtypes = [ctypes.c_int, ctypes.c_int, wintypes.DWORD]
+        gdi32.CreatePen.restype = wintypes.HANDLE
+        gdi32.SelectObject.argtypes = [wintypes.HDC, wintypes.HANDLE]
+        gdi32.SelectObject.restype = wintypes.HANDLE
+        gdi32.RoundRect.argtypes = [
+            wintypes.HDC,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+        ]
+        gdi32.RoundRect.restype = wintypes.BOOL
+        gdi32.Ellipse.argtypes = [wintypes.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int]
+        gdi32.Ellipse.restype = wintypes.BOOL
+        gdi32.MoveToEx.argtypes = [wintypes.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
+        gdi32.MoveToEx.restype = wintypes.BOOL
+        gdi32.LineTo.argtypes = [wintypes.HDC, ctypes.c_int, ctypes.c_int]
+        gdi32.LineTo.restype = wintypes.BOOL
+        gdi32.SetBkMode.argtypes = [wintypes.HDC, ctypes.c_int]
+        gdi32.SetBkMode.restype = ctypes.c_int
+        gdi32.SetTextColor.argtypes = [wintypes.HDC, wintypes.DWORD]
+        gdi32.SetTextColor.restype = wintypes.DWORD
+        gdi32.DeleteObject.argtypes = [wintypes.HANDLE]
+        gdi32.DeleteObject.restype = wintypes.BOOL
+        gdi32.CreateRoundRectRgn.argtypes = [
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+        ]
+        gdi32.CreateRoundRectRgn.restype = hrgn_t
+
+        _WIN32_OVERLAY_API = {
+            "ctypes": ctypes,
+            "wintypes": wintypes,
+            "user32": user32,
+            "gdi32": gdi32,
+            "kernel32": kernel32,
+        }
+        return _WIN32_OVERLAY_API
+
+
+def _spotlight_wnd_proc(hwnd: int, msg: int, wparam: int, lparam: int) -> int:
+    try:
+        if int(msg) == _WM_NCDESTROY:
+            with _WIN32_CLASS_LOCK:
+                _SPOTLIGHT_HWND_MAP.pop(int(hwnd or 0), None)
+        api = _get_win32_overlay_api()
+        if api is None:
+            return 0
+        return coerce_win32_lresult(api["user32"].DefWindowProcW(hwnd, msg, wparam, lparam))
+    except Exception:
+        return 0
+
+
+def _pill_wnd_proc(hwnd: int, msg: int, wparam: int, lparam: int) -> int:
+    try:
+        import ctypes
+
+        msg_id = int(msg)
+        hwnd_int = int(hwnd or 0)
+        if msg_id == _WM_MOUSEACTIVATE:
+            return int(MA_NOACTIVATE)
+        with _WIN32_CLASS_LOCK:
+            inst = _PILL_HWND_MAP.get(hwnd_int)
+        if inst is not None:
+            if msg_id == _WM_LBUTTONDOWN:
+                lx = ctypes.c_short(int(lparam) & 0xFFFF).value
+                ly = ctypes.c_short((int(lparam) >> 16) & 0xFFFF).value
+                inst._pressed_close = is_point_in_rect(lx, ly, inst._close_rect_local)
+                return 0
+            if msg_id == _WM_LBUTTONUP:
+                lx = ctypes.c_short(int(lparam) & 0xFFFF).value
+                ly = ctypes.c_short((int(lparam) >> 16) & 0xFFFF).value
+                was_pressed = inst._pressed_close
+                inst._pressed_close = False
+                if was_pressed and is_point_in_rect(lx, ly, inst._close_rect_local):
+                    inst._fire_stop()
+                return 0
+            if msg_id == _WM_PAINT:
+                inst._paint_pill(hwnd_int)
+                return 0
+        if msg_id == _WM_NCDESTROY:
+            with _WIN32_CLASS_LOCK:
+                _PILL_HWND_MAP.pop(hwnd_int, None)
+        api = _get_win32_overlay_api()
+        if api is None:
+            return 0
+        return coerce_win32_lresult(api["user32"].DefWindowProcW(hwnd, msg, wparam, lparam))
+    except Exception:
+        return 0
+
+
+def _ensure_spotlight_class_registered() -> Tuple[Optional[Dict[str, Any]], int, str]:
+    global _SPOTLIGHT_CLASS_REGISTERED, _SPOTLIGHT_WND_PROC_REF
+    api = _get_win32_overlay_api()
+    if api is None:
+        return None, 0, "JarvisSkySpotlightOverlay"
+    ctypes = api["ctypes"]
+    wintypes = api["wintypes"]
+    user32 = api["user32"]
+    kernel32 = api["kernel32"]
+    h_inst = kernel32.GetModuleHandleW(None)
+    cls_name = "JarvisSkySpotlightOverlay"
+    with _WIN32_CLASS_LOCK:
+        if not _SPOTLIGHT_CLASS_REGISTERED:
+            WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+            _SPOTLIGHT_WND_PROC_REF = WNDPROC(_spotlight_wnd_proc)
+
+            class WNDCLASSEXW(ctypes.Structure):
+                _fields_ = [
+                    ("cbSize", wintypes.UINT),
+                    ("style", wintypes.UINT),
+                    ("lpfnWndProc", WNDPROC),
+                    ("cbClsExtra", ctypes.c_int),
+                    ("cbWndExtra", ctypes.c_int),
+                    ("hInstance", wintypes.HINSTANCE),
+                    ("hIcon", wintypes.HICON),
+                    ("hCursor", wintypes.HANDLE),
+                    ("hbrBackground", wintypes.HBRUSH),
+                    ("lpszMenuName", wintypes.LPCWSTR),
+                    ("lpszClassName", wintypes.LPCWSTR),
+                    ("hIconSm", wintypes.HICON),
+                ]
+
+            wc = WNDCLASSEXW()
+            wc.cbSize = ctypes.sizeof(WNDCLASSEXW)
+            wc.lpfnWndProc = _SPOTLIGHT_WND_PROC_REF
+            wc.hInstance = h_inst
+            wc.lpszClassName = cls_name
+            user32.RegisterClassExW(ctypes.byref(wc))
+            _SPOTLIGHT_CLASS_REGISTERED = True
+    return api, int(h_inst or 0), cls_name
+
+
+def _ensure_pill_class_registered() -> Tuple[Optional[Dict[str, Any]], int, str]:
+    global _PILL_CLASS_REGISTERED, _PILL_WND_PROC_REF
+    api = _get_win32_overlay_api()
+    if api is None:
+        return None, 0, "JarvisSkyMiniStatusPill"
+    ctypes = api["ctypes"]
+    wintypes = api["wintypes"]
+    user32 = api["user32"]
+    kernel32 = api["kernel32"]
+    h_inst = kernel32.GetModuleHandleW(None)
+    cls_name = "JarvisSkyMiniStatusPill"
+    with _WIN32_CLASS_LOCK:
+        if not _PILL_CLASS_REGISTERED:
+            WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+            _PILL_WND_PROC_REF = WNDPROC(_pill_wnd_proc)
+
+            class WNDCLASSEXW(ctypes.Structure):
+                _fields_ = [
+                    ("cbSize", wintypes.UINT),
+                    ("style", wintypes.UINT),
+                    ("lpfnWndProc", WNDPROC),
+                    ("cbClsExtra", ctypes.c_int),
+                    ("cbWndExtra", ctypes.c_int),
+                    ("hInstance", wintypes.HINSTANCE),
+                    ("hIcon", wintypes.HICON),
+                    ("hCursor", wintypes.HANDLE),
+                    ("hbrBackground", wintypes.HBRUSH),
+                    ("lpszMenuName", wintypes.LPCWSTR),
+                    ("lpszClassName", wintypes.LPCWSTR),
+                    ("hIconSm", wintypes.HICON),
+                ]
+
+            wc = WNDCLASSEXW()
+            wc.cbSize = ctypes.sizeof(WNDCLASSEXW)
+            wc.lpfnWndProc = _PILL_WND_PROC_REF
+            wc.hInstance = h_inst
+            wc.lpszClassName = cls_name
+            user32.RegisterClassExW(ctypes.byref(wc))
+            _PILL_CLASS_REGISTERED = True
+    return api, int(h_inst or 0), cls_name
+
+
 class _Win32LayeredSpotlightWindow:
     """
     Click-through (`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW`)
@@ -1235,7 +1525,6 @@ class _Win32LayeredSpotlightWindow:
 
     def __init__(self) -> None:
         self._hwnd: int = 0
-        self._class_registered: bool = False
         self._visible: bool = False
         self._last_rendered: Optional[Dict[str, Any]] = None
 
@@ -1249,51 +1538,18 @@ class _Win32LayeredSpotlightWindow:
         if self._hwnd:
             return self._hwnd
         try:
-            import ctypes
-            from ctypes import wintypes
-
-            user32 = ctypes.windll.user32
-            kernel32 = ctypes.windll.kernel32
-            h_inst = kernel32.GetModuleHandleW(None)
-            cls_name = "JarvisSkySpotlightOverlay"
-            if not self._class_registered:
-                WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
-
-                def _wnd_proc(hwnd: int, msg: int, wparam: int, lparam: int) -> int:
-                    return int(user32.DefWindowProcW(hwnd, msg, wparam, lparam))
-
-                self._wnd_proc_ref = WNDPROC(_wnd_proc)
-
-                class WNDCLASSEXW(ctypes.Structure):
-                    _fields_ = [
-                        ("cbSize", wintypes.UINT),
-                        ("style", wintypes.UINT),
-                        ("lpfnWndProc", WNDPROC),
-                        ("cbClsExtra", ctypes.c_int),
-                        ("cbWndExtra", ctypes.c_int),
-                        ("hInstance", wintypes.HINSTANCE),
-                        ("hIcon", wintypes.HICON),
-                        ("hCursor", wintypes.HANDLE),
-                        ("hbrBackground", wintypes.HBRUSH),
-                        ("lpszMenuName", wintypes.LPCWSTR),
-                        ("lpszClassName", wintypes.LPCWSTR),
-                        ("hIconSm", wintypes.HICON),
-                    ]
-
-                wc = WNDCLASSEXW()
-                wc.cbSize = ctypes.sizeof(WNDCLASSEXW)
-                wc.lpfnWndProc = self._wnd_proc_ref
-                wc.hInstance = h_inst
-                wc.lpszClassName = cls_name
-                user32.RegisterClassExW(ctypes.byref(wc))
-                self._class_registered = True
-
+            api, h_inst, cls_name = _ensure_spotlight_class_registered()
+            if api is None:
+                return 0
+            user32 = api["user32"]
             WS_POPUP = 0x80000000
             WS_EX_LAYERED = 0x00080000
             WS_EX_TRANSPARENT = 0x00000020
             ex_style = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW
             hwnd = int(user32.CreateWindowExW(ex_style, cls_name, "", WS_POPUP, 0, 0, 1, 1, None, None, h_inst, None) or 0)
             if hwnd:
+                with _WIN32_CLASS_LOCK:
+                    _SPOTLIGHT_HWND_MAP[hwnd] = self
                 # LWA_ALPHA = 0x2 (semi-transparent click-through ring/marker border)
                 user32.SetLayeredWindowAttributes(hwnd, 0, 220, 0x2)
                 self._hwnd = hwnd
@@ -1311,16 +1567,18 @@ class _Win32LayeredSpotlightWindow:
         if not hwnd:
             return
         try:
-            import ctypes
-
-            user32 = ctypes.windll.user32
+            api = _get_win32_overlay_api()
+            if api is None:
+                return
+            user32 = api["user32"]
+            wintypes = api["wintypes"]
             rect = dict(payload.get("rect") or {})
             pad = 6
             left = int(rect.get("left", 0)) - pad
             top = int(rect.get("top", 0)) - pad
             width = max(24, int(rect.get("right", 48)) - int(rect.get("left", 0)) + pad * 2)
             height = max(24, int(rect.get("bottom", 32)) - int(rect.get("top", 0)) + pad * 2)
-            HWND_TOPMOST = -1
+            HWND_TOPMOST = wintypes.HWND(-1)
             SWP_NOACTIVATE = 0x0010
             SWP_SHOWWINDOW = 0x0040
             user32.SetWindowPos(hwnd, HWND_TOPMOST, left, top, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW)
@@ -1334,10 +1592,13 @@ class _Win32LayeredSpotlightWindow:
         if sys.platform != "win32" or not self._hwnd:
             return
         try:
-            import ctypes
-
-            ctypes.windll.user32.ShowWindow(self._hwnd, 0)  # SW_HIDE
-            self.pump_messages()
+            api = _get_win32_overlay_api()
+            if api is None:
+                return
+            user32 = api["user32"]
+            if user32.IsWindow(self._hwnd):
+                user32.ShowWindow(self._hwnd, 0)  # SW_HIDE
+                self.pump_messages()
         except Exception:
             pass
 
@@ -1345,10 +1606,14 @@ class _Win32LayeredSpotlightWindow:
         if sys.platform != "win32" or not self._hwnd:
             return
         try:
-            import ctypes
-            from ctypes import wintypes
-
-            user32 = ctypes.windll.user32
+            api = _get_win32_overlay_api()
+            if api is None:
+                return
+            ctypes = api["ctypes"]
+            wintypes = api["wintypes"]
+            user32 = api["user32"]
+            if not user32.IsWindow(self._hwnd):
+                return
             msg = wintypes.MSG()
             PM_REMOVE = 0x0001
             # Drain queued window messages non-blockingly so Windows never flags "Not Responding"
@@ -1362,16 +1627,19 @@ class _Win32LayeredSpotlightWindow:
 
     def destroy(self) -> None:
         self._visible = False
-        if sys.platform != "win32" or not self._hwnd:
+        hwnd = self._hwnd
+        self._hwnd = 0
+        if hwnd:
+            with _WIN32_CLASS_LOCK:
+                _SPOTLIGHT_HWND_MAP.pop(hwnd, None)
+        if sys.platform != "win32" or not hwnd:
             return
         try:
-            import ctypes
-
-            ctypes.windll.user32.DestroyWindow(self._hwnd)
+            api = _get_win32_overlay_api()
+            if api is not None and api["user32"].IsWindow(hwnd):
+                api["user32"].DestroyWindow(hwnd)
         except Exception:
             pass
-        finally:
-            self._hwnd = 0
 
 
 class _Win32SystemTrayIcon:
@@ -1479,7 +1747,6 @@ class _Win32MiniStatusPillWindow:
 
     def __init__(self, on_stop_cb: Optional[Callable[[], Any]] = None) -> None:
         self._hwnd: int = 0
-        self._class_registered: bool = False
         self._visible: bool = False
         self._on_stop_cb = on_stop_cb
         self._last_payload: Optional[Dict[str, Any]] = None
@@ -1521,11 +1788,13 @@ class _Win32MiniStatusPillWindow:
         if sys.platform != "win32" or not hwnd:
             return
         try:
-            import ctypes
-            from ctypes import wintypes
-
-            user32 = ctypes.windll.user32
-            gdi32 = ctypes.windll.gdi32
+            api = _get_win32_overlay_api()
+            if api is None:
+                return
+            ctypes = api["ctypes"]
+            wintypes = api["wintypes"]
+            user32 = api["user32"]
+            gdi32 = api["gdi32"]
 
             class PAINTSTRUCT(ctypes.Structure):
                 _fields_ = [
@@ -1605,72 +1874,16 @@ class _Win32MiniStatusPillWindow:
         if self._hwnd:
             return self._hwnd
         try:
-            import ctypes
-            from ctypes import wintypes
-
-            user32 = ctypes.windll.user32
-            kernel32 = ctypes.windll.kernel32
-            h_inst = kernel32.GetModuleHandleW(None)
-            cls_name = "JarvisSkyMiniStatusPill"
-            if not self._class_registered:
-                WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
-
-                WM_PAINT = 0x000F
-                WM_MOUSEACTIVATE = 0x0021
-                WM_LBUTTONDOWN = 0x0201
-                WM_LBUTTONUP = 0x0202
-
-                def _wnd_proc(hwnd: int, msg: int, wparam: int, lparam: int) -> int:
-                    if msg == WM_MOUSEACTIVATE:
-                        return MA_NOACTIVATE
-                    if msg == WM_LBUTTONDOWN:
-                        lx = ctypes.c_short(lparam & 0xFFFF).value
-                        ly = ctypes.c_short((lparam >> 16) & 0xFFFF).value
-                        self._pressed_close = is_point_in_rect(lx, ly, self._close_rect_local)
-                        return 0
-                    if msg == WM_LBUTTONUP:
-                        lx = ctypes.c_short(lparam & 0xFFFF).value
-                        ly = ctypes.c_short((lparam >> 16) & 0xFFFF).value
-                        was_pressed = self._pressed_close
-                        self._pressed_close = False
-                        if was_pressed and is_point_in_rect(lx, ly, self._close_rect_local):
-                            self._fire_stop()
-                        return 0
-                    if msg == WM_PAINT:
-                        self._paint_pill(hwnd)
-                        return 0
-                    return int(user32.DefWindowProcW(hwnd, msg, wparam, lparam))
-
-                self._wnd_proc_ref = WNDPROC(_wnd_proc)
-
-                class WNDCLASSEXW(ctypes.Structure):
-                    _fields_ = [
-                        ("cbSize", wintypes.UINT),
-                        ("style", wintypes.UINT),
-                        ("lpfnWndProc", WNDPROC),
-                        ("cbClsExtra", ctypes.c_int),
-                        ("cbWndExtra", ctypes.c_int),
-                        ("hInstance", wintypes.HINSTANCE),
-                        ("hIcon", wintypes.HICON),
-                        ("hCursor", wintypes.HANDLE),
-                        ("hbrBackground", wintypes.HBRUSH),
-                        ("lpszMenuName", wintypes.LPCWSTR),
-                        ("lpszClassName", wintypes.LPCWSTR),
-                        ("hIconSm", wintypes.HICON),
-                    ]
-
-                wc = WNDCLASSEXW()
-                wc.cbSize = ctypes.sizeof(WNDCLASSEXW)
-                wc.lpfnWndProc = self._wnd_proc_ref
-                wc.hInstance = h_inst
-                wc.lpszClassName = cls_name
-                user32.RegisterClassExW(ctypes.byref(wc))
-                self._class_registered = True
-
+            api, h_inst, cls_name = _ensure_pill_class_registered()
+            if api is None:
+                return 0
+            user32 = api["user32"]
             WS_POPUP = 0x80000000
             # Strictly NO WS_EX_TRANSPARENT so X Stop button receives clicks without stealing focus
             hwnd = int(user32.CreateWindowExW(PILL_EX_STYLE_MASK, cls_name, "", WS_POPUP, 0, 0, 1, 1, None, None, h_inst, None) or 0)
             if hwnd:
+                with _WIN32_CLASS_LOCK:
+                    _PILL_HWND_MAP[hwnd] = self
                 user32.SetLayeredWindowAttributes(hwnd, 0, 238, 0x2)  # LWA_ALPHA
                 self._hwnd = hwnd
             return self._hwnd
@@ -1693,12 +1906,14 @@ class _Win32MiniStatusPillWindow:
         if not hwnd:
             return
         try:
-            import ctypes
-
-            user32 = ctypes.windll.user32
-            gdi32 = ctypes.windll.gdi32
+            api = _get_win32_overlay_api()
+            if api is None:
+                return
+            user32 = api["user32"]
+            gdi32 = api["gdi32"]
+            wintypes = api["wintypes"]
             x, y, w, h = self._bounds
-            HWND_TOPMOST = -1
+            HWND_TOPMOST = wintypes.HWND(-1)
             SWP_NOACTIVATE = 0x0010
             SWP_SHOWWINDOW = 0x0040
             rgn = gdi32.CreateRoundRectRgn(0, 0, w + 1, h + 1, h, h)
@@ -1716,10 +1931,13 @@ class _Win32MiniStatusPillWindow:
         if sys.platform != "win32" or not self._hwnd:
             return
         try:
-            import ctypes
-
-            ctypes.windll.user32.ShowWindow(self._hwnd, 0)  # SW_HIDE
-            self.pump_messages()
+            api = _get_win32_overlay_api()
+            if api is None:
+                return
+            user32 = api["user32"]
+            if user32.IsWindow(self._hwnd):
+                user32.ShowWindow(self._hwnd, 0)  # SW_HIDE
+                self.pump_messages()
         except Exception:
             pass
 
@@ -1727,10 +1945,14 @@ class _Win32MiniStatusPillWindow:
         if sys.platform != "win32" or not self._hwnd:
             return
         try:
-            import ctypes
-            from ctypes import wintypes
-
-            user32 = ctypes.windll.user32
+            api = _get_win32_overlay_api()
+            if api is None:
+                return
+            ctypes = api["ctypes"]
+            wintypes = api["wintypes"]
+            user32 = api["user32"]
+            if not user32.IsWindow(self._hwnd):
+                return
             msg = wintypes.MSG()
             PM_REMOVE = 0x0001
             for _ in range(32):
@@ -1744,16 +1966,19 @@ class _Win32MiniStatusPillWindow:
     def destroy(self) -> None:
         self._visible = False
         self._pressed_close = False
-        if sys.platform != "win32" or not self._hwnd:
+        hwnd = self._hwnd
+        self._hwnd = 0
+        if hwnd:
+            with _WIN32_CLASS_LOCK:
+                _PILL_HWND_MAP.pop(hwnd, None)
+        if sys.platform != "win32" or not hwnd:
             return
         try:
-            import ctypes
-
-            ctypes.windll.user32.DestroyWindow(self._hwnd)
+            api = _get_win32_overlay_api()
+            if api is not None and api["user32"].IsWindow(hwnd):
+                api["user32"].DestroyWindow(hwnd)
         except Exception:
             pass
-        finally:
-            self._hwnd = 0
 
 
 @dataclass(frozen=True)

@@ -1075,7 +1075,11 @@ class JarvisPcDaemonServer:
     async def start(self) -> None:
         self._loop = asyncio.get_running_loop()
         self.floating_overlay.start()
-        self.hotkey_hub.start(loop=self._loop)
+        is_lazy_pynput = type(getattr(self.hotkey_hub, "backend", None)).__name__ == "LazyPynputHotkeyBackend"
+        if self.install_os_hooks or not is_lazy_pynput:
+            self.hotkey_hub.start(loop=self._loop)
+        else:
+            self.hotkey_hub.attach_loop(self._loop)
         # Consolidate keyboard hooks inside GlobalHotkeyHub; KillSwitch keeps mouse safety hooks on Windows!
         self.kill_switch.start(
             install_os_hooks=self.install_os_hooks,

@@ -66,6 +66,43 @@ def _normalize_key_name(raw_key: Any) -> str:
     return aliases.get(s, s)
 
 
+_SYSTEM_HOOK_PATCH_LOCK = threading.RLock()
+_SYSTEM_HOOK_PATCHED = False
+
+
+def wrap_hook_callback_int(fn: Callable[..., Any]) -> Callable[..., int]:
+    """Wraps a ctypes HOOKPROC/SystemHook._handler so it NEVER returns None or raises unhandled errors."""
+    def _safe_hook_handler(*args: Any, **kwargs: Any) -> int:
+        try:
+            res = fn(*args, **kwargs)
+            if res is None:
+                return 0
+            return int(res)
+        except Exception:
+            return 0
+
+    setattr(_safe_hook_handler, "_jarvis_int_guarded", True)
+    return _safe_hook_handler
+
+
+def _install_pynput_system_hook_int_guard() -> bool:
+    global _SYSTEM_HOOK_PATCHED
+    with _SYSTEM_HOOK_PATCH_LOCK:
+        if _SYSTEM_HOOK_PATCHED:
+            return True
+        try:
+            from pynput._util import win32 as pynput_win32  # type: ignore
+
+            hook_cls = getattr(pynput_win32, "SystemHook", None)
+            orig_handler = getattr(hook_cls, "_handler", None) if hook_cls is not None else None
+            if callable(orig_handler) and not getattr(orig_handler, "_jarvis_int_guarded", False):
+                setattr(hook_cls, "_handler", wrap_hook_callback_int(orig_handler))
+            _SYSTEM_HOOK_PATCHED = True
+            return True
+        except Exception:
+            return False
+
+
 class LazyPynputHotkeyBackend:
     """Lazy `pynput.keyboard.Listener` backend — ZERO top-level OS/hook imports."""
 
@@ -82,6 +119,7 @@ class LazyPynputHotkeyBackend:
                 self._running = True
                 return True
             try:
+                _install_pynput_system_hook_int_guard()
                 from pynput import keyboard  # Lazy import strictly inside start()
 
                 def _on_press(key: Any) -> None:

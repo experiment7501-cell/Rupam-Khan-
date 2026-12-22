@@ -271,6 +271,45 @@ class TestP0P2RemediationAndMiniPill(unittest.TestCase):
         daemon._on_pc_live_voice_state_change("IDLE")
         self.assertFalse(daemon.floating_overlay.is_pill_visible())
 
+    def test_win32_wndproc_and_hook_callbacks_always_return_int(self) -> None:
+        from pc_daemon.sky.floating_overlay import (
+            _WM_MOUSEACTIVATE,
+            _WM_NCDESTROY,
+            _pill_wnd_proc,
+            _spotlight_wnd_proc,
+            coerce_win32_lresult,
+        )
+        from pc_daemon.sky.hotkey_hub import wrap_hook_callback_int
+
+        self.assertEqual(coerce_win32_lresult(None), 0)
+        self.assertEqual(coerce_win32_lresult("bad"), 0)
+        self.assertEqual(coerce_win32_lresult(3), 3)
+
+        # WNDPROC callbacks never return None under normal, WM_MOUSEACTIVATE, or error inputs
+        res_spot = _spotlight_wnd_proc(0, _WM_NCDESTROY, 0, 0)
+        self.assertIsInstance(res_spot, int)
+        res_pill_ma = _pill_wnd_proc(0, _WM_MOUSEACTIVATE, 0, 0)
+        self.assertIs(type(res_pill_ma), int)
+        self.assertEqual(res_pill_ma, MA_NOACTIVATE)
+        res_pill_err = _pill_wnd_proc(None, None, None, None)  # type: ignore[arg-type]
+        self.assertIs(type(res_pill_err), int)
+        self.assertEqual(res_pill_err, 0)
+
+        # Hook wrapper guarantees explicit int when upstream SystemHook._handler returns None or raises
+        none_hook = wrap_hook_callback_int(lambda n, w, l: None)
+        self.assertIs(type(none_hook(0, 0, 0)), int)
+        self.assertEqual(none_hook(0, 0, 0), 0)
+
+        def _boom(*_a):
+            raise RuntimeError("hook teardown race")
+
+        err_hook = wrap_hook_callback_int(_boom)
+        self.assertIs(type(err_hook(0, 0, 0)), int)
+        self.assertEqual(err_hook(0, 0, 0), 0)
+
+        pass_hook = wrap_hook_callback_int(lambda n, w, l: 42)
+        self.assertEqual(pass_hook(0, 0, 0), 42)
+
 
 if __name__ == "__main__":
     unittest.main()

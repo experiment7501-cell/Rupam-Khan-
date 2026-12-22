@@ -129,7 +129,10 @@ class TestFifteenFixesPcHandlers(unittest.TestCase):
         self.assertTrue(otp_res.blocked_by_safety)
 
     def test_105_vision_ocr_live_uses_uia_fallback_or_honest_unavailable(self) -> None:
+        import base64
+
         # Non-dry-run with UIA text fallback succeeds cleanly + redacts prompt injection
+        # (stub headless screenshot so real Windows runner desktop text does not shadow UIA fallback)
         node = UiaNode(
             node_id=1,
             control_type="Text",
@@ -141,11 +144,28 @@ class TestFifteenFixesPcHandlers(unittest.TestCase):
             dry_run_os_effects=False,
             uia_engine=_FakeUiaEngine((node,)),
         )
+        uia_ctx.capture_screenshot_b64 = lambda: {"headlessFallback": True, "base64": ""}  # type: ignore[method-assign]
         res = dispatch_capability(uia_ctx, "#105", {})
         self.assertTrue(res.ok)
         self.assertEqual(res.data["channel"], "UIA_TEXT_FALLBACK")
         self.assertTrue(res.data["injectionFiltered"])
         self.assertIn("[REDACTED_PROMPT_INJECTION]", res.data["text"])
+
+        # Empty/blank OCR command output on Windows/Linux must also fall back to UIA or honest OCR_UNAVAILABLE
+        blank_png_b64 = base64.b64encode(
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15c4"
+            b"\x00\x00\x00\nIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82"
+        ).decode("ascii")
+        blank_ocr_uia_ctx = ExecutionContext(
+            workspace_root=self.tmp_dir,
+            dry_run_os_effects=False,
+            uia_engine=_FakeUiaEngine((node,)),
+        )
+        blank_ocr_uia_ctx.capture_screenshot_b64 = lambda: {"headlessFallback": False, "base64": blank_png_b64}  # type: ignore[method-assign]
+        blank_ocr_uia_ctx.run_safe_command = lambda *a, **kw: (0, "", "")  # type: ignore[method-assign]
+        res_blank = dispatch_capability(blank_ocr_uia_ctx, "#105", {})
+        self.assertTrue(res_blank.ok)
+        self.assertEqual(res_blank.data["channel"], "UIA_TEXT_FALLBACK")
 
         # Non-dry-run with no OCR/UIA text fails honestly instead of returning fake window title
         no_ocr_ctx = ExecutionContext(workspace_root=self.tmp_dir, dry_run_os_effects=False, uia_engine=None)

@@ -608,8 +608,10 @@ class KillSwitchController:
         try:
             from ctypes import wintypes
 
-            user32 = ctypes.windll.user32
-            kernel32 = ctypes.windll.kernel32
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            user32.CallNextHookEx.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM]
+            user32.CallNextHookEx.restype = ctypes.c_ssize_t
             self._hook_thread_id = kernel32.GetCurrentThreadId()
 
             # Elevate hook thread priority so physical user interrupts win over busy workers
@@ -646,19 +648,33 @@ class KillSwitchController:
 
             @HOOKPROC
             def kb_proc(n_code: int, w_param: int, l_param: int) -> int:
-                if n_code >= 0 and w_param in (WM_KEYDOWN, WM_SYSKEYDOWN):
-                    kb = ctypes.cast(l_param, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
-                    injected = bool(kb.flags & LLKHF_INJECTED)
-                    self.handle_key_event(vk_code=int(kb.vkCode), injected=injected, is_key_down=True)
-                return user32.CallNextHookEx(None, n_code, w_param, l_param)
+                try:
+                    if n_code >= 0 and w_param in (WM_KEYDOWN, WM_SYSKEYDOWN):
+                        kb = ctypes.cast(l_param, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
+                        injected = bool(kb.flags & LLKHF_INJECTED)
+                        self.handle_key_event(vk_code=int(kb.vkCode), injected=injected, is_key_down=True)
+                except Exception:
+                    pass
+                try:
+                    nxt = user32.CallNextHookEx(None, n_code, w_param, l_param)
+                    return int(nxt) if nxt is not None else 0
+                except Exception:
+                    return 0
 
             @HOOKPROC
             def mouse_proc(n_code: int, w_param: int, l_param: int) -> int:
-                if n_code >= 0 and w_param == WM_MOUSEMOVE:
-                    ms = ctypes.cast(l_param, ctypes.POINTER(MSLLHOOKSTRUCT)).contents
-                    injected = bool(ms.flags & LLMHF_INJECTED)
-                    self.handle_mouse_move(x=int(ms.pt.x), y=int(ms.pt.y), injected=injected)
-                return user32.CallNextHookEx(None, n_code, w_param, l_param)
+                try:
+                    if n_code >= 0 and w_param == WM_MOUSEMOVE:
+                        ms = ctypes.cast(l_param, ctypes.POINTER(MSLLHOOKSTRUCT)).contents
+                        injected = bool(ms.flags & LLMHF_INJECTED)
+                        self.handle_mouse_move(x=int(ms.pt.x), y=int(ms.pt.y), injected=injected)
+                except Exception:
+                    pass
+                try:
+                    nxt = user32.CallNextHookEx(None, n_code, w_param, l_param)
+                    return int(nxt) if nxt is not None else 0
+                except Exception:
+                    return 0
 
             h_mod = kernel32.GetModuleHandleW(None)
             h_kb = None
