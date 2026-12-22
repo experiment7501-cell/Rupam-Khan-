@@ -31,7 +31,6 @@ import com.jarvis.assistant.hyperawareness.JarvisBrainSurface
 import com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics
 import com.jarvis.assistant.hyperawareness.LastTurnPipelineSnapshot
 import com.jarvis.assistant.hyperawareness.LiveVoiceAwarenessSnapshot
-import com.jarvis.assistant.hyperawareness.ProactiveEvaluationContext
 import com.jarvis.assistant.hyperawareness.QuietCoWorkingMode
 import com.jarvis.assistant.hyperawareness.UnifiedAmbientFusionEngine
 import com.jarvis.assistant.hyperawareness.UnifiedJarvisSoulProvider
