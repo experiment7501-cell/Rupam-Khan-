@@ -157,13 +157,15 @@ class GeminiAgentActionPlanner(
  * so Gemini Live speaks & listens normally. The next yes/no turn calls [resolvePendingConfirmation].
  */
 class AndroidAutonomousAgent(
-    private val gestureEngine: UniversalGestureEngine = UniversalGestureEngine(),
+    gestureEngine: UniversalGestureEngine? = null,
     private val backend: GestureDispatchBackend = RealAccessibilityGestureBackend(),
     private val planner: AgentActionPlanner = GeminiAgentActionPlanner(),
     private val visionEngine: AndroidVisionSomEngine = AndroidVisionSomEngine(),
     private val skillCache: ProceduralSkillCache = ProceduralSkillCache(),
     private val clockMs: () -> Long = { System.currentTimeMillis() }
 ) {
+    private val gestureEngine: UniversalGestureEngine =
+        gestureEngine ?: UniversalGestureEngine(backend = backend)
     private val lock = Any()
     @Volatile
     private var pendingConfirmation: PendingTierCConfirmation? = null

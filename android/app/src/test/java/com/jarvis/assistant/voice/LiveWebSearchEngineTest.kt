@@ -46,6 +46,7 @@ class LiveWebSearchEngineTest {
 
     @After
     fun tearDown() {
+        LiveWebSearchEngine.resetLastResultCode()
         server.shutdown()
     }
 
@@ -237,11 +238,11 @@ class LiveWebSearchEngineTest {
 
     @Test
     fun retryAndHttpErrorClassification_handles503Retry401And429Cleanly() = runBlocking {
-        // 503 followed by 200 -> single retry succeeds
+        // 503 on primary model falls back cleanly to 2nd candidate model -> succeeds (MAX_SEARCH_ATTEMPTS = 2)
         server.enqueue(MockResponse().setResponseCode(503).setBody("""{"error":{"message":"Service busy"}}"""))
         server.enqueue(MockResponse().setResponseCode(200).setBody(groundedResponseJson("Recovered after 503")))
 
-        val engine = newEngine()
+        val engine = newEngine(models = listOf("gemini-3.8-flash", "gemini-3.8-flash-lite"))
         val recovered = engine.search("retry test", validTestApiKey, true)
         assertTrue(recovered is SearchResult.Success)
         assertEquals("Recovered after 503", (recovered as SearchResult.Success).summary)
@@ -253,12 +254,15 @@ class LiveWebSearchEngineTest {
         assertTrue(unauthorized is SearchResult.InvalidApiKey)
         assertEquals(3, server.requestCount)
 
-        // 429 -> single retry then QuotaExceeded
-        server.enqueue(MockResponse().setResponseCode(429).setBody("""{"error":{"message":"Rate limit"}}"""))
+        // 429 -> immediate 60s circuit-breaker (ZERO retry storm) and follow-up search stays blocked for 60s
         server.enqueue(MockResponse().setResponseCode(429).setBody("""{"error":{"message":"Rate limit"}}"""))
         val quota = engine.search("quota test", validTestApiKey, true)
         assertTrue(quota is SearchResult.QuotaExceeded)
-        assertEquals(5, server.requestCount)
+        assertEquals(4, server.requestCount)
+
+        val blockedFollowUp = engine.search("quota follow up", validTestApiKey, true)
+        assertTrue(blockedFollowUp is SearchResult.QuotaExceeded)
+        assertEquals(4, server.requestCount)
     }
 
     @Test

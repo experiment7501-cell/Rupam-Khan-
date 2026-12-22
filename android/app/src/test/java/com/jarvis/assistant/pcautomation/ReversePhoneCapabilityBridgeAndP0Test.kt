@@ -18,6 +18,7 @@ import com.jarvis.assistant.autoreply.TypingDelayAbortReason
 import com.jarvis.assistant.data.JarvisSettingsStore
 import com.jarvis.assistant.data.JarvisVaultDatabase
 import com.jarvis.assistant.vision.HardwareTorchController
+import com.jarvis.assistant.voice.GeminiModelResolver
 import com.jarvis.assistant.voice.LiveWebSearchEngine
 import com.jarvis.assistant.voice.SearchResult
 import kotlinx.coroutines.runBlocking
@@ -46,12 +47,14 @@ class ReversePhoneCapabilityBridgeAndP0Test {
         context = ApplicationProvider.getApplicationContext()
         ReversePhoneCapabilityBridge.resetForTesting()
         LiveWebSearchEngine.resetQuotaCircuitBreakerForTesting()
+        GeminiModelResolver.clearCacheForTesting()
     }
 
     @After
     fun tearDown() {
         ReversePhoneCapabilityBridge.resetForTesting()
         LiveWebSearchEngine.resetQuotaCircuitBreakerForTesting()
+        GeminiModelResolver.clearCacheForTesting()
     }
 
     @Test
