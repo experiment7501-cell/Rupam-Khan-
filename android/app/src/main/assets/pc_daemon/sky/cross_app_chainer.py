@@ -74,8 +74,40 @@ from .vision_som_engine import UrllibGeminiGenerateTransport
 LOGGER = logging.getLogger("jarvis.pc_daemon.sky.chainer")
 
 MAX_CHAIN_STEPS = 12
+MAX_AUTONOMOUS_CHECKIN_STEPS = 8
 MAX_SELF_HEAL_RETRIES = 2
 MAX_VISION_CALLS_PER_STEP = 1
+
+_SAFE_POPUP_CONTEXT_RE = re.compile(
+    r"\b(?:cookie|cookies|consent|privacy\s+banner|newsletter|subscribe|promo|notification\s+prompt|sign\s+in\s+with\s+google)\b",
+    re.IGNORECASE,
+)
+_SAFE_POPUP_BUTTON_RE = re.compile(
+    r"^\s*(?:accept\s+cookies|accept\s+all\s+cookies|reject\s+all|reject\s+cookies|not\s+now|no\s+thanks|dismiss|close|skip)\s*$",
+    re.IGNORECASE,
+)
+_DANGEROUS_POPUP_DENY_RE = re.compile(
+    r"\b(?:permission|allow\s+access|camera|microphone|location|uac|administrator|elevation|user\s+account\s+control|"
+    r"security|defender|firewall|antivirus|bank|upi|otp|payment|checkout|pay\s+now|buy\s+now|transfer|"
+    r"delete|remove\s+permanently|uninstall|format|reset|confirm\s+order|submit|send\s+money)\b",
+    re.IGNORECASE,
+)
+
+
+def is_safe_benign_popup_dismiss(window_title: str, node_label: str, context_text: str = "") -> bool:
+    """
+    Strict allowlist/denylist guard for auto-dismissing benign cookie/newsletter banners.
+    NEVER allows clicking OS permissions, UAC/security alerts, banking/payment dialogs, or Delete/Confirm.
+    """
+    lbl = str(node_label or "").strip()
+    if not lbl:
+        return False
+    combined = " ".join(filter(None, [window_title, lbl, context_text]))
+    if _DANGEROUS_POPUP_DENY_RE.search(combined):
+        return False
+    if not _SAFE_POPUP_BUTTON_RE.match(lbl):
+        return False
+    return bool(_SAFE_POPUP_CONTEXT_RE.search(combined))
 
 _JSON_BLOCK_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)```", re.IGNORECASE)
 
@@ -529,6 +561,8 @@ class CrossAppPlanActVerifyEngine:
         hud_update_cb: Optional[Callable[[str, str], None]] = None,
         step_progress_cb: Optional[Callable[[Dict[str, Any]], Any]] = None,
         vision_heal_cb: Optional[Callable[[ChainStepSpec, str, str, int], StepOutcome]] = None,
+        active_window_cache: Any = None,
+        spotlight_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
     ) -> None:
         self._lock = threading.RLock()
         self.firewall = firewall or PcPrivacyFirewall()
@@ -546,9 +580,14 @@ class CrossAppPlanActVerifyEngine:
         self._hud_update_cb = hud_update_cb
         self._step_progress_cb = step_progress_cb
         self._vision_heal_cb = vision_heal_cb
+        self.active_window_cache = active_window_cache
+        self._spotlight_cb = spotlight_cb
 
         self._active_chain_id: Optional[str] = None
         self._active_cancel_event = threading.Event()
+        self._task_epoch: int = 0
+        self._partial_completed_steps: List[str] = []
+        self._last_verified_state: str = ""
 
         # Live Wave 3 telemetry counters
         self._chains_executed: int = 0
@@ -573,6 +612,42 @@ class CrossAppPlanActVerifyEngine:
     def active_chain_id(self) -> Optional[str]:
         with self._lock:
             return self._active_chain_id
+
+    @property
+    def current_task_epoch(self) -> int:
+        with self._lock:
+            return int(self._task_epoch)
+
+    def get_partial_state_snapshot(self) -> Dict[str, Any]:
+        with self._lock:
+            return {
+                "taskEpoch": int(self._task_epoch),
+                "activeChainId": self._active_chain_id or "",
+                "partialCompletedSteps": list(self._partial_completed_steps[-8:]),
+                "lastVerifiedState": self._last_verified_state,
+            }
+
+    def abort_epoch(self, new_epoch: int, reason: str = "USER_INTERRUPT") -> Dict[str, Any]:
+        """Monotonic <150ms interrupt preserving partial verified state for seamless live pivot."""
+        with self._lock:
+            if new_epoch <= self._task_epoch:
+                self._task_epoch += 1
+            else:
+                self._task_epoch = int(new_epoch)
+            eff_epoch = self._task_epoch
+            was_active = self._active_chain_id is not None
+            if was_active:
+                self._active_cancel_event.set()
+                self._chain_kill_switch_aborts += 1
+            snapshot = {
+                "aborted": was_active,
+                "taskEpoch": eff_epoch,
+                "reason": str(reason or "USER_INTERRUPT"),
+                "partialCompletedSteps": list(self._partial_completed_steps[-8:]),
+                "lastVerifiedState": self._last_verified_state,
+            }
+        self.approval_coordinator.cancel_all(reason="CANCELLED", source="abort_epoch")
+        return snapshot
 
     def cancel_active_chain(self, reason: str = "USER_CANCEL", *, from_kill_switch: bool = False) -> bool:
         with self._lock:
@@ -684,6 +759,8 @@ class CrossAppPlanActVerifyEngine:
         chain_id: Optional[str] = None,
         step_executor_override: Optional[Callable[[ChainStepSpec, RiskDecision, int], StepOutcome]] = None,
         approval_timeout_sec: Optional[float] = None,
+        task_epoch: Optional[int] = None,
+        allow_extended_steps: bool = False,
     ) -> ChainExecutionResult:
         cid = (chain_id or f"chain_{secrets.token_hex(5)}").strip()
         with self._lock:
@@ -698,6 +775,13 @@ class CrossAppPlanActVerifyEngine:
                 )
             self._active_chain_id = cid
             self._active_cancel_event.clear()
+            if task_epoch is not None and int(task_epoch) >= self._task_epoch:
+                self._task_epoch = int(task_epoch)
+            else:
+                self._task_epoch += 1
+            my_epoch = int(self._task_epoch)
+            self._partial_completed_steps = []
+            self._last_verified_state = ""
             self._chains_executed += 1
 
         gen_start = self.abort_token.snapshot_generation()
@@ -835,8 +919,10 @@ class CrossAppPlanActVerifyEngine:
                         message=ymsg,
                     )
 
-                # Gate 1: Kill-Switch / Cancel (< 100ms preemption)
-                if self._active_cancel_event.is_set() or self.abort_token.is_cancelled(gen_start):
+                # Gate 1: Kill-Switch / task_epoch Cancel (< 100ms preemption)
+                with self._lock:
+                    epoch_stale = self._task_epoch != my_epoch
+                if epoch_stale or self._active_cancel_event.is_set() or self.abort_token.is_cancelled(gen_start):
                     _flush_speculative_streak()
                     self._notify_hud("Theek hai, chain turant rok di.", "aborted")
                     return ChainExecutionResult(
@@ -849,9 +935,63 @@ class CrossAppPlanActVerifyEngine:
                         plan_tainted=plan_tainted,
                         model_used=model_used,
                         self_heal_count=self_heals_this_chain,
-                        error="ABORTED_BY_KILL_SWITCH",
+                        error="ABORTED_BY_EPOCH" if epoch_stale else "ABORTED_BY_KILL_SWITCH",
                         message="Chain immediately aborted; completed Tier B steps remain reversible.",
                     )
+
+                # Gate 1b: Safe Autonomous Check-In after 8 continuous steps
+                if not allow_extended_steps and completed_count >= MAX_AUTONOMOUS_CHECKIN_STEPS:
+                    _flush_speculative_streak()
+                    with self._lock:
+                        self._chains_paused_blocked += 1
+                    checkin_msg = f"8 steps complete ho gaye — kya aage ke {len(parsed_steps) - completed_count} steps continue karoon?"
+                    self._notify_hud(checkin_msg, "paused_checkin")
+                    return ChainExecutionResult(
+                        ok=False,
+                        chain_id=cid,
+                        status="PAUSED",
+                        step_results=step_results,
+                        completed_steps=completed_count,
+                        total_steps=len(parsed_steps),
+                        plan_tainted=plan_tainted,
+                        model_used=model_used,
+                        self_heal_count=self_heals_this_chain,
+                        error="CHECKIN_REQUIRED_AFTER_8_STEPS",
+                        message=checkin_msg,
+                    )
+
+                # Gate 1c: <1ms Pre-Action Focus Guard before batched shortcut or typing steps
+                act_lower = step.action.lower().removeprefix("pc_")
+                if (
+                    self.active_window_cache is not None
+                    and step.process_name
+                    and act_lower in ("sky_execute_shortcut", "sky_mouse_keyboard_act", "execute_shortcut", "type_text", "hotkey")
+                ):
+                    try:
+                        fg_snap = self.active_window_cache.get(force_refresh=False)
+                        fg_proc = str(getattr(fg_snap, "process_name", "") or "").strip().lower()
+                        exp_proc = step.process_name.strip().lower()
+                        if fg_proc and exp_proc and fg_proc != exp_proc and exp_proc not in fg_proc:
+                            _flush_speculative_streak()
+                            with self._lock:
+                                self._chains_paused_blocked += 1
+                            focus_msg = f"Focus '{fg_proc}' par badal gaya tha — '{exp_proc}' mein galti se type nahi kiya."
+                            self._notify_hud(focus_msg, "focus_guard_paused")
+                            return ChainExecutionResult(
+                                ok=False,
+                                chain_id=cid,
+                                status="PAUSED",
+                                step_results=step_results,
+                                completed_steps=completed_count,
+                                total_steps=len(parsed_steps),
+                                plan_tainted=plan_tainted,
+                                model_used=model_used,
+                                self_heal_count=self_heals_this_chain,
+                                error="FOCUS_CHANGED_PRE_ACTION",
+                                message=focus_msg,
+                            )
+                    except Exception:
+                        pass
 
                 # UFO2 Speculative Multi-Action Batching tracker (<= 4 consecutive safe Tier A shortcut/nav steps)
                 if _is_speculative_eligible(step):
@@ -1085,6 +1225,27 @@ class CrossAppPlanActVerifyEngine:
                         message="Step verify nahi hua, chain safely pause kar di.",
                     )
                 completed_count += 1
+                with self._lock:
+                    self._partial_completed_steps.append(f"{step.action}:ok")
+                    self._last_verified_state = self.firewall.scrub_text(
+                        step_outcome.message or step.description or step.window_title or step.action
+                    ).sanitized_text[:120]
+                if self._spotlight_cb is not None and isinstance(step.arguments, dict):
+                    sp_rect = step.arguments.get("rect")
+                    if isinstance(sp_rect, dict) and {"left", "top", "right", "bottom"} <= set(sp_rect.keys()):
+                        try:
+                            self._spotlight_cb(
+                                {
+                                    "rect": sp_rect,
+                                    "label": " ".join((step.node_label or step.action).split()[:3]),
+                                    "mode": "auto_act",
+                                    "task_epoch": my_epoch,
+                                    "coords_are_physical": True,
+                                    "ttl_ms": 2500,
+                                }
+                            )
+                        except Exception:
+                            pass
 
             _flush_speculative_streak()
             if self.shortcut_turbo is not None and goal:

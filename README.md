@@ -47,11 +47,12 @@ Built from the ground up for real-world Indian multilingual life — fluent acro
 
 | Capability | Ordinary AI Chatbots | JARVIS AI Assistant V7.5 |
 | :--- | :--- | :--- |
-| **OS Execution** | Text-only suggestions inside one app | Real Android Accessibility & hardware control plus **113 Windows PC capabilities** |
-| **Visual Verification** | Blind guesses or premature *"Done!"* replies | Closed-loop **`Pre-Act → Act → Post-Act`** screen verification before confirming completion |
+| **OS Execution** | Text-only suggestions inside one app | **114 Android capabilities**, **113 Windows PC capabilities**, and **18 Sky RPCs** |
+| **Skydive OODA & HUD** | Blind guesses or premature *"Done!"* replies | Tiered **OS API → `browser_turbo` → UIA/A11y → SoM `[1],[2]`** execution with **Mode A/B click-through HUD** (`<=6s` watchdog) and `Pre-Act → Act → Post-Act` verification |
+| **Live Steering & Pivot** | Rigid chains that restart from zero on interrupt | Monotonic **`task_epoch` `<150ms` barge-in abort** with one-shot (`<=60` token) pivot context injection |
 | **Media Co-Existence Hearing** | Goes silent or crashes whenever YouTube plays | Keeps hearing inside **YouTube, Reels & video apps** (playing or paused) with transient ducking & GSM/VoIP call handoff |
-| **Living Memory & Continuity** | Forgets context between sessions | Instant Turn-1 fact extraction, **SQLite v23 `Chapters` / `Lore` / `Living Vaults`**, and a 4-Axis Neuro-Affective Engine |
-| **Privacy Protection** | Sends raw screens blindly to cloud APIs | On-device **ML Kit OCR + `FLAG_SECURE` Privacy Shield** enforces `0 FPS` blackout on OTPs, UPI PINs & banking apps |
+| **Lean Local Memory** | Forgets basics or bloats every prompt | Instant Turn-1 fact extraction backed by **SQLite v23** and a bounded **`<= 200`-token** local memory budget (`<= 1450`-token core prompt) |
+| **On-Demand Watch Mode & Privacy** | Streams raw screens continuously to cloud APIs | Emits **1 immediate cropped keyframe** then **`0 FPS` static suppression**, plus offline **ML Kit OCR + `FLAG_SECURE` Privacy Shield** |
 | **Phone-to-PC Control** | Requires separate apps or cloud relays | Control Windows from bed over **Direct E2EE local Wi-Fi / Hotspot** with Encrypted QR pairing and One-Soul sync |
 
 ---
@@ -66,22 +67,24 @@ Built from the ground up for real-world Indian multilingual life — fluent acro
 ### Cinema-Grade 24kHz Live Voice & Affective Speech
 - **Loud Stereo Playback & Affective Dialogue:** Full `MODE_NORMAL` loudspeaker output paired with Gemini Live **`v1alpha` Affective Audio** so tone, warmth, and pacing respond naturally to the moment.
 - **Adaptive Barge-In:** Interrupt smoothly mid-sentence with **`20ms` instant headset/earbuds** barge-in and **`~65ms` loudspeaker-safe** gating to prevent mid-sentence self-cutoffs.
-- **Always-On Wake-Word & Proactive Companion:** Hands-free background wake-word listening plus scheduled proactive check-ins that respect live voice calls, Quiet Hours, and DND — complete with a **250ms echo-settle tail** and a guaranteed **10-second reply window**.
+- **Always-On Wake-Word & 10s Follow-Up Window:** Hands-free background wake-word listening plus a **10-second post-turn follow-up mic window** with a **250ms echo-settle tail** so conversations flow naturally without nagging check-ins.
 
-### Living Memory & Relationship Continuity
+### Lean Local Memory & Live Steering
 - **Real-Time Turn-1 Memory Extraction:** Learns explicit personal facts (name, city, work/study, likes/dislikes) on the very first turn across English, Hinglish, Hindi, and Bengali — with strict OTP, PIN, password, and API-key redaction *before* storage.
-- **SQLite v23 Living Soul (`JarvisAutonomousDatabase`):** Organizes long-term history into **`Chapters`**, **`Lore`**, **`Living Vaults`**, **`Opinions`**, and **`Bets`**, paired with automatic **30-day self-maintaining WAL hygiene**.
-- **4-Axis Neuro-Affective Engine:** Tracks conversational continuity across **`Valence`**, **`Arousal`**, **`Attachment`**, and **`Hurt`** so personality stays consistent across Android Live Voice, Text Chat, and your Windows PC.
+- **Bounded SQLite v23 Storage (`JarvisAutonomousDatabase`):** Keeps local recall fast and Free-Tier friendly inside a strict **`<= 200`-token** memory budget with automatic **30-day WAL hygiene** and zero bloated synthetic-emotion prompts.
+- **Monotonic `task_epoch` Live Steering:** Interrupt any in-flight Android or PC task in **`<150ms`**; stale queued actions fail in **`<1ms`** while verified partial progress carries forward as a **one-shot `<= 60`-token** pivot note into your very next turn.
 
 ---
 
 ## What JARVIS Can Do on Android
 
-### Adaptive Sky-Vision & Hands-Free OS Automation
-- Unified **`VisionFrameArbitrator`** coordinates Passive Live Screen Share (`1 FPS` active / `0.2 FPS` static), Automation Burst (up to **`2 FPS`** when MediaProjection is on), and zero-popup Accessibility **`takeScreenshot`** fallback (`<= 1 FPS`).
+### Skydive OODA, Mode A/B HUD & On-Demand Watch Mode
+- Unified **`VisionFrameArbitrator`** emits **1 immediate cropped keyframe** whenever Watch Mode starts or a visual query fires, then enforces **`0 FPS` static suppression** (`diff <= 2.5%`) to protect Free-Tier quota — plus zero-popup Accessibility **`takeScreenshot`** fallback (`<= 1 FPS`).
+- **Click-Through Mode A/B Transparent HUD:** Highlights targets automatically during actions (**Mode A** Terracotta ring + click ripple + 2–3 word tag) and points clearly when you need to tap (**Mode B** Teal circle + arrow) — auto-dismissing on your next tap, app switch, abort, or **`<= 6s` hard watchdog**.
+- **Local Set-of-Mark (`[1],[2]`) & Safe Benign Popup Guard:** Overlays compact local numbered tags from clickable non-password Accessibility bounds when the planner needs visual grounding, and auto-dismisses strictly allowlisted cookie/newsletter banners (never OS permissions, UAC, banking, or `Delete`/`Confirm`).
 - **`<300ms` Fast Feed Navigation:** Instant hands-free Accessibility swipes for **Instagram Reels & YouTube Shorts** (*"scroll karo"*, *"next reel"*, *"pichhli reel"*) without wasting screenshot roundtrips.
 - **Bulletproof YouTube Track Switching & Auto-Ad-Skip:** Devanagari/Bengali-to-Latin aware track matching, organic non-channel/non-Short selection, ad-safe watch-page confirmation, and automatic **Skip Ad** tapping.
-- Single-flight automation leases restore your original camera/screen baseline cleanly in `finally` blocks and surface a one-tap Accessibility Settings shortcut if blocked.
+- Single-flight automation leases with an **8-step safe check-in** restore your original camera/screen baseline cleanly in `finally` blocks and surface a one-tap Accessibility Settings shortcut if blocked.
 
 ### Universal Media Co-Existence Listening
 - Keeps Live Voice listening seamlessly inside **YouTube, Instagram Reels, Spotify, and video apps** — whether media is actively **playing or paused**.
@@ -105,9 +108,10 @@ Built from the ground up for real-world Indian multilingual life — fluent acro
 
 ## Windows PC Companion (`pc_daemon` V7.5)
 
-- **Control Your Entire PC From Bed via Phone Live Call:** Talk naturally on your phone while your PC sits across the room — launch apps, open websites or folders, play YouTube tracks, control volume/media, take screenshots, sync clipboard, or lock/sleep Windows (**113 registered capabilities**). Keeps audio on your phone by default, with an optional **`Auto-transfer active call to PC on unlock`** toggle.
-- **Adaptive `1–2 FPS` DXGI Sky-Vision Automation:** Captures the Windows desktop capped at `768px` / JPEG `q=60` (`2 FPS` on active changes, `1 FPS` static, `0 FPS` when idle), normalizes clicks across **`100% / 125% / 150%` HiDPI displays**, verifies actions visually, and honestly detects **locked (`Win+L`) or UAC secure desktops**.
-- **Direct E2EE Zero-Touch Pairing & Resilience:** Sets up via a **1-line PowerShell installer** or **Offline ZIP bundle**, pairs with an **Encrypted QR Code** over local Wi-Fi or Phone Hotspot, and keeps memory synchronized via **One-Soul Live Sync**. Hardened with a **Win32 single-instance mutex**, **UTF-8 safe logging** for Hindi/Bengali output, and automatic **sleep/wake tunnel recovery**.
+- **Control Your Entire PC From Bed via Phone Live Call:** Talk naturally on your phone while your PC sits across the room — launch apps, run browser workflows, play YouTube tracks, control volume/media, take screenshots, sync clipboard, or lock/sleep Windows (**113 registered capabilities** + **18 Sky RPCs**). Keeps audio on your phone by default, with an optional **`Auto-transfer active call to PC on unlock`** toggle.
+- **Skydive Speed & Pre-Action Safety:** Combines **`active_window_cache`** (zero scan lag), **`browser_turbo`** (direct URL/YouTube/batched shortcut launch), **real Windows UIA COM patterns** (`Invoke`, `Value`, `Text`, `Toggle`, `SelectionItem`, `Scroll`), a **`<1ms` Pre-Action Focus Guard**, and **`task_epoch` `<150ms` abort/pivot** with an **8-step safe check-in**.
+- **On-Demand DXGI Sky-Vision & Click-Through Spotlight:** Emits **1 immediate cropped active-window keyframe** (`<=768px`, JPEG `q=60`) on Watch Mode start or query, then suppresses static frames (`0 FPS` when `diff <= 2.5%`). Renders non-activating click-through Win32 spotlights (`<=6s` watchdog) and honestly detects **locked (`Win+L`) or UAC secure desktops**.
+- **Direct E2EE Zero-Touch Pairing & Resilience:** Sets up via a **1-line PowerShell installer** or **Offline ZIP bundle**, pairs with an **Encrypted QR Code** over local Wi-Fi or Phone Hotspot, and stays hardened with a **Win32 single-instance mutex**, **UTF-8 safe logging** for Hindi/Bengali output, and automatic **sleep/wake tunnel recovery**.
 
 ---
 
@@ -146,8 +150,8 @@ Built from the ground up for real-world Indian multilingual life — fluent acro
 
 | Path | Description |
 | :--- | :--- |
-| `android/` | Native Android app (`com.jarvis.assistant`, Kotlin, Jetpack Compose, SQLite v23, Vision Arbitrator, Live Voice, Accessibility, Auto-Reply, Robolectric test suite) |
-| `pc_daemon/` | Windows PC Companion V7.5 (`pc_daemon`, 113 capabilities, DXGI Sky-Vision, DPAPI vault, One-Soul sync, E2EE pairing, `unittest` suite) |
+| `android/` | Native Android app (`com.jarvis.assistant`, Kotlin, Jetpack Compose, **114 capabilities**, **18 Sky RPCs**, SQLite v23, Vision Arbitrator, Mode A/B HUD, `task_epoch` Pivot, Robolectric test suite) |
+| `pc_daemon/` | Windows PC Companion V7.5 (`pc_daemon`, **113 capabilities**, **18 Sky RPCs**, `browser_turbo`, `active_window_cache`, real UIA COM patterns, DXGI Sky-Vision, DPAPI vault, E2EE pairing, `unittest` suite) |
 | `docs/assets/` | GitHub-safe pure inline SVG showcase visuals (`jarvis-hero-banner.svg`, CTA pills, and `jarvis-architecture.svg`) |
 | `.github/workflows/` | Automated 5-gate CI verification, Android Lint, signed APK release publishing, and Windows `pc_daemon` checks |
 | `public/` | Legacy assets retained intact for CI monorepo isolation |

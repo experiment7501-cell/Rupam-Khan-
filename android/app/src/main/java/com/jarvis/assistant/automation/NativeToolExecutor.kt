@@ -706,6 +706,7 @@ class NativeToolExecutor(
             "android_autonomous_goal" -> {
                 val goal = args.optString("goal", "").trim()
                 val appHint = args.optString("app_hint", "").trim()
+                val taskEpoch = args.optLong("task_epoch", TaskEpochCoordinator.beginNewEpoch())
                 when (
                     val leased = VisionFrameArbitrator.withAutomationLease(
                         reason = "Autonomous goal: ${goal.take(40)}"
@@ -714,7 +715,9 @@ class NativeToolExecutor(
                             sharedAutonomousAgent.runGoal(
                                 goal = goal,
                                 appHint = appHint,
-                                apiKey = settingsStore.current.geminiApiKey
+                                apiKey = settingsStore.current.geminiApiKey,
+                                taskEpoch = taskEpoch,
+                                allowExtendedSteps = args.optBoolean("allow_extended_steps", false)
                             )
                         }
                     }
@@ -725,6 +728,7 @@ class NativeToolExecutor(
                             .put("ok", outcome.ok)
                             .put("status", outcome.status)
                             .put("stepsExecuted", outcome.stepsExecuted)
+                            .put("taskEpoch", taskEpoch)
                             .put("message", outcome.message)
                     }
                     is AutomationLeaseOutcome.Blocked -> JSONObject()
@@ -747,6 +751,13 @@ class NativeToolExecutor(
             }
 
             "android_ui_act" -> {
+                val reqEpoch = args.optLong("task_epoch", 0L)
+                if (reqEpoch > 0L && !TaskEpochCoordinator.isCurrent(reqEpoch)) {
+                    return JSONObject()
+                        .put("ok", false)
+                        .put("error", "ABORTED_BY_EPOCH")
+                        .put("message", "Skipped stale action from an interrupted task.")
+                }
                 val act = args.optString("action", "scroll").trim().lowercase()
                 val dir = args.optString("direction", "down").trim().lowercase()
                 val targetText = args.optString("target_text", "").trim()

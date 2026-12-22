@@ -173,17 +173,29 @@ class AndroidAutonomousAgent(
         return TIER_C_REGEX.containsMatchIn(hay)
     }
 
+    fun isSafeBenignPopupDismiss(screen: GroundedScreenSnapshot, element: GroundedUiElement): Boolean {
+        val lbl = element.label.trim()
+        if (lbl.isEmpty() || element.isPassword) return false
+        val context = "${screen.packageName} ${screen.elements.take(12).joinToString(" ") { it.label }} $lbl"
+        if (DANGEROUS_POPUP_DENY_REGEX.containsMatchIn(context)) return false
+        if (!SAFE_POPUP_BUTTON_REGEX.matches(lbl)) return false
+        return SAFE_POPUP_CONTEXT_REGEX.containsMatchIn(context)
+    }
+
     suspend fun runGoal(
         goal: String,
         appHint: String = "",
         apiKey: String = "",
-        maxSteps: Int = 5
+        maxSteps: Int = 5,
+        taskEpoch: Long = 0L,
+        allowExtendedSteps: Boolean = false
     ): AutonomousAgentOutcome {
         JarvisPipelineDiagnostics.recordAndroidAutonomousGoalRun()
         val cleanGoal = goal.trim()
         if (cleanGoal.isEmpty()) {
             return AutonomousAgentOutcome(false, "BLOCKED", "Goal khaali tha.")
         }
+        val effEpoch = if (taskEpoch > 0L) taskEpoch else TaskEpochCoordinator.beginNewEpoch()
 
         // Tier-0 direct intent accelerator (Maps navigation / Flipkart / Amazon / Meesho / Myntra)
         val tier0 = gestureEngine.tryTier0DirectIntent(cleanGoal)
@@ -195,7 +207,7 @@ class AndroidAutonomousAgent(
         val executedActions = mutableListOf<PlannedAgentAction>()
         var zeroLieRetries = 0
         val cachedSteps = skillCache.lookup(cleanGoal, appHint)
-        val stepLimit = maxSteps.coerceIn(1, 8)
+        val stepLimit = maxSteps.coerceIn(1, 12)
 
         if (cachedSteps == null && GeminiModelResolver.isChatQuotaBlockedNow(clockMs())) {
             return AutonomousAgentOutcome(
@@ -207,6 +219,22 @@ class AndroidAutonomousAgent(
         }
 
         for (step in 0 until stepLimit) {
+            if (!TaskEpochCoordinator.isCurrent(effEpoch)) {
+                return AutonomousAgentOutcome(
+                    ok = false,
+                    status = "CANCELLED",
+                    message = "Theek hai, turant rok diya.",
+                    stepsExecuted = step
+                )
+            }
+            if (!allowExtendedSteps && step >= MAX_AUTONOMOUS_CHECKIN_STEPS) {
+                return AutonomousAgentOutcome(
+                    ok = false,
+                    status = "CHECKIN_REQUIRED",
+                    message = "8 steps complete ho gaye — kya main aage continue karoon?",
+                    stepsExecuted = step
+                )
+            }
             val before = backend.captureSnapshot()
             if (before.privacyBlocked) {
                 return AutonomousAgentOutcome(
@@ -217,14 +245,37 @@ class AndroidAutonomousAgent(
                 )
             }
 
+            // Strictly allowlisted benign cookie/newsletter banner auto-dismiss
+            val safeDismissBtn = before.elements.firstOrNull { it.isClickable && isSafeBenignPopupDismiss(before, it) }
+            if (safeDismissBtn != null && history.none { it.startsWith("auto_dismiss:") }) {
+                val dismissAct = PlannedAgentAction(
+                    action = "tap_element",
+                    targetId = safeDismissBtn.id,
+                    targetText = safeDismissBtn.label,
+                    rationale = "benign_popup_dismiss"
+                )
+                val disRes = executeSingleAction(dismissAct, before, effEpoch)
+                if (disRes.ok) {
+                    history.add("auto_dismiss:${safeDismissBtn.label.take(18)}")
+                    TaskEpochCoordinator.recordVerifiedStep(effEpoch, "dismiss_popup", before.packageName)
+                    continue
+                }
+            }
+
             val planned = cachedSteps?.getOrNull(step)
                 ?: planner.planNextAction(cleanGoal, before, history, apiKey)
                 ?: run {
-                    // Fallback: try Vision SoM locate once if planner offline
-                    val vis = visionEngine.locateTargetWithVision(cleanGoal, before.packageName, apiKey)
+                    // Fallback: try Vision SoM locate once if planner offline (with local A11y [1],[2] tags)
+                    val vis = visionEngine.locateTargetWithVision(
+                        goal = cleanGoal,
+                        activePackageName = before.packageName,
+                        apiKey = apiKey,
+                        clickableHints = before.elements
+                    )
                     if (vis.ok) {
                         PlannedAgentAction("tap_xy", targetText = vis.label, xPct = vis.xPct, yPct = vis.yPct, rationale = "vision_som")
                     } else {
+                        TaskEpochCoordinator.completeEpoch(effEpoch)
                         return AutonomousAgentOutcome(
                             ok = false,
                             status = "EXHAUSTED",
@@ -266,13 +317,20 @@ class AndroidAutonomousAgent(
                 )
             }
 
-            val res = executeSingleAction(planned, before)
+            val res = executeSingleAction(planned, before, effEpoch)
             history.add("${planned.action}:${if (res.ok) "ok" else "fail"}")
             if (res.ok) {
                 executedActions.add(planned)
                 val after = backend.captureSnapshot()
                 JarvisPipelineDiagnostics.recordAndroidPostActionVerification()
                 val changed = UniversalScreenGrounder.hasScreenChanged(before.fingerprint, after.fingerprint)
+                if (changed) {
+                    TaskEpochCoordinator.recordVerifiedStep(
+                        epoch = effEpoch,
+                        stepSummary = "${planned.action}:${matchedLabel.ifBlank { planned.targetText }.take(16)}",
+                        screenState = after.packageName
+                    )
+                }
                 if (!changed && planned.action in listOf("tap_element", "tap_xy", "scroll")) {
                     zeroLieRetries++
                     JarvisPipelineDiagnostics.recordAndroidZeroLieRetry()
@@ -280,6 +338,7 @@ class AndroidAutonomousAgent(
                         skillCache.invalidate(cleanGoal, appHint)
                     }
                     if (zeroLieRetries > 2) {
+                        TaskEpochCoordinator.completeEpoch(effEpoch)
                         return AutonomousAgentOutcome(
                             ok = false,
                             status = "EXHAUSTED",
@@ -290,6 +349,7 @@ class AndroidAutonomousAgent(
                 }
             }
         }
+        TaskEpochCoordinator.completeEpoch(effEpoch)
         if (executedActions.isNotEmpty()) {
             skillCache.putVerified(cleanGoal, appHint, executedActions)
             return AutonomousAgentOutcome(true, "COMPLETED", "Steps chal gaye.", stepsExecuted = executedActions.size)
@@ -325,8 +385,12 @@ class AndroidAutonomousAgent(
 
     private suspend fun executeSingleAction(
         action: PlannedAgentAction,
-        screen: GroundedScreenSnapshot
+        screen: GroundedScreenSnapshot,
+        taskEpoch: Long = 0L
     ): GestureExecutionResult {
+        if (!TaskEpochCoordinator.isCurrent(taskEpoch)) {
+            return GestureExecutionResult(false, action.action, "Aborted by newer command.")
+        }
         return when (action.action) {
             "tap_element" -> {
                 val target = if (action.targetId > 0) {
@@ -335,6 +399,22 @@ class AndroidAutonomousAgent(
                     screen.findByQuery(action.targetText)
                 }
                 if (target != null) {
+                    runCatching {
+                        com.jarvis.assistant.JarvisAccessibilityService.showVisualSpotlight(
+                            com.jarvis.assistant.sky.SkyVisualSpotlightPayload(
+                                spotlightId = "auto_${taskEpoch}_${target.id}",
+                                left = target.left,
+                                top = target.top,
+                                right = target.right,
+                                bottom = target.bottom,
+                                label = target.label.ifBlank { "Tap" }.split(Regex("\\s+")).take(2).joinToString(" "),
+                                ttlMs = 2_200L,
+                                mode = com.jarvis.assistant.sky.SpotlightMode.AUTO_ACT,
+                                taskEpoch = taskEpoch,
+                                coordsArePhysical = true
+                            )
+                        )
+                    }
                     val xPct = (target.centerX.toFloat() / screen.widthPx.coerceAtLeast(1)) * 100f
                     val yPct = (target.centerY.toFloat() / screen.heightPx.coerceAtLeast(1)) * 100f
                     gestureEngine.tapNormalized(xPct, yPct)
@@ -356,8 +436,21 @@ class AndroidAutonomousAgent(
 
     companion object {
         const val TIER_C_TTL_MS = 45_000L
+        const val MAX_AUTONOMOUS_CHECKIN_STEPS = 8
         private val TIER_C_REGEX = Regex(
             "\\b(?:pay|pay\\s+now|place\\s+order|buy\\s+now|checkout|proceed\\s+to\\s+pay|send\\s+money|send\\s+message|delete|remove\\s+permanently|uninstall|confirm\\s+order|transfer)\\b",
+            RegexOption.IGNORE_CASE
+        )
+        private val SAFE_POPUP_CONTEXT_REGEX = Regex(
+            "\\b(?:cookie|cookies|consent|privacy\\s+banner|newsletter|subscribe|promo|notification\\s+prompt)\\b",
+            RegexOption.IGNORE_CASE
+        )
+        private val SAFE_POPUP_BUTTON_REGEX = Regex(
+            "^\\s*(?:accept\\s+cookies|accept\\s+all\\s+cookies|reject\\s+all|reject\\s+cookies|not\\s+now|no\\s+thanks|dismiss|close|skip)\\s*$",
+            RegexOption.IGNORE_CASE
+        )
+        private val DANGEROUS_POPUP_DENY_REGEX = Regex(
+            "\\b(?:permission|allow\\s+access|camera|microphone|location|uac|security|bank|upi|otp|payment|checkout|pay\\s+now|buy\\s+now|transfer|delete|remove\\s+permanently|uninstall|confirm|submit|send\\s+money)\\b",
             RegexOption.IGNORE_CASE
         )
     }

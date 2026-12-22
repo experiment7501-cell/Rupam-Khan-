@@ -60,14 +60,16 @@ class V75SkyVisionAndHeliumUpgradeTests(unittest.TestCase):
             self.assertEqual(asyncio.run(streamer.tick_once()), "sent")
             self.assertEqual(streamer.current_fps, 2.0)
 
-            # Static duplicate frame -> 1.0 FPS
+            # Static duplicate frame -> 0 frames sent ("skipped_static"), drops to idle poll FPS
             now[0] += 1.0
-            self.assertEqual(asyncio.run(streamer.tick_once()), "sent")
+            self.assertEqual(asyncio.run(streamer.tick_once()), "skipped_static")
+            self.assertEqual(len(sent), 1)
             self.assertEqual(streamer.current_fps, 1.0)
 
-            # Changed frame -> back up to 2.0 FPS
+            # Changed frame -> emits frame and returns to 2.0 FPS
             now[0] += 1.5
             self.assertEqual(asyncio.run(streamer.tick_once()), "sent")
+            self.assertEqual(len(sent), 2)
             self.assertEqual(streamer.current_fps, 2.0)
 
         # Exiting lease unconditionally resets FPS to 0

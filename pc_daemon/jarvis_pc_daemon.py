@@ -901,6 +901,14 @@ class JarvisPcDaemonServer:
             default_executor=self.default_step_executor,
             hud_update_cb=lambda msg, st: self.floating_overlay.update_hud(msg, status=st),
             shortcut_turbo=self.shortcut_turbo,
+            spotlight_cb=lambda sp: self.floating_overlay.show_visual_spotlight(
+                rect=sp["rect"],
+                label=str(sp.get("label") or ""),
+                ttl_ms=int(sp.get("ttl_ms") or 2500),
+                mode=str(sp.get("mode") or "auto_act"),
+                task_epoch=int(sp.get("task_epoch") or 0),
+                coords_are_physical=bool(sp.get("coords_are_physical", True)),
+            ),
         )
         self.hotkey_hub: GlobalHotkeyHub = hotkey_hub or GlobalHotkeyHub(
             abort_token=self.abort_token,
@@ -948,6 +956,7 @@ class JarvisPcDaemonServer:
         from sky.active_window_cache import ActiveWindowContextCache
         self.active_window_cache = ActiveWindowContextCache(ttl_ms=1_500)
         self.exec_ctx.active_window_cache = self.active_window_cache
+        self.cross_app_chainer.active_window_cache = self.active_window_cache
         self.activity_sensor.set_callbacks(
             on_snapshot_emit=self._on_wave5_push_event_sync,
             on_sustained_app=None,
@@ -992,6 +1001,7 @@ class JarvisPcDaemonServer:
         )
         self.live_vision_streamer = PcLiveVisionStreamer(
             privacy_check_fn=self._check_live_vision_privacy,
+            active_window_rect_fn=self._get_active_window_crop_rect,
         )
         self.pc_live_voice = PcLiveVoiceEngine(
             key_vault=self.secure_key_vault,
@@ -1019,6 +1029,26 @@ class JarvisPcDaemonServer:
         self.hotkey_hub.add_hold_ptt_active_listener(self._on_hotkey_hold_ptt_active)
         self.hotkey_hub.add_hold_ptt_release_listener(self._on_hotkey_hold_ptt_release)
         self.hotkey_hub.add_kill_listener(lambda _rsn: self._on_wave6_emergency_stop())
+
+    def _get_active_window_crop_rect(self) -> Optional[Tuple[int, int, int, int]]:
+        try:
+            snap = self.active_window_cache.get(force_refresh=False)
+            hwnd = int(getattr(snap, "hwnd", 0) or 0)
+            if not hwnd or sys.platform != "win32":
+                return None
+            import ctypes
+            from ctypes import wintypes
+
+            rect = wintypes.RECT()
+            if not ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                return None
+            w = int(rect.right - rect.left)
+            h = int(rect.bottom - rect.top)
+            if w < 120 or h < 120:
+                return None
+            return (int(rect.left), int(rect.top), w, h)
+        except Exception:
+            return None
 
     def build_tls_context(self) -> ssl.SSLContext:
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -2307,6 +2337,7 @@ class JarvisPcDaemonServer:
             self._wave3_router_dispatches += 1
             reason = str(payload.get("reason") or "ANDROID_CANCEL")
             cancelled = self.cross_app_chainer.cancel_active_chain(reason=reason, from_kill_switch=False)
+            self.floating_overlay.clear_visual_spotlight(reason=reason)
             pkt = await self._emit_wave2_pc_action(
                 summary=f"Active chain cancel requested ({reason})",
                 code_name="sky_cancel_active_chain",
@@ -2321,6 +2352,22 @@ class JarvisPcDaemonServer:
                 "reason": reason,
                 "oneSoulSync": pkt,
                 "skyWave3Heartbeat": self.get_wave3_heartbeat(),
+            }
+
+        if method == "sky_abort_epoch":
+            self._sky_router_commands_dispatched += 1
+            self._wave3_router_dispatches += 1
+            new_epoch = int(payload.get("task_epoch") or payload.get("taskEpoch") or 0)
+            reason = str(payload.get("reason") or "LIVE_STEERING_ABORT")
+            self.abort_token.cancel(reason=reason)
+            pivot_snap = self.cross_app_chainer.abort_epoch(new_epoch, reason=reason)
+            self.floating_overlay.clear_visual_spotlight_for_epoch(pivot_snap["taskEpoch"], reason=reason)
+            self.live_vision_streamer.pause_to_idle()
+            return {
+                "type": "rpc_response",
+                "requestId": req_id,
+                "ok": True,
+                **pivot_snap,
             }
 
         # ------------------------------------------------------------------
@@ -2628,6 +2675,9 @@ class JarvisPcDaemonServer:
                 ttl_ms=int(payload.get("ttl_ms") or 6000),
                 spotlight_id=str(payload.get("spotlight_id") or ""),
                 dpi_scale=float(payload.get("dpi_scale") or 1.0),
+                mode=str(payload.get("mode") or "auto_act"),
+                task_epoch=int(payload.get("task_epoch") or payload.get("taskEpoch") or 0),
+                coords_are_physical=bool(payload.get("coords_are_physical", payload.get("coordsArePhysical", False))),
             )
             return {
                 "type": "rpc_response",

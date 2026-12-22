@@ -163,8 +163,9 @@ def build_sky_feedback_message(
     """
     user_label = str(hud_context.get("user_label") or "Dost").strip() or "Dost"
     lang = str(hud_context.get("active_language") or "HINGLISH").upper()
-    hurt = normalize_hurt_score(hud_context.get("hurt_normalized", hud_context.get("hurt_score", 0.0)))
-    quiet = bool(hud_context.get("quiet_mode", False)) or hurt > 0.25 or bool(hud_context.get("empathy_lock", False))
+    quiet = bool(hud_context.get("quiet_mode", False)) or bool(hud_context.get("gentle_quiet_tone", False)) or (
+        normalize_hurt_score(hud_context.get("hurt_normalized", 0.0)) > 0.25
+    )
     is_bengali = "BENG" in lang or "BANG" in lang
 
     if action_kind == "privacy_blocked":
@@ -473,6 +474,7 @@ class FloatingSkyOverlay:
 
     def _on_abort_signal(self, generation: int, reason: str) -> None:
         self.approval_coordinator.cancel_all(reason="CANCELLED", source="esc_abort")
+        self.clear_visual_spotlight(reason=reason or "abort")
         self.hide(reason=reason)
 
     def set_undo_action_callback(self, cb: Optional[Callable[..., Dict[str, Any]]]) -> None:
@@ -644,13 +646,19 @@ class FloatingSkyOverlay:
         ttl_ms: int = 6000,
         spotlight_id: str = "",
         dpi_scale: float = 1.0,
+        mode: str = "auto_act",
+        task_epoch: int = 0,
+        coords_are_physical: bool = False,
     ) -> Dict[str, Any]:
         """
-        Renders a click-through (`WS_EX_TRANSPARENT | WS_EX_LAYERED`), non-focus-stealing
-        DPI-V2 scaled highlight box + directional arrow + warm 'Aap' callout pill for `ttl_ms`.
-        Privacy-gated: refuses to draw over blocked banking/Incognito/password/UAC windows.
+        Renders a click-through (`WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW`),
+        non-focus-stealing DPI-V2 spotlight overlay with a hard `<= 6000ms` watchdog auto-dismiss.
+        Supports:
+        - `mode="auto_act"`: Mode A focus ring + click ripple + 2–3 word tag.
+        - `mode="guide_me"`: Mode B circle + directional arrow + user guidance label.
+        Set `coords_are_physical=True` for already-normalized physical UIA/SoM rects to prevent double-scaling.
         """
-        scale = max(0.5, min(3.0, float(dpi_scale)))
+        scale = 1.0 if coords_are_physical else max(0.5, min(3.0, float(dpi_scale)))
         l_px = int(round(int(rect.get("left", 0)) * scale))
         t_px = int(round(int(rect.get("top", 0)) * scale))
         r_px = int(round(int(rect.get("right", 0)) * scale))
@@ -660,16 +668,25 @@ class FloatingSkyOverlay:
         if b_px <= t_px:
             b_px = t_px + 32
 
-        clean_label = sanitize_raw_inline_output(label or "Aapka target yahan hai")
+        eff_mode = "guide_me" if str(mode or "").strip().lower() in ("guide", "guide_me", "secure", "pointer") else "auto_act"
+        clean_label = sanitize_raw_inline_output(label or ("Tap here" if eff_mode == "guide_me" else "Acting"))
+        if eff_mode == "auto_act":
+            clean_label = " ".join(clean_label.split()[:3]) or "Acting"
         sid = (spotlight_id or f"spot_{int(time.time() * 1000)}").strip()
-        ttl = max(1000, min(15000, int(ttl_ms)))
+        # Hard <= 6000ms watchdog invariant so overlay can never freeze on screen
+        ttl = max(500, min(6000, int(ttl_ms)))
+        ex_style = 0x00000020 | 0x00080000 | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW
         payload = {
             "spotlight_id": sid,
             "rect": {"left": l_px, "top": t_px, "right": r_px, "bottom": b_px},
             "label": clean_label,
             "arrow_dir": (arrow_dir or "down").lower(),
             "ttl_ms": ttl,
-            "ex_style": 0x00000020 | 0x00080000 | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            "mode": eff_mode,
+            "task_epoch": int(task_epoch),
+            "coords_are_physical": bool(coords_are_physical),
+            "ex_style": ex_style,
+            "accent": "#14B8A6" if eff_mode == "guide_me" else SKY_BAR_ACCENT,
         }
         with self._lock:
             self._active_visual_spotlight = payload
@@ -687,7 +704,7 @@ class FloatingSkyOverlay:
         self._enqueue("show_visual_spotlight", {"payload": payload})
         return payload
 
-    def clear_visual_spotlight(self) -> None:
+    def clear_visual_spotlight(self, reason: str = "manual") -> None:
         with self._lock:
             prev_timer = getattr(self, "_spotlight_timer", None)
             if prev_timer is not None:
@@ -697,7 +714,18 @@ class FloatingSkyOverlay:
                     pass
                 self._spotlight_timer = None
             self._active_visual_spotlight = None
-        self._enqueue("clear_visual_spotlight", {})
+        self._enqueue("clear_visual_spotlight", {"reason": reason})
+
+    def clear_visual_spotlight_for_epoch(self, aborted_epoch: int, reason: str = "abort_epoch") -> bool:
+        with self._lock:
+            active = getattr(self, "_active_visual_spotlight", None)
+            if active is None:
+                return False
+            sp_epoch = int(active.get("task_epoch", 0) or 0)
+            if aborted_epoch > 0 and sp_epoch > aborted_epoch:
+                return False
+        self.clear_visual_spotlight(reason=reason)
+        return True
 
     def active_visual_spotlight(self) -> Optional[Dict[str, Any]]:
         with self._lock:
@@ -803,10 +831,12 @@ class FloatingSkyOverlay:
                 tk_root = None
 
 
+        spotlight_win = _Win32LayeredSpotlightWindow()
         try:
             while True:
+                spotlight_win.pump_messages()
                 try:
-                    cmd, data = self._cmd_queue.get(timeout=0.1)
+                    cmd, data = self._cmd_queue.get(timeout=0.05)
                 except queue.Empty:
                     if tk_root is not None:
                         try:
@@ -817,6 +847,7 @@ class FloatingSkyOverlay:
                     continue
 
                 if cmd == "shutdown":
+                    spotlight_win.destroy()
                     self.backend.hide_hud()
                     break
 
@@ -863,7 +894,27 @@ class FloatingSkyOverlay:
                             tk_label.configure(text=str(merged.get("message") or ""))
                         except Exception:
                             pass
+                elif cmd == "show_visual_spotlight":
+                    sp_payload = dict(data.get("payload") or {})
+                    sp_rect = dict(sp_payload.get("rect") or {})
+                    ex_style = int(sp_payload.get("ex_style") or (0x00000020 | 0x00080000 | SKY_EX_STYLE_MASK))
+                    spotlight_win.show(sp_payload)
+                    self.backend.render_hud(
+                        {"type": "visual_spotlight", **sp_payload},
+                        int(sp_rect.get("left", 0)),
+                        int(sp_rect.get("top", 0)),
+                        max(1, int(sp_rect.get("right", 48)) - int(sp_rect.get("left", 0))),
+                        max(1, int(sp_rect.get("bottom", 32)) - int(sp_rect.get("top", 0))),
+                    )
+                    with self._lock:
+                        self._applied_ex_style = ex_style
+                        self._active_spotlight_rendered = dict(sp_payload)
+                elif cmd == "clear_visual_spotlight":
+                    spotlight_win.hide()
+                    with self._lock:
+                        self._active_spotlight_rendered = None
                 elif cmd == "hide":
+                    spotlight_win.hide()
                     self.backend.hide_hud()
                     if tk_root is not None:
                         try:
@@ -873,11 +924,163 @@ class FloatingSkyOverlay:
                     with self._lock:
                         self._visible = False
         finally:
+            try:
+                spotlight_win.destroy()
+            except Exception:
+                pass
             if tk_root is not None:
                 try:
                     tk_root.destroy()
                 except Exception:
                     pass
+
+
+class _Win32LayeredSpotlightWindow:
+    """
+    Click-through (`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW`)
+    spotlight window with a non-blocking `PeekMessageW`/`DispatchMessageW` pump strictly confined to
+    `OverlayThread`. Clean headless no-op on non-Windows/CI environments.
+    """
+
+    def __init__(self) -> None:
+        self._hwnd: int = 0
+        self._class_registered: bool = False
+        self._visible: bool = False
+        self._last_rendered: Optional[Dict[str, Any]] = None
+
+    @property
+    def visible(self) -> bool:
+        return self._visible
+
+    def _ensure_created(self) -> int:
+        if sys.platform != "win32":
+            return 0
+        if self._hwnd:
+            return self._hwnd
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            user32 = ctypes.windll.user32
+            kernel32 = ctypes.windll.kernel32
+            h_inst = kernel32.GetModuleHandleW(None)
+            cls_name = "JarvisSkySpotlightOverlay"
+            if not self._class_registered:
+                WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+
+                def _wnd_proc(hwnd: int, msg: int, wparam: int, lparam: int) -> int:
+                    return int(user32.DefWindowProcW(hwnd, msg, wparam, lparam))
+
+                self._wnd_proc_ref = WNDPROC(_wnd_proc)
+
+                class WNDCLASSEXW(ctypes.Structure):
+                    _fields_ = [
+                        ("cbSize", wintypes.UINT),
+                        ("style", wintypes.UINT),
+                        ("lpfnWndProc", WNDPROC),
+                        ("cbClsExtra", ctypes.c_int),
+                        ("cbWndExtra", ctypes.c_int),
+                        ("hInstance", wintypes.HINSTANCE),
+                        ("hIcon", wintypes.HICON),
+                        ("hCursor", wintypes.HANDLE),
+                        ("hbrBackground", wintypes.HBRUSH),
+                        ("lpszMenuName", wintypes.LPCWSTR),
+                        ("lpszClassName", wintypes.LPCWSTR),
+                        ("hIconSm", wintypes.HICON),
+                    ]
+
+                wc = WNDCLASSEXW()
+                wc.cbSize = ctypes.sizeof(WNDCLASSEXW)
+                wc.lpfnWndProc = self._wnd_proc_ref
+                wc.hInstance = h_inst
+                wc.lpszClassName = cls_name
+                user32.RegisterClassExW(ctypes.byref(wc))
+                self._class_registered = True
+
+            WS_POPUP = 0x80000000
+            WS_EX_LAYERED = 0x00080000
+            WS_EX_TRANSPARENT = 0x00000020
+            ex_style = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW
+            hwnd = int(user32.CreateWindowExW(ex_style, cls_name, "", WS_POPUP, 0, 0, 1, 1, None, None, h_inst, None) or 0)
+            if hwnd:
+                # LWA_ALPHA = 0x2 (semi-transparent click-through ring/marker border)
+                user32.SetLayeredWindowAttributes(hwnd, 0, 220, 0x2)
+                self._hwnd = hwnd
+            return self._hwnd
+        except Exception as exc:
+            LOGGER.debug("Win32 spotlight window unavailable: %s", exc)
+            return 0
+
+    def show(self, payload: Dict[str, Any]) -> None:
+        self._last_rendered = dict(payload)
+        self._visible = True
+        if sys.platform != "win32":
+            return
+        hwnd = self._ensure_created()
+        if not hwnd:
+            return
+        try:
+            import ctypes
+
+            user32 = ctypes.windll.user32
+            rect = dict(payload.get("rect") or {})
+            pad = 6
+            left = int(rect.get("left", 0)) - pad
+            top = int(rect.get("top", 0)) - pad
+            width = max(24, int(rect.get("right", 48)) - int(rect.get("left", 0)) + pad * 2)
+            height = max(24, int(rect.get("bottom", 32)) - int(rect.get("top", 0)) + pad * 2)
+            HWND_TOPMOST = -1
+            SWP_NOACTIVATE = 0x0010
+            SWP_SHOWWINDOW = 0x0040
+            user32.SetWindowPos(hwnd, HWND_TOPMOST, left, top, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW)
+            self.pump_messages()
+        except Exception as exc:
+            LOGGER.debug("Win32 spotlight show error: %s", exc)
+
+    def hide(self) -> None:
+        self._visible = False
+        self._last_rendered = None
+        if sys.platform != "win32" or not self._hwnd:
+            return
+        try:
+            import ctypes
+
+            ctypes.windll.user32.ShowWindow(self._hwnd, 0)  # SW_HIDE
+            self.pump_messages()
+        except Exception:
+            pass
+
+    def pump_messages(self) -> None:
+        if sys.platform != "win32" or not self._hwnd:
+            return
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            user32 = ctypes.windll.user32
+            msg = wintypes.MSG()
+            PM_REMOVE = 0x0001
+            # Drain queued window messages non-blockingly so Windows never flags "Not Responding"
+            for _ in range(32):
+                if not user32.PeekMessageW(ctypes.byref(msg), self._hwnd, 0, 0, PM_REMOVE):
+                    break
+                user32.TranslateMessage(ctypes.byref(msg))
+                user32.DispatchMessageW(ctypes.byref(msg))
+        except Exception:
+            pass
+
+    def destroy(self) -> None:
+        self._visible = False
+        if sys.platform != "win32" or not self._hwnd:
+            return
+        try:
+            import ctypes
+
+            ctypes.windll.user32.DestroyWindow(self._hwnd)
+        except Exception:
+            pass
+        finally:
+            self._hwnd = 0
 
 
 @dataclass(frozen=True)

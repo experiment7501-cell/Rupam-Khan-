@@ -109,6 +109,9 @@ object VisionFrameArbitrator {
     @Volatile
     private var lastMediaProjectionOnStopCallback: (() -> Unit)? = null
 
+    @Volatile
+    private var forceFirstFramePending: Boolean = false
+
     private val _state = MutableStateFlow(VisionArbitratorState())
     val state: StateFlow<VisionArbitratorState> = _state.asStateFlow()
 
@@ -140,8 +143,31 @@ object VisionFrameArbitrator {
                 effectiveFps = nextFps
             )
             if (cur.activeLeaseId == 0L && baseline == VisionBaseline.LIVE_SCREEN_SHARE && !cur.privacyBlackoutActive) {
+                forceFirstFramePending = true
                 applyProjectionIntervalSafe(PASSIVE_ACTIVE_INTERVAL_MS)
             }
+        }
+    }
+
+    @JvmStatic
+    fun requestImmediateKeyframe() {
+        forceFirstFramePending = true
+    }
+
+    /**
+     * On-Demand Watch Mode gate:
+     * Always emits 1 immediate keyframe on start/query (`forceFirstFramePending = true`),
+     * then suppresses duplicate static frames (0 frames emitted when `diffRatio <= CASE_A_DIFF_THRESHOLD`).
+     */
+    @JvmStatic
+    fun shouldEmitFrameForDiff(diffRatio: Float, threshold: Float = CASE_A_DIFF_THRESHOLD): Boolean {
+        synchronized(lock) {
+            if (_state.value.privacyBlackoutActive) return false
+            if (forceFirstFramePending) {
+                forceFirstFramePending = false
+                return true
+            }
+            return diffRatio > threshold
         }
     }
 
@@ -429,6 +455,7 @@ object VisionFrameArbitrator {
             lastAutomationFrameB64 = null
             lastAutomationFrameAtMs = 0L
             lastMediaProjectionOnStopCallback = null
+            forceFirstFramePending = false
             _state.value = VisionArbitratorState()
         }
         ScreenVisionGate.forceReset()

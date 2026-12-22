@@ -48,7 +48,8 @@ class AndroidVisionSomEngine(
         goal: String,
         activePackageName: String,
         apiKey: String,
-        service: JarvisAccessibilityService? = JarvisAccessibilityService.getInstance()
+        service: JarvisAccessibilityService? = JarvisAccessibilityService.getInstance(),
+        clickableHints: List<GroundedUiElement> = emptyList()
     ): VisionSomTapTarget {
         if (UniversalScreenGrounder.isPrivacyBlockedPackage(activePackageName)) {
             return VisionSomTapTarget(false, reason = "PRIVACY_FIREWALL_BLOCKED")
@@ -59,17 +60,30 @@ class AndroidVisionSomEngine(
         if (apiKey.trim().length < 16) {
             return VisionSomTapTarget(false, reason = "MISSING_API_KEY")
         }
-        val bitmap = captureRamBitmap(service)
+        val rawBitmap = captureRamBitmap(service)
             ?: return VisionSomTapTarget(false, reason = "SCREENSHOT_FAILED")
+
+        val safeMarks = clickableHints
+            .filter { it.isClickable && !it.isPassword && it.right > it.left && it.bottom > it.top }
+            .take(MAX_SOM_TAGS)
+        val bitmapW = rawBitmap.width.coerceAtLeast(1)
+        val bitmapH = rawBitmap.height.coerceAtLeast(1)
+        val taggedBitmap = if (safeMarks.isNotEmpty()) {
+            annotateSomTagsOnBitmap(rawBitmap, safeMarks).also {
+                if (it !== rawBitmap && !rawBitmap.isRecycled) rawBitmap.recycle()
+            }
+        } else {
+            rawBitmap
+        }
 
         val jpegBytes = try {
             val out = ByteArrayOutputStream()
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 68, out)
+            taggedBitmap.compress(Bitmap.CompressFormat.JPEG, 68, out)
             out.toByteArray()
         } catch (_: Exception) {
             return VisionSomTapTarget(false, reason = "JPEG_ENCODE_FAILED")
         } finally {
-            if (!bitmap.isRecycled) bitmap.recycle()
+            if (!taggedBitmap.isRecycled) taggedBitmap.recycle()
         }
 
         JarvisPipelineDiagnostics.recordAndroidVisionSomFallback()
@@ -80,10 +94,25 @@ class AndroidVisionSomEngine(
         ).firstOrNull() ?: return VisionSomTapTarget(false, reason = "NO_VISION_MODEL_RESOLVED")
 
         val b64 = android.util.Base64.encodeToString(jpegBytes, android.util.Base64.NO_WRAP)
-        val prompt = """
-            Locate the best single UI element to tap for goal: "$goal".
-            Reply ONLY strict JSON: {"found":true,"x_pct":50,"y_pct":50,"label":"short label"}.
-        """.trimIndent()
+        val marksLegend = if (safeMarks.isNotEmpty()) {
+            safeMarks.mapIndexed { idx, el ->
+                "[${idx + 1}] ${el.label.ifBlank { el.className.substringAfterLast('.') }.take(28)}"
+            }.joinToString("; ")
+        } else {
+            ""
+        }
+        val prompt = if (marksLegend.isNotEmpty()) {
+            """
+                Locate the best single UI element to tap for goal: "$goal".
+                Set-of-Mark tags drawn on image: $marksLegend
+                Reply ONLY strict JSON: {"found":true,"mark_id":1,"x_pct":50,"y_pct":50,"label":"short label"}.
+            """.trimIndent()
+        } else {
+            """
+                Locate the best single UI element to tap for goal: "$goal".
+                Reply ONLY strict JSON: {"found":true,"x_pct":50,"y_pct":50,"label":"short label"}.
+            """.trimIndent()
+        }
         val payload = JSONObject().apply {
             put(
                 "contents",
@@ -126,16 +155,62 @@ class AndroidVisionSomEngine(
             if (!parsed.optBoolean("found", false)) {
                 VisionSomTapTarget(false, reason = "NOT_FOUND")
             } else {
+                val markIdx = parsed.optInt("mark_id", 0) - 1
+                val chosenEl = if (markIdx in safeMarks.indices) safeMarks[markIdx] else null
+                val resolvedX = if (chosenEl != null) {
+                    (chosenEl.centerX.toFloat() / bitmapW) * 100f
+                } else {
+                    parsed.optDouble("x_pct", 50.0).toFloat()
+                }.coerceIn(7f, 93f)
+                val resolvedY = if (chosenEl != null) {
+                    (chosenEl.centerY.toFloat() / bitmapH) * 100f
+                } else {
+                    parsed.optDouble("y_pct", 50.0).toFloat()
+                }.coerceIn(6f, 94f)
                 VisionSomTapTarget(
                     ok = true,
-                    xPct = parsed.optDouble("x_pct", 50.0).toFloat().coerceIn(7f, 93f),
-                    yPct = parsed.optDouble("y_pct", 50.0).toFloat().coerceIn(6f, 94f),
-                    label = parsed.optString("label", "")
+                    xPct = resolvedX,
+                    yPct = resolvedY,
+                    label = chosenEl?.label?.ifBlank { parsed.optString("label", "") } ?: parsed.optString("label", "")
                 )
             }
         } catch (_: Exception) {
             VisionSomTapTarget(false, reason = "VISION_PARSE_ERROR")
         }
+    }
+
+    /**
+     * Draws lightweight compact Terracotta numeric tags (`[1]`, `[2]`, ...) over clickable
+     * non-password Accessibility bounds strictly in RAM (zero disk writes, zero extra API calls).
+     */
+    fun annotateSomTagsOnBitmap(src: Bitmap, elements: List<GroundedUiElement>): Bitmap {
+        val safe = elements
+            .filter { it.isClickable && !it.isPassword && it.right > it.left && it.bottom > it.top }
+            .take(MAX_SOM_TAGS)
+        if (safe.isEmpty()) return src
+        val mutable = src.copy(Bitmap.Config.ARGB_8888, true) ?: return src
+        val canvas = android.graphics.Canvas(mutable)
+        val badgePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.parseColor("#E6D96B43")
+            style = android.graphics.Paint.Style.FILL
+        }
+        val textPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.WHITE
+            textSize = 22f
+            isFakeBoldText = true
+            textAlign = android.graphics.Paint.Align.CENTER
+        }
+        safe.forEachIndexed { idx, el ->
+            val cx = el.centerX.toFloat().coerceIn(18f, (mutable.width - 18).toFloat())
+            val cy = el.top.toFloat().coerceIn(18f, (mutable.height - 18).toFloat())
+            canvas.drawCircle(cx, cy, 16f, badgePaint)
+            canvas.drawText("${idx + 1}", cx, cy + 8f, textPaint)
+        }
+        return mutable
+    }
+
+    companion object {
+        const val MAX_SOM_TAGS = 16
     }
 
     private suspend fun captureRamBitmap(service: JarvisAccessibilityService): Bitmap? {

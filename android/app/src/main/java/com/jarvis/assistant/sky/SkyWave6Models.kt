@@ -384,6 +384,19 @@ data class SkyApiKeySyncAckPayload(
 }
 
 @Keep
+enum class SpotlightMode(val wireValue: String) {
+    AUTO_ACT("auto_act"),
+    GUIDE_ME("guide_me");
+
+    companion object {
+        fun fromWire(raw: String?): SpotlightMode {
+            val clean = raw.orEmpty().trim().lowercase()
+            return if (clean in setOf("guide", "guide_me", "secure", "pointer")) GUIDE_ME else AUTO_ACT
+        }
+    }
+}
+
+@Keep
 data class SkyVisualSpotlightPayload(
     val spotlightId: String = "",
     val left: Int = 0,
@@ -393,7 +406,10 @@ data class SkyVisualSpotlightPayload(
     val label: String = "",
     val arrowDir: String = "down",
     val ttlMs: Long = 6_000L,
-    val dpiScale: Float = 1.0f
+    val dpiScale: Float = 1.0f,
+    val mode: SpotlightMode = SpotlightMode.AUTO_ACT,
+    val taskEpoch: Long = 0L,
+    val coordsArePhysical: Boolean = true
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("spotlight_id", spotlightId)
@@ -407,8 +423,11 @@ data class SkyVisualSpotlightPayload(
         )
         .put("label", label)
         .put("arrow_dir", arrowDir)
-        .put("ttl_ms", ttlMs)
+        .put("ttl_ms", ttlMs.coerceIn(500L, 6_000L))
         .put("dpi_scale", dpiScale.toDouble())
+        .put("mode", mode.wireValue)
+        .put("task_epoch", taskEpoch)
+        .put("coords_are_physical", coordsArePhysical)
 
     companion object {
         fun fromJson(json: JSONObject): SkyVisualSpotlightPayload {
@@ -421,8 +440,11 @@ data class SkyVisualSpotlightPayload(
                 bottom = r.optInt("bottom", 0),
                 label = json.optString("label", json.optString("target_query", "")),
                 arrowDir = json.optString("arrow_dir", json.optString("arrowDir", "down")),
-                ttlMs = json.optLong("ttl_ms", json.optLong("ttlMs", 6_000L)).coerceIn(500L, 15_000L),
-                dpiScale = json.optDouble("dpi_scale", 1.0).toFloat().coerceIn(0.5f, 4.0f)
+                ttlMs = json.optLong("ttl_ms", json.optLong("ttlMs", 6_000L)).coerceIn(500L, 6_000L),
+                dpiScale = json.optDouble("dpi_scale", 1.0).toFloat().coerceIn(0.5f, 4.0f),
+                mode = SpotlightMode.fromWire(json.optString("mode", "auto_act")),
+                taskEpoch = json.optLong("task_epoch", json.optLong("taskEpoch", 0L)),
+                coordsArePhysical = json.optBoolean("coords_are_physical", json.optBoolean("coordsArePhysical", true))
             )
         }
     }

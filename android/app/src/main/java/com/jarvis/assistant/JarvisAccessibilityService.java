@@ -610,6 +610,8 @@ public class JarvisAccessibilityService extends AccessibilityService {
                     int evtType = event.getEventType();
                     if (evtType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
                         dismissVisualSpotlight("window_state_changed");
+                    } else if (evtType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
+                        dismissVisualSpotlightIfGuideMe("user_tap");
                     }
                     CharSequence evtPkgSeq = event.getPackageName();
                     String evtPkg = evtPkgSeq != null ? evtPkgSeq.toString() : "";
@@ -12514,5 +12516,15 @@ public class JarvisAccessibilityService extends AccessibilityService {
         if (existing != null) {
             existing.dismiss(reason != null ? reason : "manual");
         }
+    }
+
+    public static boolean dismissVisualSpotlightIfGuideMe(String reason) {
+        com.jarvis.assistant.sky.VisualSpotlightOverlay existing = visualSpotlightOverlay;
+        return existing != null && existing.dismissIfGuideMeActive(reason != null ? reason : "user_tap");
+    }
+
+    public static boolean dismissVisualSpotlightForEpoch(long abortedEpoch, String reason) {
+        com.jarvis.assistant.sky.VisualSpotlightOverlay existing = visualSpotlightOverlay;
+        return existing != null && existing.dismissForEpoch(abortedEpoch, reason != null ? reason : "abort_epoch");
     }
 }

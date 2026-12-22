@@ -102,9 +102,11 @@ class ScreenVisionController(private val appContext: Context) {
                 } else if (VisionFrameArbitrator.isPrivacyBlackoutActive()) {
                     VisionFrameArbitrator.clearPrivacyBlackout()
                 }
+                var shouldEmit = true
                 if (rawBytes != null) {
                     val diff = VisionFrameArbitrator.computeSampledDiffRatio(previousFrameBytes, rawBytes)
                     previousFrameBytes = rawBytes
+                    shouldEmit = VisionFrameArbitrator.shouldEmitFrameForDiff(diff)
                     VisionFrameArbitrator.updatePassiveScreenDiff(diffRatio = diff, screenInteractive = true)
                 }
                 val ocrTimedOutAllow = inspection.reason == "layer3_ocr_timeout_allow_non_high_risk"
@@ -136,7 +138,8 @@ class ScreenVisionController(private val appContext: Context) {
                         lastFrameAtMs = packet.timestampMs
                     )
                 }
-                if (!ScreenVisionGate.isPaused() &&
+                if (shouldEmit &&
+                    !ScreenVisionGate.isPaused() &&
                     !VisionFrameArbitrator.isWsScreenPushPaused() &&
                     !VisionFrameArbitrator.isPrivacyBlackoutActive() &&
                     packet.generationId == ScreenVisionGate.currentGeneration()
@@ -208,6 +211,7 @@ class ScreenVisionController(private val appContext: Context) {
         frameCounter.set(0L)
         previousFrameBytes = null
         ScreenVisionGate.setScreenVisionStreamActive(true)
+        VisionFrameArbitrator.requestImmediateKeyframe()
         VisionFrameArbitrator.setUserBaseline(VisionBaseline.LIVE_SCREEN_SHARE)
         val clampedInterval = intervalMs.coerceIn(MIN_INTERVAL_MS, MAX_INTERVAL_MS)
         val svcIntent = Intent(appContext, JarvisScreenShareService::class.java).apply {
@@ -238,6 +242,8 @@ class ScreenVisionController(private val appContext: Context) {
         )
         if (started) {
             usingA11yStream.set(true)
+            previousFrameBytes = null
+            VisionFrameArbitrator.requestImmediateKeyframe()
             ScreenVisionGate.setScreenVisionStreamActive(true)
             _state.update {
                 it.copy(active = true, statusReason = "Accessibility Screen Vision")

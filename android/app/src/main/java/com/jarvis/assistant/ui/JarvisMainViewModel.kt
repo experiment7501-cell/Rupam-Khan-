@@ -556,6 +556,20 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
     private fun hardStopAllAudioAndJobs() {
         audioEngine.interruptPlayback()
+        val pivot = com.jarvis.assistant.automation.TaskEpochCoordinator.abortAndPivot(reason = "hard_stop")
+        runCatching { com.jarvis.assistant.JarvisAccessibilityService.dismissVisualSpotlight("hard_stop") }
+        if (zeroTouchTunnelSnapshot.value.isConnected) {
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching {
+                    val env = org.json.JSONObject()
+                        .put("type", "rpc_request")
+                        .put("method", "sky_abort_epoch")
+                        .put("task_epoch", pivot.nextEpoch)
+                        .put("reason", "hard_stop")
+                    com.jarvis.assistant.pcautomation.ZeroTouchPcTunnel.getInstance(appContext).sendPushEnvelope(env)
+                }
+            }
+        }
         runCatching { CallerIntelligencePipeline.getInstance(appContext).stopSpeaking() }
         runCatching { chatClient.cancelActiveStream() }
         speakJob?.cancel()
@@ -922,6 +936,20 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
             override fun onBargeInInterrupted() {
                 audioEngine.interruptPlayback()
+                val pivot = com.jarvis.assistant.automation.TaskEpochCoordinator.abortAndPivot(reason = "barge_in")
+                runCatching { com.jarvis.assistant.JarvisAccessibilityService.dismissVisualSpotlightForEpoch(pivot.nextEpoch, "barge_in") }
+                if (zeroTouchTunnelSnapshot.value.isConnected) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        runCatching {
+                            val env = org.json.JSONObject()
+                                .put("type", "rpc_request")
+                                .put("method", "sky_abort_epoch")
+                                .put("task_epoch", pivot.nextEpoch)
+                                .put("reason", "barge_in")
+                            com.jarvis.assistant.pcautomation.ZeroTouchPcTunnel.getInstance(appContext).sendPushEnvelope(env)
+                        }
+                    }
+                }
                 runCatching { CallerIntelligencePipeline.getInstance(appContext).stopSpeaking() }
                 greetingSegmentGuard.markBargeInInterrupt()
                 if (pendingReturnGreetingTurn.get()) {
@@ -953,6 +981,9 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                         resumeLiveFromHoldOrAmbient()
                     }
                     if (!woke) return
+                }
+                com.jarvis.assistant.automation.TaskEpochCoordinator.consumeOneShotPivotContextNote()?.let { pivotNote ->
+                    liveClient.sendSystemStatusUpdate(pivotNote)
                 }
                 if (audioEngine.isAiSpeaking() &&
                     com.jarvis.assistant.voice.AdaptiveBargeInDetector.isIgnorableShortBackchannel(
@@ -1123,7 +1154,10 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                             bottom = 440,
                             label = label,
                             arrowDir = "down",
-                            ttlMs = 6_000L
+                            ttlMs = 6_000L,
+                            mode = com.jarvis.assistant.sky.SpotlightMode.GUIDE_ME,
+                            taskEpoch = com.jarvis.assistant.automation.TaskEpochCoordinator.currentEpoch(),
+                            coordsArePhysical = true
                         )
                         viewModelScope.launch(Dispatchers.IO) {
                             val ok = if (onPc) {
@@ -3828,11 +3862,18 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     .dropLast(1)
                     .takeLast(24)
 
+                val oneShotPivot = com.jarvis.assistant.automation.TaskEpochCoordinator.consumeOneShotPivotContextNote()
+                val chatUserPrompt = if (oneShotPivot != null) {
+                    "$oneShotPivot\n$effectivePrompt"
+                } else {
+                    effectivePrompt
+                }
+
                 val result = chatClient.streamChat(
                     apiKey = currentSettings.geminiApiKey,
                     systemInstruction = systemPrompt,
                     history = priorSessionHistory,
-                    userPrompt = effectivePrompt,
+                    userPrompt = chatUserPrompt,
                     attachmentBase64Jpeg = attachedB64,
                     functionDeclarations = declarations,
                     webSearchEnabled = currentSettings.webSearchEnabled,

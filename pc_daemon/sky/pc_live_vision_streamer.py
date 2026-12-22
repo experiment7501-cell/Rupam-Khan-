@@ -116,13 +116,28 @@ def detect_locked_or_uac_desktop() -> Tuple[bool, str]:
 class LazyMssDesktopCaptureBackend:
     """Lazy `mss` + `Pillow` capture backend keeping GUI/capture libs out of module top-level."""
 
-    def capture_jpeg(self, max_width: int = MAX_FRAME_WIDTH, quality: int = JPEG_QUALITY) -> Optional[Tuple[bytes, str]]:
+    def capture_jpeg(
+        self,
+        max_width: int = MAX_FRAME_WIDTH,
+        quality: int = JPEG_QUALITY,
+        crop_rect: Optional[Tuple[int, int, int, int]] = None,
+    ) -> Optional[Tuple[bytes, str]]:
         try:
             import mss
             from PIL import Image
 
             with mss.mss() as sct:
-                mon = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
+                base_mon = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
+                mon = base_mon
+                if crop_rect is not None and len(crop_rect) == 4:
+                    left, top, width, height = (int(v) for v in crop_rect)
+                    if width >= 120 and height >= 120:
+                        mon = {
+                            "left": left,
+                            "top": top,
+                            "width": min(width, int(base_mon.get("width", width)) or width),
+                            "height": min(height, int(base_mon.get("height", height)) or height),
+                        }
                 shot = sct.grab(mon)
                 img = Image.frombytes("RGB", shot.size, shot.rgb)
             effective_max = max(64, min(int(max_width), MAX_FRAME_LONG_EDGE))
@@ -160,6 +175,7 @@ class PcLiveVisionStreamer:
         active_fps: float = ACTIVE_BURST_FPS,
         idle_hash_fps: float = STATIC_ACTIVE_FPS,
         auto_pause_sec: float = AUTO_PAUSE_CHAT_SEC,
+        active_window_rect_fn: Optional[Callable[[], Optional[Tuple[int, int, int, int]]]] = None,
         clock_fn: Callable[[], float] = time.monotonic,
     ) -> None:
         self._lock = threading.RLock()
@@ -167,6 +183,7 @@ class PcLiveVisionStreamer:
         self._privacy_check_fn = privacy_check_fn
         self._secure_desktop_check_fn = secure_desktop_check_fn or detect_locked_or_uac_desktop
         self._send_frame_fn = send_frame_fn
+        self._active_window_rect_fn = active_window_rect_fn
         self.active_fps = max(1.0, min(2.0, float(active_fps)))
         self.idle_hash_fps = max(0.2, min(1.0, float(idle_hash_fps)))
         self.auto_pause_sec = max(1.0, float(auto_pause_sec))
@@ -175,6 +192,7 @@ class PcLiveVisionStreamer:
         self._enabled: bool = False
         self._task_active_until: float = 0.0
         self._in_flight: bool = False
+        self._force_first_frame: bool = False
         self._last_hash: str = ""
         self._last_frame_bytes: Optional[bytes] = None
         self._last_diff_ratio: float = 0.0
@@ -187,6 +205,7 @@ class PcLiveVisionStreamer:
         self._automation_lease_counter: int = 0
 
         self._frames_sent: int = 0
+        self._frames_skipped_static: int = 0
         self._privacy_blanks: int = 0
         self._backpressure_drops: int = 0
         self._current_fps: float = 0.0
@@ -241,18 +260,32 @@ class PcLiveVisionStreamer:
         finally:
             self.release_automation_lease(lease_id)
 
-    def activate_for_task(self, duration_sec: float = AUTO_PAUSE_CHAT_SEC, fps: Optional[float] = None) -> None:
+    def activate_for_task(
+        self,
+        duration_sec: float = AUTO_PAUSE_CHAT_SEC,
+        fps: Optional[float] = None,
+        force_first_frame: bool = True,
+    ) -> None:
         now = float(self._clock_fn())
         with self._lock:
+            was_enabled = self._enabled
             self._enabled = True
             self._task_active_until = max(self._task_active_until, now + max(1.0, float(duration_sec)))
             if fps is not None:
                 self.active_fps = max(1.0, min(2.0, float(fps)))
             self._current_fps = self.active_fps
+            if force_first_frame or not was_enabled:
+                self._force_first_frame = True
+
+    def request_keyframe(self) -> None:
+        """Forces 1 immediate cropped keyframe on the next tick (zero static blindness)."""
+        with self._lock:
+            self._force_first_frame = True
 
     def pause_to_idle(self) -> None:
         with self._lock:
             self._enabled = False
+            self._force_first_frame = False
             self._task_active_until = 0.0
             self._current_fps = 0.0
 
@@ -316,11 +349,23 @@ class PcLiveVisionStreamer:
                     self._current_fps = 0.0
                 return "privacy_blanked"
 
-            captured = await asyncio.to_thread(
-                self.capture_backend.capture_jpeg,
-                MAX_FRAME_WIDTH,
-                JPEG_QUALITY,
-            )
+            crop_rect: Optional[Tuple[int, int, int, int]] = None
+            if self._active_window_rect_fn is not None:
+                try:
+                    crop_rect = self._active_window_rect_fn()
+                except Exception:
+                    crop_rect = None
+
+            def _do_capture() -> Optional[Tuple[bytes, str]]:
+                if crop_rect is not None:
+                    try:
+                        return self.capture_backend.capture_jpeg(MAX_FRAME_WIDTH, JPEG_QUALITY, crop_rect=crop_rect)
+                    except TypeError:
+                        # Backward compatibility for custom capture backends accepting 2 positional args
+                        pass
+                return self.capture_backend.capture_jpeg(MAX_FRAME_WIDTH, JPEG_QUALITY)
+
+            captured = await asyncio.to_thread(_do_capture)
             if captured is None:
                 return "no_frame"
             jpeg_bytes, frame_hash = captured
@@ -328,12 +373,21 @@ class PcLiveVisionStreamer:
                 return "no_frame"
 
             with self._lock:
+                force_now = self._force_first_frame
                 same_hash = (frame_hash == self._last_hash and self._last_hash != "")
-                diff_ratio = 0.0 if same_hash else compute_sampled_diff_ratio(self._last_frame_bytes, jpeg_bytes)
+                diff_ratio = 1.0 if (force_now or self._last_frame_bytes is None) else (
+                    0.0 if same_hash else compute_sampled_diff_ratio(self._last_frame_bytes, jpeg_bytes)
+                )
+                self._force_first_frame = False
+                self._last_diff_ratio = diff_ratio
+                if not force_now and self._last_frame_bytes is not None and diff_ratio <= ADAPTIVE_DIFF_THRESHOLD:
+                    # Free-Tier zero-waste guard: emit 0 frames when static below diff threshold
+                    self._current_fps = self.idle_hash_fps
+                    self._frames_skipped_static += 1
+                    return "skipped_static"
                 self._last_hash = frame_hash
                 self._last_frame_bytes = jpeg_bytes
-                self._last_diff_ratio = diff_ratio
-                self._current_fps = self.active_fps if diff_ratio > ADAPTIVE_DIFF_THRESHOLD else self.idle_hash_fps
+                self._current_fps = self.active_fps
                 self._last_sent_mono = float(self._clock_fn())
                 send_cb = self._send_frame_fn
 
@@ -375,6 +429,7 @@ class PcLiveVisionStreamer:
             return {
                 "pc_live_vision_fps": float(self._current_fps),
                 "pc_live_vision_frames_sent": int(self._frames_sent),
+                "pc_live_vision_frames_skipped_static": int(self._frames_skipped_static),
                 "pc_live_vision_privacy_blanks": int(self._privacy_blanks),
                 "pc_live_vision_backpressure_drops": int(self._backpressure_drops),
                 "pc_live_vision_last_diff_ratio": float(self._last_diff_ratio),

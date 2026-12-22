@@ -354,13 +354,123 @@ class LazyWindowsUiaBackend:
                 error="NO_WIN32_RUNTIME",
                 message="Native UIA execution unavailable outside Windows.",
             )
-        return SemanticActionResult(
-            ok=True,
-            pattern_used=pattern,
-            fallback_needed=False,
-            message=f"Dispatched {pattern} on node {node_id}.",
-            data={"hwnd": hwnd, "nodeId": node_id, "value": value, "scrollAmount": scroll_amount},
-        )
+        try:
+            import uiautomation as auto  # type: ignore
+
+            root_ctrl = auto.ControlFromHandle(int(hwnd)) if hwnd else auto.GetForegroundControl()
+            if root_ctrl is None:
+                return SemanticActionResult(
+                    ok=False,
+                    pattern_used=pattern,
+                    fallback_needed=True,
+                    error="UIA_ROOT_NOT_FOUND",
+                    message="Target window accessibility root unavailable.",
+                )
+
+            target_ctrl: Any = None
+            counter = [0]
+            stack: List[Tuple[Any, int]] = [(root_ctrl, 0)]
+            while stack:
+                ctrl, depth = stack.pop()
+                counter[0] += 1
+                if counter[0] == int(node_id):
+                    target_ctrl = ctrl
+                    break
+                if depth < DEFAULT_MAX_DEPTH:
+                    try:
+                        children = list(ctrl.GetChildren() or ())
+                        for ch in reversed(children):
+                            stack.append((ch, depth + 1))
+                    except Exception:
+                        pass
+
+            if target_ctrl is None:
+                return SemanticActionResult(
+                    ok=False,
+                    pattern_used=pattern,
+                    fallback_needed=True,
+                    error="UIA_NODE_NOT_FOUND",
+                    message=f"Node {node_id} not found in live accessibility tree.",
+                )
+
+            pat = str(pattern or "").strip()
+            if pat == "InvokePattern":
+                ip = target_ctrl.GetInvokePattern()
+                if ip is None:
+                    return SemanticActionResult(ok=False, pattern_used=pat, fallback_needed=True, error="PATTERN_UNAVAILABLE")
+                ip.Invoke()
+                return SemanticActionResult(ok=True, pattern_used=pat, message=f"Invoked node {node_id}.")
+
+            if pat == "ValuePattern":
+                vp = target_ctrl.GetValuePattern()
+                if vp is None:
+                    return SemanticActionResult(ok=False, pattern_used=pat, fallback_needed=True, error="PATTERN_UNAVAILABLE")
+                if value is not None:
+                    vp.SetValue(str(value))
+                    return SemanticActionResult(ok=True, pattern_used=pat, message=f"Set value on node {node_id}.")
+                return SemanticActionResult(
+                    ok=True,
+                    pattern_used=pat,
+                    message=f"Read value from node {node_id}.",
+                    data={"value": str(vp.Value or "")},
+                )
+
+            if pat == "TextPattern":
+                tp = target_ctrl.GetTextPattern()
+                if tp is None:
+                    return SemanticActionResult(ok=False, pattern_used=pat, fallback_needed=True, error="PATTERN_UNAVAILABLE")
+                sel_text = ""
+                try:
+                    sel = tp.GetSelection()
+                    if sel:
+                        sel_text = str(sel[0].GetText(-1) or "")
+                except Exception:
+                    sel_text = ""
+                full_text = str(tp.DocumentRange.GetText(4000) or "")
+                return SemanticActionResult(
+                    ok=True,
+                    pattern_used=pat,
+                    message=f"Read text from node {node_id}.",
+                    data={"selectedText": sel_text, "text": full_text},
+                )
+
+            if pat == "TogglePattern":
+                tgp = target_ctrl.GetTogglePattern()
+                if tgp is None:
+                    return SemanticActionResult(ok=False, pattern_used=pat, fallback_needed=True, error="PATTERN_UNAVAILABLE")
+                tgp.Toggle()
+                return SemanticActionResult(ok=True, pattern_used=pat, message=f"Toggled node {node_id}.")
+
+            if pat == "SelectionItemPattern":
+                sip = target_ctrl.GetSelectionItemPattern()
+                if sip is None:
+                    return SemanticActionResult(ok=False, pattern_used=pat, fallback_needed=True, error="PATTERN_UNAVAILABLE")
+                sip.Select()
+                return SemanticActionResult(ok=True, pattern_used=pat, message=f"Selected node {node_id}.")
+
+            if pat == "ScrollPattern":
+                scp = target_ctrl.GetScrollPattern()
+                if scp is None:
+                    return SemanticActionResult(ok=False, pattern_used=pat, fallback_needed=True, error="PATTERN_UNAVAILABLE")
+                direction = 2 if scroll_amount >= 0 else 1  # LargeIncrement / LargeDecrement
+                scp.Scroll(0, direction)
+                return SemanticActionResult(ok=True, pattern_used=pat, message=f"Scrolled node {node_id}.")
+
+            return SemanticActionResult(
+                ok=False,
+                pattern_used=pat,
+                fallback_needed=True,
+                error="UNSUPPORTED_PATTERN",
+                message=f"Unsupported UIA pattern: {pat}",
+            )
+        except Exception as exc:
+            return SemanticActionResult(
+                ok=False,
+                pattern_used=pattern,
+                fallback_needed=True,
+                error=f"UIA_COM_ERROR:{type(exc).__name__}",
+                message=str(exc),
+            )
 
 
 def _init_com_apartment() -> Tuple[bool, int]:
