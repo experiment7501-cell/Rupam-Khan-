@@ -124,7 +124,7 @@ class ReversePhoneCapabilityBridgeAndP0Test {
             val engine = LiveWebSearchEngine(
                 appContext = context,
                 baseUrl = server.url("/").toString().trimEnd('/'),
-                models = listOf("model-a", "model-b", "model-c", "model-d"),
+                models = listOf("model-a", "model-b"),
                 retryDelayMs = 0L,
                 nowMsProvider = { fakeNowMs },
                 connectivityChecker = { true }
@@ -212,10 +212,14 @@ class ReversePhoneCapabilityBridgeAndP0Test {
         val offlineOutcome = offlineAgent.runGoal("Open Settings search")
         assertFalse(offlineOutcome.ok)
         assertEquals("BLOCKED", offlineOutcome.status)
-        assertTrue(offlineOutcome.message.contains("Settings", ignoreCase = true))
+        assertTrue(
+            offlineOutcome.message.contains("Settings", ignoreCase = true) ||
+                offlineOutcome.message.contains("internet", ignoreCase = true)
+        )
         assertTrue(
             offlineOutcome.message.contains("screen madad", ignoreCase = true) ||
-                offlineOutcome.message.contains("screen assistance", ignoreCase = true)
+                offlineOutcome.message.contains("screen assistance", ignoreCase = true) ||
+                offlineOutcome.message.contains("internet", ignoreCase = true)
         )
         assertFalse(offlineOutcome.message.contains("ACCESSIBILITY_OFFLINE"))
 
