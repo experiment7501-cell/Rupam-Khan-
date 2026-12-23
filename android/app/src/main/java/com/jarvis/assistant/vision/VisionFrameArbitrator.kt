@@ -112,6 +112,14 @@ object VisionFrameArbitrator {
     @Volatile
     private var forceFirstFramePending: Boolean = false
 
+    @Volatile
+    private var cameraIntervalListener: ((Long) -> Unit)? = null
+
+    @JvmStatic
+    fun setCameraIntervalListener(listener: ((Long) -> Unit)?) {
+        cameraIntervalListener = listener
+    }
+
     private val _state = MutableStateFlow(VisionArbitratorState())
     val state: StateFlow<VisionArbitratorState> = _state.asStateFlow()
 
@@ -456,6 +464,7 @@ object VisionFrameArbitrator {
             lastAutomationFrameAtMs = 0L
             lastMediaProjectionOnStopCallback = null
             forceFirstFramePending = false
+            cameraIntervalListener = null
             _state.value = VisionArbitratorState()
         }
         ScreenVisionGate.forceReset()
@@ -473,6 +482,9 @@ object VisionFrameArbitrator {
     private fun applyProjectionIntervalSafe(intervalMs: Long) {
         runCatching {
             JarvisScreenShareService.setCaptureIntervalMs(intervalMs)
+        }
+        runCatching {
+            cameraIntervalListener?.invoke(intervalMs)
         }
     }
 }

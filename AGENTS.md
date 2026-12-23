@@ -50,11 +50,11 @@
 
 ## LIVE PROJECT STATE
 - **Forensic Audit:** 35/35 batches complete (479 files audited).
-- **Completed Waves:** Wave 1 (branch `wave-1-cleanup` — Web/Vercel purge, Gradle/Kotlin RAM fix, dead deps/symbols/placeholders cleaned, workflow Gate 1 & Pages perms cleaned, `pptx_engine.py` mirror synced).
-- **Next Active Wave:** Wave 2A (Live Voice/Vision safety & repair hooks).
+- **Completed Waves:** Wave 1 (merged on `main`); Wave 2A (branch `wave-2a-voice-vision` — Gemini Live strip/speech/opener hooks, `IGNORE_SHORT_BACKCHANNEL`, camera interval listener, torch `hasFlashHardware()` & Camera2 guards, atomic TTL screen cache & teardown, deterministic unit tests).
+- **Next Active Wave:** Wave 2B (Living Soul / Memory / Background Service reliability backlog).
 - **Active Security / Build Deferrals:**
   - `android/app/jarvis-signing.keystore.base64` -> Wave 3A (move safely to GitHub Secrets).
   - `companion/jarvis_os_bridge.py` -> Wave 4A (lock/retire unauthenticated bridge).
   - 6 unwired PC Sky modules (`pc_live_voice_engine`, `pc_live_vision_streamer`, `pending_retry_queue`, `ptt_overlay`, `audio_shield`, `smart_clipboard`) -> Wave 4B (wire into production, DO NOT delete).
-- **Locked Regression Guards:** `PcCapabilityRegistry` (113 PC capabilities), `buildGapAwareSessionOpener()`, `lastSpeechDetectedAtMs`, `abortedForIncomingCall`, `VocalMicroExpressionWindow`, Vision hooks preserved.
-- **Last Verified Build:** Gradle/Kotlin CI run blocked locally (offline sandbox, `services.gradle.org` unreachable); Python unittest: 107/109 passed (0 failures; 4/4 mirror-parity PASS; 2 env-only errors: missing `openpyxl` in `test_pc_daemon_v65_e2e`, offline DNS in `test_ssrf_redirect_to_private_ip_and_2mb_cap`); PyYAML unavailable locally.
+- **Locked Regression Guards:** `PcCapabilityRegistry` (113 PC capabilities), `tryStripUnsupportedOptionalFieldOnReject()`, `buildGapAwareSessionOpener()`, `lastSpeechDetectedAtMs`, `IGNORE_SHORT_BACKCHANNEL`, `setFrameIntervalMs()`, `hasFlashHardware()`, `getLatestCachedFrameBase64()`, `abortedForIncomingCall`, `VocalMicroExpressionWindow`.
+- **Last Verified Build:** Gradle/Kotlin unit tests blocked locally (offline sandbox: `repo.maven.apache.org` & `dl.google.com` unreachable; AGP/plugin deps not in offline cache); strict static audit passed on all 10 touched/added files (`braces_delta=0 parens_delta=0`); Python unittest: 109/110 passed (0 failures, 1 env-only DNS error in `test_ssrf_redirect_to_private_ip_and_2mb_cap`).
