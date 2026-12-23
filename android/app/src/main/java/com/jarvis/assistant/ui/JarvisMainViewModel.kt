@@ -1719,6 +1719,9 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         audioEngine.currentPartialUserTranscriptProvider = {
             _liveState.value.liveUserTranscript
         }
+        audioEngine.onTurnBoundaryResetCallback = {
+            audioEngine.bargeInDetector.clearActivePartialTranscript()
+        }
         viewModelScope.launch {
             audioEngine.audioLevelFlow.collect { level ->
                 _combinedAudioLevel.value = level
@@ -3657,12 +3660,15 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     com.jarvis.assistant.hyperawareness.ParkedThreadsEngine.getTopActiveParkedThread(appContext, v5NowMs)
                 }.getOrNull()
                 runCatching {
-                    com.jarvis.assistant.hyperawareness.MoodContagionEngine.observeTurnAndAlignIfSustained(
+                    val moodOutcome = com.jarvis.assistant.hyperawareness.MoodContagionEngine.observeTurnAndAlignIfSustained(
                         context = appContext,
                         userText = effectivePrompt,
                         acousticMood = v5Acoustic,
                         nowMs = v5NowMs
                     )
+                    if (moodOutcome.aligned) {
+                        _affectiveState.value = autonomousDb.getAffectiveState()
+                    }
                 }
                 val v5AmbientAnchor = runCatching {
                     com.jarvis.assistant.hyperawareness.AmbientWorldAnchorEngine.getCurrentAnchor(
@@ -6387,6 +6393,13 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         val cleanText = rawFinalText.trim()
         if (cleanText.isEmpty() || _liveState.value.isIncognitoLive) return
         if (cleanText.startsWith("[INTERNAL_CONTEXT_DO_NOT_READ_ALOUD]", ignoreCase = true)) return
+        if (!com.jarvis.assistant.voice.SpeechConfidenceFilter.shouldAdmitUserTranscript(
+                text = cleanText,
+                mediaActive = JarvisLiveForegroundService.mediaCoexistListening
+            )
+        ) {
+            return
+        }
 
         val liveNowMs = System.currentTimeMillis()
         val currentSettings = settings.value
@@ -6536,12 +6549,17 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 }
             }
 
-            com.jarvis.assistant.hyperawareness.MoodContagionEngine.observeTurnAndAlignIfSustained(
+            val liveMoodOutcome = com.jarvis.assistant.hyperawareness.MoodContagionEngine.observeTurnAndAlignIfSustained(
                 context = appContext,
                 userText = cleanText,
                 acousticMood = liveAcousticSnapshot.mood,
                 nowMs = liveNowMs
             )
+            if (liveMoodOutcome.aligned) {
+                runCatching {
+                    _affectiveState.value = autonomousDb.getAffectiveState()
+                }
+            }
             runCatching {
                 val styleKey = if (liveEmpathy.antiFixItMode || liveSubtext.contradictionDetected) "warmth" else "humor"
                 val positiveSignal = !liveBond.isActualStressOverrideActiveAt(liveNowMs) && cleanText.length >= 8

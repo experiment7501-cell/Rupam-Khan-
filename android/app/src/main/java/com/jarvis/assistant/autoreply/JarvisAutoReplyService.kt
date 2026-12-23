@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import com.jarvis.assistant.MainActivity
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -26,13 +27,25 @@ import kotlinx.coroutines.launch
  */
 class JarvisAutoReplyService : Service() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+            "JarvisAutoReplyService",
+            "Isolated coroutine error in AutoReply service",
+            throwable
+        )
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
 
     override fun onCreate() {
         super.onCreate()
-        isRunning = true
         createNotificationChannel()
-        promoteToForeground(buildStatusNotification())
+        val promoted = promoteToForeground(buildStatusNotification())
+        if (!promoted) {
+            isRunning = false
+            stopSelf()
+            return
+        }
+        isRunning = true
 
         val configRepo = UserConfigRepository.getInstance(applicationContext)
         scope.launch {
@@ -43,8 +56,13 @@ class JarvisAutoReplyService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val promoted = promoteToForeground(buildStatusNotification())
+        if (!promoted) {
+            isRunning = false
+            stopSelf()
+            return START_NOT_STICKY
+        }
         isRunning = true
-        promoteToForeground(buildStatusNotification())
         return START_STICKY
     }
 
@@ -56,22 +74,56 @@ class JarvisAutoReplyService : Service() {
         super.onDestroy()
     }
 
-    private fun promoteToForeground(notification: Notification) {
+    private fun promoteToForeground(notification: Notification): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            try {
+            return try {
                 startForeground(NOTIFICATION_ID, notification)
-            } catch (_: Exception) {
+                true
+            } catch (e: Exception) {
+                com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                    "JarvisAutoReplyService",
+                    "Legacy startForeground failed",
+                    e
+                )
+                false
             }
-            return
         }
 
-        try {
+        return try {
             startForeground(
                 NOTIFICATION_ID,
                 notification,
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
             )
-        } catch (_: Exception) {
+            true
+        } catch (e: SecurityException) {
+            com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                "JarvisAutoReplyService",
+                "SPECIAL_USE startForeground SecurityException",
+                e
+            )
+            false
+        } catch (e: IllegalStateException) {
+            val reason = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                e.javaClass.name == "android.app.ForegroundServiceStartNotAllowedException"
+            ) {
+                "ForegroundServiceStartNotAllowedException"
+            } else {
+                "IllegalStateException"
+            }
+            com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                "JarvisAutoReplyService",
+                "SPECIAL_USE startForeground blocked ($reason)",
+                e
+            )
+            false
+        } catch (e: Exception) {
+            com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                "JarvisAutoReplyService",
+                "SPECIAL_USE startForeground error",
+                e
+            )
+            false
         }
     }
 

@@ -73,6 +73,8 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
     val reminders: StateFlow<List<ReminderItem>> = _reminders.asStateFlow()
 
     init {
+        // Enable WAL at SQLiteOpenHelper level so connections open with ENABLE_WRITE_AHEAD_LOGGING from the start
+        runCatching { setWriteAheadLoggingEnabled(true) }
         ioScope.launch {
             reloadAll()
         }
@@ -81,6 +83,7 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
         db.setForeignKeyConstraintsEnabled(true)
+        runCatching { db.setMaxSqlCacheSize(SQLiteDatabase.MAX_SQL_CACHE_SIZE) }
         runCatching { db.enableWriteAheadLogging() }
         runCatching { db.rawQuery("PRAGMA busy_timeout = 5000", null).use { it.moveToFirst() } }
     }

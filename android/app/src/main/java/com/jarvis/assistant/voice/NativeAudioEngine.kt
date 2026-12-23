@@ -11,6 +11,7 @@ import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AudioEffect
 import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.LoudnessEnhancer
 import android.media.audiofx.NoiseSuppressor
@@ -135,6 +136,17 @@ class NativeAudioEngine(private val appContext: Context) {
     private var deviceCallbackThread: HandlerThread? = null
     private var deviceCallbackHandler: Handler? = null
     private val pendingRouteRefreshRunnable = Runnable { refreshHotSwapRoute() }
+    @Volatile
+    private var commDeviceChangedListener: Any? = null
+    @Volatile
+    private var pendingBtFallbackFuture: ScheduledFuture<*>? = null
+    @Volatile
+    private var activeBtRouteRequestedAtMs: Long = 0L
+    private val commDeviceCallbackExecutor by lazy {
+        Executors.newSingleThreadExecutor { r ->
+            Thread(r, "JarvisCommDeviceCb").apply { isDaemon = true }
+        }
+    }
     private val focusController by lazy { AssistantAudioFocusController.getInstance(appContext) }
 
     // Wave B: delay-compensated 200ms sliding peak-hold playback reference envelope (10 x 20ms buckets)
@@ -181,6 +193,10 @@ class NativeAudioEngine(private val appContext: Context) {
 
     @Volatile
     var currentPartialUserTranscriptProvider: (() -> String)? = null
+
+    /** Optional hook invoked on turn boundaries, speech end, assistant speech start, and session stop. */
+    @Volatile
+    var onTurnBoundaryResetCallback: (() -> Unit)? = null
 
     fun setMuted(isMuted: Boolean) {
         muted.set(isMuted)
@@ -231,6 +247,16 @@ class NativeAudioEngine(private val appContext: Context) {
         uplinkSpeechActive.set(false)
         cancelPendingSpeakingFocusRelease()
 
+        // Active Phone-Call Collision Guard: never hijack routing or crash AudioRecord during an incoming/active call.
+        if (isExternalPhoneCallActive(appContext)) {
+            running.set(false)
+            JarvisPipelineDiagnostics.recordError(
+                "NativeAudioEngine",
+                "Deferred audio engine start: external phone call active or ringing"
+            )
+            return false
+        }
+
         val initialHeadset = isExternalHeadsetOrEarbudsConnected(appContext)
         val devCallAecMode = isHardwareCallAecModeEnabled(appContext)
         if (devCallAecMode) {
@@ -252,7 +278,7 @@ class NativeAudioEngine(private val appContext: Context) {
         synchronized(audioSwapLock) {
             audioRecord = record
             if (!initialHeadset || devCallAecMode) {
-                attachHardwareEffects(record.audioSessionId)
+                attachHardwareEffects(record.audioSessionId, record.audioSource)
             } else {
                 releaseHardwareEffects()
             }
@@ -293,11 +319,20 @@ class NativeAudioEngine(private val appContext: Context) {
      */
     fun onNewAssistantTurnStarted(turnEpoch: Long) {
         if (turnEpoch <= 0L) return
+        var advanced = false
         while (true) {
             val cur = activeServerTurnEpoch.get()
-            if (turnEpoch <= cur || activeServerTurnEpoch.compareAndSet(cur, turnEpoch)) {
+            if (turnEpoch <= cur) {
                 break
             }
+            if (activeServerTurnEpoch.compareAndSet(cur, turnEpoch)) {
+                advanced = true
+                break
+            }
+        }
+        if (advanced) {
+            bargeInDetector.clearActivePartialTranscript()
+            onTurnBoundaryResetCallback?.invoke()
         }
     }
 
@@ -365,7 +400,7 @@ class NativeAudioEngine(private val appContext: Context) {
             }
             audioRecord = record
             if (!isHeadset) {
-                attachHardwareEffects(record.audioSessionId)
+                attachHardwareEffects(record.audioSessionId, record.audioSource)
             } else {
                 releaseHardwareEffects()
             }
@@ -411,6 +446,7 @@ class NativeAudioEngine(private val appContext: Context) {
         playbackRmsEnvelope = 0f
         lastPlaybackEndedAtMs.set(System.currentTimeMillis())
         bargeInDetector.resetUtterance()
+        onTurnBoundaryResetCallback?.invoke()
         releaseSpeakingFocusImmediately()
 
         if (track != null) {
@@ -524,6 +560,9 @@ class NativeAudioEngine(private val appContext: Context) {
         _isAiSpeakingFlow.value = false
         playbackRmsEnvelope = 0f
         uplinkSpeechActive.set(false)
+        bargeInDetector.resetUtterance()
+        onTurnBoundaryResetCallback?.invoke()
+        cancelPendingBtFallback()
         pcmCaptureCallback = null
         ringBuffer.close()
         _audioLevelFlow.value = 0f
@@ -977,6 +1016,7 @@ class NativeAudioEngine(private val appContext: Context) {
         ringBuffer.clearCarryByte()
         needsUtterancePreRoll.set(true)
         bargeInDetector.resetUtterance()
+        onTurnBoundaryResetCallback?.invoke()
         scheduleDelayedSpeakingFocusRelease()
         if (activeTrack != null) {
             sampleAndRecordUnderruns(activeTrack)
@@ -1175,17 +1215,28 @@ class NativeAudioEngine(private val appContext: Context) {
     }
 
     private fun enterHardwareCallAecMode(isHeadset: Boolean) {
+        if (isExternalPhoneCallActive(appContext)) {
+            JarvisPipelineDiagnostics.recordError(
+                "NativeAudioEngine",
+                "Skipped enterHardwareCallAecMode: external phone call active"
+            )
+            return
+        }
         val refs = commModeRefCount.incrementAndGet()
         if (refs >= 1) {
             applyAudioManagerMode(AudioManager.MODE_IN_COMMUNICATION)
+            val am = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                registerCommunicationDeviceChangedListenerApi31(am)
                 runCatching {
-                    val am = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return@runCatching
                     val hasBtConnect = ContextCompat.checkSelfPermission(
                         appContext,
                         Manifest.permission.BLUETOOTH_CONNECT
                     ) == PackageManager.PERMISSION_GRANTED
                     val available = am.availableCommunicationDevices
+                    val speakerDevice = available.firstOrNull {
+                        it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                    }
                     val target = if (isHeadset && hasBtConnect) {
                         available.firstOrNull {
                             it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
@@ -1194,16 +1245,117 @@ class NativeAudioEngine(private val appContext: Context) {
                                 it.type == AudioDeviceInfo.TYPE_USB_HEADSET
                         }
                     } else if (!isHeadset) {
-                        available.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                        speakerDevice
                     } else {
                         null
                     }
                     if (target != null) {
-                        am.setCommunicationDevice(target)
+                        val isBluetoothTarget = target.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                            target.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+                        val accepted = am.setCommunicationDevice(target)
+                        if (!accepted) {
+                            JarvisPipelineDiagnostics.recordError(
+                                "NativeAudioEngine",
+                                "setCommunicationDevice returned false for type=${target.type}; falling back"
+                            )
+                            am.clearCommunicationDevice()
+                            if (isBluetoothTarget && speakerDevice != null) {
+                                am.setCommunicationDevice(speakerDevice)
+                            }
+                        } else if (isBluetoothTarget) {
+                            scheduleBluetoothRoutingFallbackApi31(am, target.id, speakerDevice)
+                        } else {
+                            cancelPendingBtFallback()
+                        }
                     }
+                }.onFailure { e ->
+                    JarvisPipelineDiagnostics.recordError("NativeAudioEngine", "API 31+ audio routing failed", e)
+                }
+            } else {
+                // Legacy SCO / speakerphone APIs strictly behind < API 31 guard
+                @Suppress("DEPRECATION")
+                runCatching {
+                    if (isHeadset && am.isBluetoothScoAvailableOffCall) {
+                        am.isSpeakerphoneOn = false
+                        am.startBluetoothSco()
+                        am.isBluetoothScoOn = true
+                    } else {
+                        if (am.isBluetoothScoOn) {
+                            am.stopBluetoothSco()
+                            am.isBluetoothScoOn = false
+                        }
+                        am.isSpeakerphoneOn = !isHeadset
+                    }
+                }.onFailure { e ->
+                    JarvisPipelineDiagnostics.recordError("NativeAudioEngine", "Legacy pre-API31 routing failed", e)
                 }
             }
         }
+    }
+
+    private fun cancelPendingBtFallback() {
+        activeBtRouteRequestedAtMs = 0L
+        pendingBtFallbackFuture?.cancel(false)
+        pendingBtFallbackFuture = null
+    }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.S)
+    private fun registerCommunicationDeviceChangedListenerApi31(am: AudioManager) {
+        if (commDeviceChangedListener != null) return
+        runCatching {
+            val listener = AudioManager.OnCommunicationDeviceChangedListener { device ->
+                if (device != null &&
+                    (device.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                        device.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
+                ) {
+                    cancelPendingBtFallback()
+                }
+            }
+            am.addOnCommunicationDeviceChangedListener(commDeviceCallbackExecutor, listener)
+            commDeviceChangedListener = listener
+        }.onFailure { e ->
+            JarvisPipelineDiagnostics.recordError(
+                "NativeAudioEngine",
+                "Failed to register OnCommunicationDeviceChangedListener",
+                e
+            )
+        }
+    }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.S)
+    private fun unregisterCommunicationDeviceChangedListenerApi31(am: AudioManager?) {
+        val listener = commDeviceChangedListener as? AudioManager.OnCommunicationDeviceChangedListener
+        commDeviceChangedListener = null
+        if (listener != null && am != null) {
+            runCatching { am.removeOnCommunicationDeviceChangedListener(listener) }
+        }
+    }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.S)
+    private fun scheduleBluetoothRoutingFallbackApi31(
+        am: AudioManager,
+        expectedDeviceId: Int,
+        speakerDevice: AudioDeviceInfo?
+    ) {
+        cancelPendingBtFallback()
+        activeBtRouteRequestedAtMs = System.currentTimeMillis()
+        pendingBtFallbackFuture = runCatching {
+            focusReleaseScheduler.schedule({
+                if (!running.get() || activeBtRouteRequestedAtMs == 0L) return@schedule
+                val current = runCatching { am.communicationDevice }.getOrNull()
+                if (current == null || current.id != expectedDeviceId) {
+                    JarvisPipelineDiagnostics.recordError(
+                        "NativeAudioEngine",
+                        "BT communication route timed out after ${BT_ROUTING_TIMEOUT_MS}ms; falling back to speaker"
+                    )
+                    runCatching { am.clearCommunicationDevice() }
+                    if (speakerDevice != null && !isExternalPhoneCallActive(appContext)) {
+                        runCatching { am.setCommunicationDevice(speakerDevice) }
+                    }
+                }
+                activeBtRouteRequestedAtMs = 0L
+            }, BT_ROUTING_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        }.getOrNull()
     }
 
     private fun applyAudioManagerMode(mode: Int) {
@@ -1216,72 +1368,166 @@ class NativeAudioEngine(private val appContext: Context) {
     }
 
     private fun restoreAudioManagerMode() {
+        cancelPendingBtFallback()
+        val remainingRefs = commModeRefCount.updateAndGet { cur -> if (cur > 0) cur - 1 else 0 }
+        val am = runCatching {
+            appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        }.getOrNull()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            unregisterCommunicationDeviceChangedListenerApi31(am)
+        }
+        if (am == null || remainingRefs > 0) return
+        if (isExternalPhoneCallActive(appContext)) return
         runCatching {
-            if (commModeRefCount.get() > 0) {
-                commModeRefCount.decrementAndGet().coerceAtLeast(0)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                am.clearCommunicationDevice()
+            } else {
+                @Suppress("DEPRECATION")
+                if (am.isBluetoothScoOn) {
+                    am.stopBluetoothSco()
+                    am.isBluetoothScoOn = false
+                }
+                @Suppress("DEPRECATION")
+                am.isSpeakerphoneOn = false
             }
-            val am = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && commModeRefCount.get() <= 0) {
-                runCatching { am.clearCommunicationDevice() }
-            }
-            if (am.mode != AudioManager.MODE_NORMAL && commModeRefCount.get() <= 0) {
+            if (am.mode != AudioManager.MODE_NORMAL) {
                 am.mode = AudioManager.MODE_NORMAL
             }
+        }.onFailure { e ->
+            JarvisPipelineDiagnostics.recordError("NativeAudioEngine", "Failed to restore MODE_NORMAL", e)
         }
     }
 
-    private fun attachHardwareEffects(sessionId: Int) {
+    private fun attachHardwareEffects(
+        sessionId: Int,
+        audioSource: Int = MediaRecorder.AudioSource.VOICE_RECOGNITION
+    ) {
         releaseHardwareEffects()
+        if (sessionId <= 0) return
+        val isVoiceCommSource = audioSource == MediaRecorder.AudioSource.VOICE_COMMUNICATION
         var aecReady = false
+        var localAec: AcousticEchoCanceler? = null
         try {
             if (AcousticEchoCanceler.isAvailable()) {
-                aec = AcousticEchoCanceler.create(sessionId)?.apply { enabled = true }
-                aecReady = aec?.enabled == true
+                localAec = AcousticEchoCanceler.create(sessionId)
+                if (localAec != null) {
+                    val alreadyEnabled = localAec.enabled
+                    val status = if (alreadyEnabled) AudioEffect.SUCCESS else localAec.setEnabled(true)
+                    if (status == AudioEffect.SUCCESS && localAec.enabled) {
+                        aec = localAec
+                        aecReady = true
+                        localAec = null
+                    } else {
+                        runCatching { localAec?.release() }
+                        localAec = null
+                    }
+                }
             }
-        } catch (e: Exception) {
+        } catch (e: RuntimeException) {
+            runCatching { localAec?.release() }
             JarvisPipelineDiagnostics.recordError("NativeAudioEngine", "Hardware AEC attach failed", e)
         }
         hardwareAecAttached.set(aecReady)
+
+        // Respect OEM/HAL-applied DSP on VOICE_COMMUNICATION: avoid double-stacking aggressive software NS/AGC.
+        if (!shouldAttachSoftwareNoiseAndAgc(audioSource = audioSource, hardwareAecActive = aecReady)) {
+            if (isVoiceCommSource) {
+                JarvisPipelineDiagnostics.recordError(
+                    "NativeAudioEngine",
+                    "Skipping redundant NS/AGC on VOICE_COMMUNICATION (OEM HAL DSP active)"
+                )
+            }
+            return
+        }
+
+        var localNs: NoiseSuppressor? = null
         try {
             if (NoiseSuppressor.isAvailable()) {
-                ns = NoiseSuppressor.create(sessionId)?.apply { enabled = true }
+                localNs = NoiseSuppressor.create(sessionId)
+                if (localNs != null) {
+                    val status = if (localNs.enabled) AudioEffect.SUCCESS else localNs.setEnabled(true)
+                    if (status == AudioEffect.SUCCESS && localNs.enabled) {
+                        ns = localNs
+                        localNs = null
+                    } else {
+                        runCatching { localNs?.release() }
+                        localNs = null
+                    }
+                }
             }
-        } catch (e: Exception) {
+        } catch (e: RuntimeException) {
+            runCatching { localNs?.release() }
             JarvisPipelineDiagnostics.recordError("NativeAudioEngine", "NoiseSuppressor attach failed", e)
         }
+
+        var localAgc: AutomaticGainControl? = null
         try {
             if (AutomaticGainControl.isAvailable()) {
-                agc = AutomaticGainControl.create(sessionId)?.apply { enabled = true }
+                localAgc = AutomaticGainControl.create(sessionId)
+                if (localAgc != null) {
+                    val status = if (localAgc.enabled) AudioEffect.SUCCESS else localAgc.setEnabled(true)
+                    if (status == AudioEffect.SUCCESS && localAgc.enabled) {
+                        agc = localAgc
+                        localAgc = null
+                    } else {
+                        runCatching { localAgc?.release() }
+                        localAgc = null
+                    }
+                }
             }
-        } catch (e: Exception) {
+        } catch (e: RuntimeException) {
+            runCatching { localAgc?.release() }
             JarvisPipelineDiagnostics.recordError("NativeAudioEngine", "AGC attach failed", e)
         }
     }
 
     private fun releaseHardwareEffects() {
         hardwareAecAttached.set(false)
-        runCatching { aec?.release() }
-        runCatching { ns?.release() }
-        runCatching { agc?.release() }
-        aec = null
-        ns = null
-        agc = null
+        try {
+            runCatching { aec?.release() }.onFailure {
+                JarvisPipelineDiagnostics.recordError("NativeAudioEngine", "AEC release warning", it)
+            }
+            runCatching { ns?.release() }.onFailure {
+                JarvisPipelineDiagnostics.recordError("NativeAudioEngine", "NS release warning", it)
+            }
+            runCatching { agc?.release() }.onFailure {
+                JarvisPipelineDiagnostics.recordError("NativeAudioEngine", "AGC release warning", it)
+            }
+        } finally {
+            aec = null
+            ns = null
+            agc = null
+        }
     }
 
     private fun attachSpeakerLoudnessEnhancer(sessionId: Int, isHeadset: Boolean) {
         releaseSpeakerLoudnessEnhancer()
         if (isHeadset || sessionId <= 0) return
-        loudnessEnhancer = runCatching {
-            LoudnessEnhancer(sessionId).apply {
-                setTargetGain(SPEAKER_LOUDNESS_GAIN_MB)
-                enabled = true
+        var created: LoudnessEnhancer? = null
+        try {
+            created = LoudnessEnhancer(sessionId)
+            created.setTargetGain(SPEAKER_LOUDNESS_GAIN_MB)
+            val status = created.setEnabled(true)
+            if (status == AudioEffect.SUCCESS) {
+                loudnessEnhancer = created
+                created = null
+            } else {
+                runCatching { created?.release() }
             }
-        }.getOrNull()
+        } catch (e: RuntimeException) {
+            runCatching { created?.release() }
+            JarvisPipelineDiagnostics.recordError("NativeAudioEngine", "LoudnessEnhancer attach warning", e)
+        }
     }
 
     private fun releaseSpeakerLoudnessEnhancer() {
-        runCatching { loudnessEnhancer?.release() }
-        loudnessEnhancer = null
+        try {
+            runCatching { loudnessEnhancer?.release() }.onFailure {
+                JarvisPipelineDiagnostics.recordError("NativeAudioEngine", "LoudnessEnhancer release warning", it)
+            }
+        } finally {
+            loudnessEnhancer = null
+        }
     }
 
     private fun registerBluetoothHotSwapCallback() {
@@ -1334,6 +1580,13 @@ class NativeAudioEngine(private val appContext: Context) {
      */
     @SuppressLint("MissingPermission")
     internal fun refreshHotSwapRoute() {
+        if (isExternalPhoneCallActive(appContext)) {
+            JarvisPipelineDiagnostics.recordError(
+                "NativeAudioEngine",
+                "Skipped hot-swap route refresh: external phone call active"
+            )
+            return
+        }
         val isHeadset = isExternalHeadsetOrEarbudsConnected(appContext)
         val devCallAecMode = isHardwareCallAecModeEnabled(appContext)
         val prevIsHeadset = activeRouteProfile.isHeadsetOrEarbudsConnected
@@ -1354,7 +1607,7 @@ class NativeAudioEngine(private val appContext: Context) {
                     val newRec = createConfiguredAudioRecord(isHeadset = isHeadset, useHardwareCallAec = devCallAecMode)
                     audioRecord = newRec
                     if (newRec != null && (!isHeadset || devCallAecMode)) {
-                        attachHardwareEffects(newRec.audioSessionId)
+                        attachHardwareEffects(newRec.audioSessionId, newRec.audioSource)
                     }
                     runCatching { newRec?.startRecording() }
                 }
@@ -1446,9 +1699,52 @@ class NativeAudioEngine(private val appContext: Context) {
         private const val KEY_HARDWARE_CALL_AEC_MODE = "hardware_call_aec_mode"
         private val commModeRefCount = AtomicInteger(0)
 
+        /** Bounded timeout for API 31+ Bluetooth communication device routing before speaker fallback. */
+        const val BT_ROUTING_TIMEOUT_MS = 7_000L
+
         /** True while JARVIS itself owns `MODE_IN_COMMUNICATION` (Dev Vault Hardware Call-AEC). */
         @JvmStatic
         fun isJarvisCommunicationModeActive(): Boolean = commModeRefCount.get() > 0
+
+        /**
+         * Returns `true` when an external GSM/telephony call is ringing or active so JARVIS
+         * pauses continuous listening cleanly instead of hijacking routing or crashing AudioRecord.
+         */
+        @JvmStatic
+        fun isExternalPhoneCallActive(context: Context): Boolean = runCatching {
+            val am = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                ?: return@runCatching false
+            val mode = am.mode
+            mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_RINGTONE
+        }.getOrDefault(false)
+
+        /**
+         * Avoids destructive double-processing: on `VOICE_COMMUNICATION`, respect OEM/HAL-applied
+         * platform DSP instead of blindly stacking redundant software NS/AGC when hardware AEC is active.
+         */
+        @JvmStatic
+        fun shouldAttachSoftwareNoiseAndAgc(
+            audioSource: Int,
+            hardwareAecActive: Boolean
+        ): Boolean {
+            if (audioSource == MediaRecorder.AudioSource.VOICE_COMMUNICATION && hardwareAecActive) {
+                return false
+            }
+            return true
+        }
+
+        /**
+         * Pure routing fallback policy for API 31+ Bluetooth `setCommunicationDevice()`.
+         */
+        @JvmStatic
+        fun shouldFallbackBluetoothToSpeaker(
+            setDeviceSucceeded: Boolean,
+            elapsedWaitMs: Long,
+            timeoutMs: Long = BT_ROUTING_TIMEOUT_MS
+        ): Boolean {
+            if (!setDeviceSucceeded) return true
+            return elapsedWaitMs >= timeoutMs
+        }
 
         /**
          * Smart active-music vs paused-video sensitivity gate:

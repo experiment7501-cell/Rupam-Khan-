@@ -190,14 +190,25 @@ class AssistantAudioFocusController private constructor(context: Context) {
             }
             hasAudioFocus = (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED ||
                 result == AudioManager.AUDIOFOCUS_REQUEST_DELAYED)
+            if (result == AudioManager.AUDIOFOCUS_REQUEST_FAILED) {
+                JarvisPipelineDiagnostics.recordError(
+                    "AssistantAudioFocus",
+                    "AUDIOFOCUS_REQUEST_FAILED (usage=$desiredUsage)"
+                )
+            }
             if (!hasAudioFocus && (JarvisLiveForegroundService.running || JarvisLiveForegroundService.liveVoiceSessionActive)) {
                 backgroundGraceActive = true
                 JarvisPipelineDiagnostics.recordAudioFocusBackgroundGraceFallback()
             } else {
                 backgroundGraceActive = false
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             hasAudioFocus = false
+            JarvisPipelineDiagnostics.recordError(
+                "AssistantAudioFocus",
+                "AudioFocus request exception",
+                e
+            )
             if (JarvisLiveForegroundService.running || JarvisLiveForegroundService.liveVoiceSessionActive) {
                 backgroundGraceActive = true
                 JarvisPipelineDiagnostics.recordAudioFocusBackgroundGraceFallback()

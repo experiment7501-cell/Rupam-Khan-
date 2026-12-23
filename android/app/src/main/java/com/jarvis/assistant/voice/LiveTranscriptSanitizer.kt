@@ -255,6 +255,23 @@ object LiveTranscriptSanitizer {
             )
         }
 
+        // 8. Wire ported Hinglish/Benglish/English filler-noise & music-lyric rejection for user transcripts
+        if (isUserInput && !preserveChunkEdges &&
+            !SpeechConfidenceFilter.isUrgentStopOrControlCommand(working) &&
+            !SpeechConfidenceFilter.isAffirmativeConfirmationUtterance(working) &&
+            !SpeechConfidenceFilter.isNegativeCancelUtterance(working) &&
+            SpeechConfidenceFilter.isLikelyBackgroundMusicHallucination(working)
+        ) {
+            return SanitizedTranscriptResult(
+                cleanText = "",
+                tokensStrippedCount = strippedCount + 1,
+                extractedUserEmotion = userEmotion,
+                extractedModelEmotion = modelEmotion,
+                droppedAsControlOnly = true,
+                poisonedControlSignalDetected = poisoned
+            )
+        }
+
         // Also drop isolated non-allowed characters mixed inside otherwise clean captions
         if (!isUserInput) {
             val sb = StringBuilder(working.length)

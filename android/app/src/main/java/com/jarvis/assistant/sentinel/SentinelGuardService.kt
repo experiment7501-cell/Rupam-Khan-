@@ -26,6 +26,7 @@ import com.jarvis.assistant.R
 import com.jarvis.assistant.autoreply.CallerIntelligencePipeline
 import com.jarvis.assistant.data.JarvisSettingsStore
 import com.jarvis.assistant.voice.OnlineConnectivityMonitor
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -55,7 +56,14 @@ import kotlin.math.sqrt
  */
 class SentinelGuardService : Service(), SensorEventListener {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+            "SentinelGuardService",
+            "Isolated coroutine error in Sentinel service",
+            throwable
+        )
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + exceptionHandler)
     private var powerAndBatteryReceiver: BroadcastReceiver? = null
     private var chargerDisconnectGraceJob: Job? = null
     private var sensorManager: SensorManager? = null
@@ -77,7 +85,11 @@ class SentinelGuardService : Service(), SensorEventListener {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action.orEmpty()
-        startForegroundSafely()
+        if (!startForegroundSafely()) {
+            unregisterMotionSensors()
+            stopSelf()
+            return START_NOT_STICKY
+        }
 
         when (action) {
             ACTION_ARM_SENTINEL -> {
@@ -182,20 +194,54 @@ class SentinelGuardService : Service(), SensorEventListener {
         sensorsRegistered = false
     }
 
-    private fun startForegroundSafely() {
+    private fun startForegroundSafely(): Boolean {
         val notification = buildForegroundNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             var fgsType = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
                 fgsType = fgsType or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
             }
-            runCatching {
+            return try {
                 startForeground(NOTIFICATION_ID, notification, fgsType)
-            }.onFailure {
-                startForeground(NOTIFICATION_ID, notification)
+                true
+            } catch (e: SecurityException) {
+                // Background camera FGS disallowed on Android 14+; retry with SPECIAL_USE only.
+                runCatching {
+                    startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+                }.onFailure { fallbackErr ->
+                    com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                        "SentinelGuardService",
+                        "SPECIAL_USE FGS fallback failed",
+                        fallbackErr
+                    )
+                }.isSuccess
+            } catch (e: IllegalStateException) {
+                com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                    "SentinelGuardService",
+                    "startForeground blocked by background restriction",
+                    e
+                )
+                false
+            } catch (e: Exception) {
+                com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                    "SentinelGuardService",
+                    "startForeground failed",
+                    e
+                )
+                runCatching {
+                    startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+                }.isSuccess
             }
         } else {
-            startForeground(NOTIFICATION_ID, notification)
+            return runCatching {
+                startForeground(NOTIFICATION_ID, notification)
+            }.onFailure { e ->
+                com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                    "SentinelGuardService",
+                    "Legacy startForeground failed",
+                    e
+                )
+            }.isSuccess
         }
     }
 
