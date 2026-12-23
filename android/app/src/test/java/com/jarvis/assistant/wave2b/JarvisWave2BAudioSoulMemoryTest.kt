@@ -49,7 +49,19 @@ class JarvisWave2BAudioSoulMemoryTest {
     fun staleBackchannelFromTurn1NeverBlocksTurn2RealSpeech() {
         val detector = AdaptiveBargeInDetector()
 
-        // Turn 1: AI is speaking and user gives a short passive "hmm" backchannel.
+        // Turn 1 begins: AI starts speaking in quiet room (transitions wasAiSpeaking false -> true).
+        val turn1Start = detector.onCaptureFrame(
+            rms = 0.02f,
+            spectralFlatness = 0.90f,
+            frameDurationMs = 20L,
+            aiSpeaking = true,
+            isHeadsetConnected = true,
+            inPostSpeechEchoLockout = false,
+            nowMs = 980L
+        )
+        assertEquals(AdaptiveBargeInAction.NO_SPEECH, turn1Start.action)
+
+        // During active AI Turn 1, user gives a short passive "hmm" backchannel (< 240ms).
         detector.setActivePartialTranscript("hmm")
         val turn1Eval = detector.onCaptureFrame(
             rms = 0.35f,
@@ -75,6 +87,9 @@ class JarvisWave2BAudioSoulMemoryTest {
         assertEquals(AdaptiveBargeInAction.NO_SPEECH, silentEval.action)
         assertEquals("", detector.currentActivePartialTranscript())
 
+        // Even if a stale "hmm" leaked in while AI was silent, Turn 2 start (false -> true) MUST clear it.
+        detector.setActivePartialTranscript("hmm")
+
         // Turn 2: AI starts speaking again and user immediately interrupts with real speech.
         val turn2Eval = detector.onCaptureFrame(
             rms = 0.38f,
@@ -85,6 +100,7 @@ class JarvisWave2BAudioSoulMemoryTest {
             inPostSpeechEchoLockout = false,
             nowMs = 3_000L
         )
+        assertEquals("", detector.currentActivePartialTranscript())
         assertEquals(AdaptiveBargeInAction.TRIGGER_BARGE_IN, turn2Eval.action)
     }
 
