@@ -2,10 +2,7 @@
 
 -keepattributes SourceFile,LineNumberTable,*Annotation*,Signature,InnerClasses,EnclosingMethod
 
-# Room, SQLCipher & Native Vault / V1-V5 Models
--keep class androidx.room.** { *; }
--keep class net.sqlcipher.** { *; }
--keep class net.zetetic.** { *; }
+# Native Vault / V1-V5 Models
 -keep class com.jarvis.assistant.data.** { *; }
 -keep class com.jarvis.assistant.autoreply.** { *; }
 -keep class com.jarvis.assistant.pcautomation.** { *; }

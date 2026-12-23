@@ -11,7 +11,6 @@ import com.jarvis.assistant.memory.TimelineEventRecord
 import com.jarvis.assistant.memory.UnifiedTimelineRepository
 import com.jarvis.assistant.pcautomation.ZeroTouchPcTunnel
 import com.jarvis.assistant.voice.LiveTranscriptSanitizer
-import com.jarvis.assistant.youtube.YouTubeSmartController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job

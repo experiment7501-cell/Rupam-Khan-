@@ -7,7 +7,7 @@ Runs cleanly BOTH via:
 
 Covers all 8 mandatory real-world suites:
   (a) TLS 1.3 WSS + SPKI CertPin + MITM Rejection + Mutual HMAC-SHA256 + 30s Anti-Replay
-  (b) 120/120 Capability Registry Exact Parity with Android PcCapabilityRegistry.kt + Zero-Stub AST Audit
+  (b) 113/113 Capability Registry Exact Parity with Android PcCapabilityRegistry.kt + Zero-Stub AST Audit
   (c) Domain Functional Execution + Visual Prompt Injection Firewall + Secret/OTP Field Guard + Path Confinement
   (d) Speculative Multi-Step Batch (`tools/batch`) & Fail-Fast Abort
   (e) Idempotent UUID Delta Auto-Sync (5x duplicate flush => 0 duplicates)

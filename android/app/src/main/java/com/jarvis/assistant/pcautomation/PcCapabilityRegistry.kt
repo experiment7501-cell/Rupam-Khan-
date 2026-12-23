@@ -3,12 +3,12 @@ package com.jarvis.assistant.pcautomation
 import java.util.Locale
 
 /**
- * JARVIS V5.5 — Complete Strongly-Typed Registry of All 108 Real PC Automation Capabilities (#001..#108)
- * across 10 Desktop Domains.
+ * JARVIS V5.5 — Complete Strongly-Typed Registry of All 113 Real PC Automation Capabilities
+ * (`#001..#108` + Executive Studio `#115..#119`) across 11 Desktop Domains.
  *
  * Guarantees:
- * - Exactly 108 unique IDs (`#001` through `#108`) and 108 unique codeNames.
- * - Full coverage of all 10 `PcCapabilityDomain` domains.
+ * - Exactly 113 unique IDs and 113 unique codeNames (`#109..#114` & `#120` purged).
+ * - Full coverage of all 11 `PcCapabilityDomain` domains.
  * - Every destructive/external-send/system-power action is `TIER_B_VOICE_CONFIRM`.
  * - Every credential/security-disable/disk-format/escalation action is `TIER_C_BLOCK`.
  */

@@ -280,13 +280,19 @@ def _render_hero_title(slide: Any, spec: Dict[str, Any], palette: StudioThemePal
 def _render_kpi_stat_cards(slide: Any, spec: Dict[str, Any], palette: StudioThemePalette, slide_num: int) -> None:
     _add_header_bar(slide, str(spec.get("title") or "Key Metrics"), str(spec.get("subtitle") or ""), palette, slide_num)
     metrics = list(spec.get("metrics") or [])[:4]
-    if not metrics:
-        metrics = [
-            {"label": "Growth", "value": "+24%", "delta": "YoY"},
-            {"label": "Efficiency", "value": "98.4%", "delta": "+3.1 pts"},
-            {"label": "Active Users", "value": "142K", "delta": "+18%"},
-        ]
     count = len(metrics)
+    if count == 0:
+        bullets = list(spec.get("bullets") or [])
+        if bullets:
+            box = slide.shapes.add_textbox(Inches(0.65), Inches(1.75), Inches(12.0), Inches(4.5))
+            btf = box.text_frame
+            btf.word_wrap = True
+            for i, b in enumerate(bullets[:6]):
+                p = btf.paragraphs[0] if i == 0 else btf.add_paragraph()
+                p.text = f"• {b}"
+                p.font.size = Pt(15)
+                p.font.color.rgb = palette.rgb(palette.ink)
+        return
     gap = 0.32
     total_w = 12.0
     card_w = (total_w - gap * (count - 1)) / count
@@ -383,11 +389,7 @@ def _render_milestone_timeline(slide: Any, spec: Dict[str, Any], palette: Studio
     _add_header_bar(slide, str(spec.get("title") or "Roadmap & Timeline"), str(spec.get("subtitle") or ""), palette, slide_num)
     milestones = list(spec.get("milestones") or [])[:5]
     if not milestones:
-        milestones = [
-            {"date": "Phase 1", "title": "Discovery", "detail": "Baseline audit & goals"},
-            {"date": "Phase 2", "title": "Execution", "detail": "Build & validate milestones"},
-            {"date": "Phase 3", "title": "Launch", "detail": "Rollout & KPI tracking"},
-        ]
+        return
     # Connecting horizontal bar
     line = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0.9), Inches(3.0), Inches(11.5), Inches(0.08))
     line.fill.solid()

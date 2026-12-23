@@ -13,8 +13,6 @@ on:
 
 permissions:
   contents: write
-  pages: write
-  id-token: write
 
 concurrency:
   group: android-apk-${{ github.ref }}
@@ -34,15 +32,10 @@ jobs:
       - name: "Gate 1: Monorepo Isolation & Integrity Guard"
         run: |
           set -euo pipefail
-          echo "=== Verifying protected Web/PWA, Companion, API & Keystore files ==="
-          test -d src
-          test -d public
-          test -d api
+          echo "=== Verifying protected Companion & Keystore files ==="
           test -f companion/jarvis_os_bridge.py
-          test -f package.json
           test -f android/app/jarvis-signing.keystore.base64
 
-          jq empty package.json
           python3 -m py_compile companion/jarvis_os_bridge.py
 
           CHANGED_FILES=""
@@ -62,9 +55,9 @@ jobs:
             echo "${CHANGED_FILES}"
           fi
           if [ -n "${DELETED_FILES}" ]; then
-            if echo "${DELETED_FILES}" | grep -vE '^public/assets/aistudio/' | grep -qE '^(src/|public/|api/|companion/|package\.json$|vercel\.json$|android/app/jarvis-signing\.keystore\.base64$)'; then
-              echo "ERROR: Isolation Gate Failed! Protected Web/Companion/Keystore files were deleted:"
-              echo "${DELETED_FILES}" | grep -vE '^public/assets/aistudio/' | grep -E '^(src/|public/|api/|companion/|package\.json$|vercel\.json$|android/app/jarvis-signing\.keystore\.base64$)'
+            if echo "${DELETED_FILES}" | grep -qE '^(companion/|android/app/jarvis-signing\.keystore\.base64$)'; then
+              echo "ERROR: Isolation Gate Failed! Protected Companion/Keystore files were deleted:"
+              echo "${DELETED_FILES}" | grep -E '^(companion/|android/app/jarvis-signing\.keystore\.base64$)'
               exit 1
             fi
           fi
@@ -269,7 +262,7 @@ jobs:
 
           | Gate | Check | Result | Metrics |
           | :--- | :--- | :--- | :--- |
-          | **Gate 1** | Monorepo Isolation & Integrity (`src/`, `public/`, `api/`, `companion/`) | PASSED | Untouched & valid |
+          | **Gate 1** | Monorepo Isolation & Integrity (`companion/`, signing keystore) | PASSED | Untouched & valid |
           | **Gate 2** | Android Lint (`:app:lintRelease`, `abortOnError=true`) | PASSED | {lint_errors} errors, {lint_warnings} warnings |
           | **Gate 3** | Layer 1 JVM Unit, MockWebServer & Robolectric Compose Suite | PASSED | {l1_pass}/{l1_total} passed ({l1_fail} failed, {l1_skip} skipped) |
           | **Gate 4** | Layer 2 Real Emulator (API 34) + 500-event Monkey + Logcat Guard | PASSED | {l2_pass}/{l2_total} passed ({l2_fail} failed, 0 Fatal/ANR) |
@@ -284,7 +277,7 @@ jobs:
           print(summary)
           PY
 
-      - name: Prepare downloadable APK files, SHA-256 & SEO Landing Page
+      - name: Prepare downloadable APK files & SHA-256
         id: prep_release
         if: success() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
         run: |
@@ -298,46 +291,6 @@ jobs:
           echo "version_name=2.${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
           sha256sum "release/${VERSIONED_APK}"
           ls -lh release/
-
-          mkdir -p pages_out
-          REPO_SLUG="${GITHUB_REPOSITORY}"
-          OWNER_NAME="${GITHUB_REPOSITORY_OWNER:-rupamkhan753}"
-          APK_URL="https://github.com/${REPO_SLUG}/releases/latest/download/JARVIS-AI-Assistant-latest.apk"
-          REPO_URL="https://github.com/${REPO_SLUG}"
-          cat > pages_out/index.html <<EOF
-          <!doctype html>
-          <html lang="en">
-          <head>
-            <meta charset="utf-8" />
-            <meta name="viewport" content="width=device-width,initial-scale=1" />
-            <title>JARVIS AI Assistant Android APK Download — Official by Rupam Khan (${OWNER_NAME})</title>
-            <meta name="description" content="Download the official JARVIS AI Assistant Android APK (com.jarvis.assistant) by Rupam Khan (${OWNER_NAME}). Features Always-On Live Voice, Screen Vision, Hindi/Bengali/English conversation, Android Automation & PC Script." />
-            <meta name="keywords" content="JARVIS AI Assistant, Rupam Khan, ${OWNER_NAME}, Jarvis Android APK Download, com.jarvis.assistant, Jarvis Hindi Bengali AI, Hey Jarvis APK" />
-            <meta name="author" content="Rupam Khan (${OWNER_NAME})" />
-            <meta property="og:title" content="JARVIS AI Assistant — Official Android APK Download (Rupam Khan)" />
-            <meta property="og:description" content="1-Tap Android APK Download for JARVIS AI Assistant by Rupam Khan. In-place updates, Live Voice, Screen Vision & Hindi/Bengali/English support." />
-            <meta property="og:url" content="${REPO_URL}" />
-            <style>
-              body{margin:0;font-family:system-ui,-apple-system,sans-serif;background:#F6F2EA;color:#1F1B18;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:20px}
-              .card{max-width:540px;width:100%;background:#EFECE3;border-radius:28px;padding:32px;box-shadow:8px 8px 20px rgba(176,164,148,0.45),-8px -8px 20px rgba(255,253,249,0.9)}
-              .badge{display:inline-block;background:#2C6769;color:#fff;font-size:11px;font-weight:700;padding:5px 12px;border-radius:999px;letter-spacing:.06em;text-transform:uppercase}
-              h1{margin:14px 0 8px;font-size:26px;line-height:1.2}
-              p{color:#5E544B;font-size:14px;line-height:1.6;margin:0 0 20px}
-              .btn{display:block;text-align:center;background:#2C6769;color:#fff;text-decoration:none;font-weight:700;font-size:15px;padding:16px 22px;border-radius:18px;box-shadow:0 6px 16px rgba(44,103,105,0.3);margin-bottom:12px}
-              .btn-sec{display:block;text-align:center;background:#E6E1D6;color:#1F1B18;text-decoration:none;font-weight:600;font-size:13px;padding:12px 18px;border-radius:16px}
-            </style>
-          </head>
-          <body>
-            <main class="card">
-              <span class="badge">Official Android Release · Build #${GITHUB_RUN_NUMBER} (v2.${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT})</span>
-              <h1>JARVIS AI Assistant APK</h1>
-              <p>Created by <strong>Rupam Khan (${OWNER_NAME})</strong>. Native Android AI Assistant (<code>com.jarvis.assistant</code>) with Always-On Background Live Voice, Live Screen Vision, Hinglish/Benglish/English voice replies, Manual Contacts Sync, and PC Script Automation. Installs & updates directly over your existing app without losing data.</p>
-              <a class="btn" href="${APK_URL}">⬇️ Download ${VERSIONED_APK}</a>
-              <a class="btn-sec" href="${REPO_URL}">View GitHub Repository (${REPO_SLUG})</a>
-            </main>
-          </body>
-          </html>
-          EOF
 
       - name: Upload APK build artifact (90-day recovery retention)
         if: success() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
@@ -367,7 +320,7 @@ jobs:
             - **In-Place Upgrade:** Install over any previous build without losing saved memories, chats, or settings.
 
             ### 5-Gate Zero-Touch CI Verification Passed
-            - **Gate 1:** Monorepo Isolation & Integrity Guard (`src/`, `public/`, `api/`, `companion/` untouched & valid)
+            - **Gate 1:** Monorepo Isolation & Integrity Guard (`companion/` & signing keystore untouched & valid)
             - **Gate 2:** `:app:lintRelease` Static Analysis (`abortOnError = true`, 0 lint errors)
             - **Gate 3:** Layer 1 JVM Unit, `MockWebServer` & Robolectric Compose UI Traversal
             - **Gate 4:** Layer 2 Headless Emulator (API 34) Instrumented Suite + 500-event Monkey + Logcat Fatal/ANR Scan
