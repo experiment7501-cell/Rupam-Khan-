@@ -433,7 +433,7 @@ class CommitmentReminderPlaybackService : Service() {
                 Log.w(TAG, "Commitment reminder voice playback failed (${result.diagnosticReason})")
             }
         } catch (ex: Exception) {
-            Log.w(TAG, "Error during commitment spoken playback: ${ex.message}")
+            Log.w(TAG, "Error during commitment spoken playback: ${com.jarvis.assistant.privacy.SecretLogRedactor.redact(ex.message)}")
         } finally {
             if (activeVoiceHandle === handle) {
                 activeVoiceHandle = null

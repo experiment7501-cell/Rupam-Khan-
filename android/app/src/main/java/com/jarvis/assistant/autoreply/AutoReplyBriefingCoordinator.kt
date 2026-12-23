@@ -221,7 +221,7 @@ object AutoReplyBriefingCoordinator {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
-            val markSeenIntent = Intent(appCtx, JarvisWatchdogReceiver::class.java).apply {
+            val markSeenIntent = Intent(appCtx, JarvisInternalActionReceiver::class.java).apply {
                 action = JarvisWatchdogReceiver.ACTION_MARK_AUTOREPLY_BRIEFING_SEEN
             }
             val markSeenPi = PendingIntent.getBroadcast(

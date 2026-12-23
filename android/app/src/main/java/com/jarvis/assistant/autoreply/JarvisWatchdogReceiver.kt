@@ -14,46 +14,13 @@ class JarvisWatchdogReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context?, intent: Intent?) {
         val appCtx = context?.applicationContext ?: return
-        val safeIntent = intent ?: return
-        val action = safeIntent.action ?: ""
-
-        if (action == ACTION_APPROVE_AUTOREPLY_DRAFT) {
-            val draftKey = safeIntent.getStringExtra(EXTRA_NOTIFICATION_KEY)
-                ?.takeIf { it.isNotBlank() }
-                ?: safeIntent.getStringExtra(EXTRA_DRAFT_KEY).orEmpty()
-            val customReply = safeIntent.getStringExtra(EXTRA_CUSTOM_REPLY)
-            val notifId = safeIntent.getIntExtra(EXTRA_NOTIFICATION_ID, 0)
-            if (draftKey.isNotBlank()) {
-                JarvisNotificationListenerService.approveAndSendDraft(draftKey, customReply, appCtx)
-            }
-            if (notifId != 0) {
-                runCatching { NotificationManagerCompat.from(appCtx).cancel(notifId) }
-            }
-            return
-        }
-
-        if (action == ACTION_DISMISS_AUTOREPLY_DRAFT) {
-            val draftKey = safeIntent.getStringExtra(EXTRA_NOTIFICATION_KEY)
-                ?.takeIf { it.isNotBlank() }
-                ?: safeIntent.getStringExtra(EXTRA_DRAFT_KEY).orEmpty()
-            val notifId = safeIntent.getIntExtra(EXTRA_NOTIFICATION_ID, 0)
-            if (draftKey.isNotBlank()) {
-                JarvisNotificationListenerService.dismissDraft(draftKey, appCtx)
-            }
-            if (notifId != 0) {
-                runCatching { NotificationManagerCompat.from(appCtx).cancel(notifId) }
-            }
-            return
-        }
-
-        if (action == ACTION_MARK_AUTOREPLY_BRIEFING_SEEN) {
-            AutoReplyBriefingCoordinator.markSeenFromNotificationOrUi(appCtx)
-            return
-        }
-
+        val action = intent?.action ?: return
         val isBootOrReplace = action == Intent.ACTION_BOOT_COMPLETED ||
             action == Intent.ACTION_MY_PACKAGE_REPLACED ||
             action == android.app.AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED
+        if (!isBootOrReplace) {
+            return
+        }
         val userUnlocked = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
             runCatching {
                 val um = appCtx.getSystemService(Context.USER_SERVICE) as? android.os.UserManager
@@ -67,7 +34,7 @@ class JarvisWatchdogReceiver : BroadcastReceiver() {
         }
         ServiceHealthMonitor.schedulePeriodicWatchdog(
             context = appCtx,
-            allowImmediateFgsStart = !isBootOrReplace
+            allowImmediateFgsStart = false
         )
     }
 
@@ -79,5 +46,49 @@ class JarvisWatchdogReceiver : BroadcastReceiver() {
         const val EXTRA_NOTIFICATION_KEY = EXTRA_DRAFT_KEY
         const val EXTRA_CUSTOM_REPLY = "extra_custom_reply"
         const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
+    }
+}
+
+/**
+ * Non-exported (`android:exported="false"`) internal receiver for actionable Auto-Reply
+ * notification buttons so third-party apps can never spoof draft approvals or dismissals.
+ */
+class JarvisInternalActionReceiver : BroadcastReceiver() {
+
+    override fun onReceive(context: Context?, intent: Intent?) {
+        val appCtx = context?.applicationContext ?: return
+        val safeIntent = intent ?: return
+        val action = safeIntent.action ?: return
+
+        when (action) {
+            JarvisWatchdogReceiver.ACTION_APPROVE_AUTOREPLY_DRAFT -> {
+                val draftKey = safeIntent.getStringExtra(JarvisWatchdogReceiver.EXTRA_NOTIFICATION_KEY)
+                    ?.takeIf { it.isNotBlank() }
+                    ?: safeIntent.getStringExtra(JarvisWatchdogReceiver.EXTRA_DRAFT_KEY).orEmpty()
+                val customReply = safeIntent.getStringExtra(JarvisWatchdogReceiver.EXTRA_CUSTOM_REPLY)
+                val notifId = safeIntent.getIntExtra(JarvisWatchdogReceiver.EXTRA_NOTIFICATION_ID, 0)
+                if (draftKey.isNotBlank()) {
+                    JarvisNotificationListenerService.approveAndSendDraft(draftKey, customReply, appCtx)
+                }
+                if (notifId != 0) {
+                    runCatching { NotificationManagerCompat.from(appCtx).cancel(notifId) }
+                }
+            }
+            JarvisWatchdogReceiver.ACTION_DISMISS_AUTOREPLY_DRAFT -> {
+                val draftKey = safeIntent.getStringExtra(JarvisWatchdogReceiver.EXTRA_NOTIFICATION_KEY)
+                    ?.takeIf { it.isNotBlank() }
+                    ?: safeIntent.getStringExtra(JarvisWatchdogReceiver.EXTRA_DRAFT_KEY).orEmpty()
+                val notifId = safeIntent.getIntExtra(JarvisWatchdogReceiver.EXTRA_NOTIFICATION_ID, 0)
+                if (draftKey.isNotBlank()) {
+                    JarvisNotificationListenerService.dismissDraft(draftKey, appCtx)
+                }
+                if (notifId != 0) {
+                    runCatching { NotificationManagerCompat.from(appCtx).cancel(notifId) }
+                }
+            }
+            JarvisWatchdogReceiver.ACTION_MARK_AUTOREPLY_BRIEFING_SEEN -> {
+                AutoReplyBriefingCoordinator.markSeenFromNotificationOrUi(appCtx)
+            }
+        }
     }
 }

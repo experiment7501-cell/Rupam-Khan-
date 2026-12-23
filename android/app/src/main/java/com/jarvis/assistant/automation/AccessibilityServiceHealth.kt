@@ -236,17 +236,7 @@ object AccessibilityServiceHealth {
     @JvmStatic
     fun sanitizeDiagnosticText(raw: String?, maxLen: Int = 180): String {
         if (raw.isNullOrBlank()) return ""
-        var clean = raw
-            .replace('\n', ' ')
-            .replace('\r', ' ')
-            .replace(Regex("\\s+"), " ")
-            .trim()
-        clean = API_KEY_REGEX.replace(clean, "[REDACTED_KEY]")
-        clean = BEARER_REGEX.replace(clean, "Bearer [REDACTED]")
-        clean = KEY_PARAM_REGEX.replace(clean) { match ->
-            val keyName = match.groupValues.getOrNull(1).orEmpty().ifBlank { "secret" }
-            "$keyName=[REDACTED]"
-        }
+        var clean = com.jarvis.assistant.privacy.SecretLogRedactor.redact(raw, maxLen = 0)
         clean = EMAIL_REGEX.replace(clean, "[REDACTED_EMAIL]")
         clean = LONG_DIGITS_REGEX.replace(clean, "[REDACTED_NUM]")
         return if (clean.length <= maxLen) clean else clean.take(maxLen - 1) + "…"

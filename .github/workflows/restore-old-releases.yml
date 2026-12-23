@@ -378,15 +378,19 @@ jobs:
               sys.exit(1)
           PY
 
-      - name: Cache permanent signing keystore from current HEAD before historical checkouts
+      - name: Cache permanent signing keystore from GitHub Secrets before historical checkouts
         if: inputs.mode == 'rebuild_commits' && !inputs.dry_run
+        env:
+          JARVIS_KEYSTORE_BASE64: ${{ secrets.JARVIS_KEYSTORE_BASE64 }}
         run: |
           set -euo pipefail
-          if [ -f android/app/jarvis-signing.keystore.base64 ]; then
-            cp android/app/jarvis-signing.keystore.base64 /tmp/jarvis-permanent.keystore.base64
-            echo "Cached permanent keystore from HEAD for historical release signing."
+          if [ -n "${JARVIS_KEYSTORE_BASE64:-}" ]; then
+            printf '%s' "${JARVIS_KEYSTORE_BASE64}" | tr -d '\r\n ' > /tmp/jarvis-permanent.keystore.base64
+            chmod 600 /tmp/jarvis-permanent.keystore.base64
+            echo "Cached permanent keystore from GitHub Secret for historical release signing."
           else
-            echo "WARNING: android/app/jarvis-signing.keystore.base64 not found on HEAD."
+            echo "ERROR: GitHub Secret JARVIS_KEYSTORE_BASE64 is required for rebuild_commits."
+            exit 1
           fi
 
       - name: Setup JDK 21 (Temurin) for rebuild_commits
@@ -421,6 +425,9 @@ jobs:
           BEFORE_RUN_NUMBER: ${{ inputs.before_run_number }}
           COMMIT_SHAS: ${{ inputs.commit_shas }}
           MAX_GREEN_COMMITS: ${{ inputs.max_green_commits }}
+          JARVIS_KEYSTORE_PASSWORD: ${{ secrets.JARVIS_KEYSTORE_PASSWORD }}
+          JARVIS_KEY_ALIAS: ${{ secrets.JARVIS_KEY_ALIAS }}
+          JARVIS_KEY_PASSWORD: ${{ secrets.JARVIS_KEY_PASSWORD }}
         run: |
           python3 - <<'PY'
           import base64
@@ -589,19 +596,18 @@ jobs:
 
                   os.chmod("android/gradlew", 0o755)
 
-                  # Ensure permanent signing keystore is restored
-                  ks_b64_path = "android/app/jarvis-signing.keystore.base64"
-                  ks_bin_path = "android/app/jarvis-signing.keystore"
-                  source_b64 = ks_b64_path if os.path.isfile(ks_b64_path) else (backup_ks_b64 if os.path.isfile(backup_ks_b64) else "")
-                  if source_b64:
-                      if source_b64 != ks_b64_path and os.path.isdir("android/app"):
-                          shutil.copyfile(source_b64, ks_b64_path)
-                      with open(source_b64, "r", encoding="utf-8") as kf:
+                  # Ensure permanent signing keystore is restored from GitHub Secret cache
+                  ks_bin_path = "/tmp/jarvis-permanent.keystore"
+                  if os.path.isfile(backup_ks_b64):
+                      with open(backup_ks_b64, "r", encoding="utf-8") as kf:
                           clean_b64 = re.sub(r"\s+", "", kf.read())
                       with open(ks_bin_path, "wb") as kout:
                           kout.write(base64.b64decode(clean_b64))
+                      os.chmod(ks_bin_path, 0o600)
 
                   build_env = os.environ.copy()
+                  if os.path.isfile(ks_bin_path):
+                      build_env["JARVIS_KEYSTORE_PATH"] = ks_bin_path
                   if rn > 0:
                       build_env["GITHUB_RUN_NUMBER"] = str(rn)
                       build_env["GITHUB_RUN_ATTEMPT"] = "1"

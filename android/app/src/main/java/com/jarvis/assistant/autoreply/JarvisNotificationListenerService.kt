@@ -3775,11 +3775,11 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 }
                 true
             } catch (canceled: PendingIntent.CanceledException) {
-                Log.w(LOG_TAG, "RemoteInput PendingIntent canceled for key=$notificationKey: ${canceled.message}")
+                Log.w(LOG_TAG, "RemoteInput PendingIntent canceled for key=$notificationKey: ${com.jarvis.assistant.privacy.SecretLogRedactor.redact(canceled.message)}")
                 cachedReplyActions.remove(notificationKey)
                 false
             } catch (sec: SecurityException) {
-                Log.w(LOG_TAG, "RemoteInput PendingIntent background launch blocked for key=$notificationKey: ${sec.message}")
+                Log.w(LOG_TAG, "RemoteInput PendingIntent background launch blocked for key=$notificationKey: ${com.jarvis.assistant.privacy.SecretLogRedactor.redact(sec.message)}")
                 false
             } catch (_: Exception) {
                 try {
@@ -4002,7 +4002,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 }
 
                 val notifId = draftNotificationIdForKey(draft.id)
-                val approveIntent = Intent(context, JarvisWatchdogReceiver::class.java).apply {
+                val approveIntent = Intent(context, JarvisInternalActionReceiver::class.java).apply {
                     action = JarvisWatchdogReceiver.ACTION_APPROVE_AUTOREPLY_DRAFT
                     putExtra(JarvisWatchdogReceiver.EXTRA_NOTIFICATION_KEY, draft.id)
                     putExtra(JarvisWatchdogReceiver.EXTRA_CUSTOM_REPLY, draft.generatedReply)
@@ -4015,7 +4015,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
 
-                val dismissIntent = Intent(context, JarvisWatchdogReceiver::class.java).apply {
+                val dismissIntent = Intent(context, JarvisInternalActionReceiver::class.java).apply {
                     action = JarvisWatchdogReceiver.ACTION_DISMISS_AUTOREPLY_DRAFT
                     putExtra(JarvisWatchdogReceiver.EXTRA_NOTIFICATION_KEY, draft.id)
                     putExtra(JarvisWatchdogReceiver.EXTRA_NOTIFICATION_ID, notifId)

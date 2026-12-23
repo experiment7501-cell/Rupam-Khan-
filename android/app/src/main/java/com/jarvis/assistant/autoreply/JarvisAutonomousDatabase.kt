@@ -69,6 +69,7 @@ import javax.crypto.Cipher
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import com.jarvis.assistant.data.runSafeWriteTransaction
 
 enum class ContactAutoReplyRuleMode(val wireValue: String, val displayLabel: String) {
     ALWAYS_ALLOW("ALWAYS_ALLOW", "VIP Always Reply"),
@@ -296,12 +297,8 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         // Also pin to primary writable connection when safe so writers & WAL readers both enforce >= 5000ms
         if (includePrimaryTransaction && !db.isReadOnly && !db.inTransaction()) {
             runCatching {
-                db.beginTransactionNonExclusive()
-                try {
+                db.runSafeWriteTransaction(maxAttempts = 1) {
                     db.rawQuery("PRAGMA busy_timeout = 5000", null).use { it.moveToFirst() }
-                    db.setTransactionSuccessful()
-                } finally {
-                    db.endTransaction()
                 }
             }
         }
@@ -1523,8 +1520,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
                     }
                 }
             }
-            db.beginTransaction()
-            try {
+            db.runSafeWriteTransaction {
                 for (indexName in HISTORY_INDEX_NAMES) {
                     runCatching { db.execSQL("DROP INDEX IF EXISTS $indexName") }
                 }
@@ -1532,9 +1528,6 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
                 createCoreTablesIfMissing(db)
                 ensureHistorySchemaColumns(db)
                 ensureAllIndexes(db)
-                db.setTransactionSuccessful()
-            } finally {
-                db.endTransaction()
             }
             for (row in salvaged) {
                 runCatching { upsertAutoReplyHistory(row) }
@@ -1598,8 +1591,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     fun clearAllData() {
         ensureSupplementalPhase3SchemaLocked(writableDatabase)
         ensureDurableEvictedTurnsTableLocked(writableDatabase)
-        writableDatabase.beginTransaction()
-        try {
+        writableDatabase.runSafeWriteTransaction {
             writableDatabase.delete(TABLE_AUTO_REPLY_HISTORY, null, null)
             writableDatabase.delete(TABLE_THREAD_TURNS, null, null)
             writableDatabase.delete(TABLE_CONTACT_RULES, null, null)
@@ -1638,9 +1630,6 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             writableDatabase.delete(TABLE_LIVING_TASTE_GRAPH, null, null)
             writableDatabase.delete(TABLE_PATTERN_OBSERVATIONS, null, null)
             writableDatabase.delete(TABLE_OPINION_EVOLUTION_DELTAS, null, null)
-            writableDatabase.setTransactionSuccessful()
-        } finally {
-            writableDatabase.endTransaction()
         }
     }
 
@@ -1777,7 +1766,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             }
             queryHistoryPageInternal(safeLimit, safeOffset, filter, recoveredSilently = true)
         } catch (err: Throwable) {
-            Log.e(TAG, "Auto-reply history query failed (${err.javaClass.simpleName}): ${err.message}", err)
+            Log.e(TAG, "Auto-reply history query failed (${err.javaClass.simpleName}): ${com.jarvis.assistant.privacy.SecretLogRedactor.redact(err.message)}", err)
             if (!allowSilentRepair) {
                 throw err
             }
@@ -2082,8 +2071,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             put("matched_status", "skipped")
             put("skip_reason", "Dismissed by user")
         }
-        writableDatabase.beginTransaction()
-        try {
+        writableDatabase.runSafeWriteTransaction {
             writableDatabase.update(
                 TABLE_AUTO_REPLY_HISTORY,
                 values,
@@ -2102,9 +2090,6 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
                     markMessageFingerprintState(fp, "DISMISSED", nowMs)
                 }
             }
-            writableDatabase.setTransactionSuccessful()
-        } finally {
-            writableDatabase.endTransaction()
         }
         return pending
     }
@@ -2152,13 +2137,9 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
 
     @Synchronized
     fun clearAutoReplyHistory() {
-        writableDatabase.beginTransaction()
-        try {
+        writableDatabase.runSafeWriteTransaction {
             writableDatabase.delete(TABLE_AUTO_REPLY_HISTORY, null, null)
             writableDatabase.delete(TABLE_ACTIVITY_BRIEFING, null, null)
-            writableDatabase.setTransactionSuccessful()
-        } finally {
-            writableDatabase.endTransaction()
         }
     }
 
@@ -2385,8 +2366,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         val cleanIds = ids.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         if (cleanIds.isEmpty()) return 0
         var updatedTotal = 0
-        writableDatabase.beginTransaction()
-        try {
+        writableDatabase.runSafeWriteTransaction {
             val values = ContentValues().apply {
                 put("is_briefed_voice", 1)
                 if (markSeenUi) put("is_seen_ui", 1)
@@ -2399,9 +2379,6 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
                     arrayOf(id)
                 )
             }
-            writableDatabase.setTransactionSuccessful()
-        } finally {
-            writableDatabase.endTransaction()
         }
         return updatedTotal
     }
@@ -4307,13 +4284,10 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         return runCatching {
             val db = writableDatabase
             if (!db.isReadOnly && !db.inTransaction()) {
-                db.beginTransactionNonExclusive()
-                try {
+                db.runSafeWriteTransaction(maxAttempts = 1) {
                     db.rawQuery("PRAGMA busy_timeout", null).use { c ->
                         if (c.moveToFirst()) c.getInt(0) else 0
                     }
-                } finally {
-                    db.endTransaction()
                 }
             } else {
                 db.rawQuery("PRAGMA busy_timeout", null).use { c ->
@@ -4986,8 +4960,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     fun clearAllV45Tables(): Int {
         ensureSupplementalPhase3SchemaLocked(writableDatabase)
         var total = 0
-        writableDatabase.beginTransaction()
-        try {
+        writableDatabase.runSafeWriteTransaction {
             total += writableDatabase.delete(TABLE_SHARED_SLANG_VAULT, null, null)
             total += writableDatabase.delete(TABLE_LORE_VAULT, null, null)
             total += writableDatabase.delete(TABLE_DAYDREAM_SPARKS, null, null)
@@ -4995,9 +4968,6 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             total += writableDatabase.delete(TABLE_FRIENDLY_BETS, null, null)
             total += writableDatabase.delete(TABLE_RHYTHM_PATTERNS, null, null)
             total += writableDatabase.delete(TABLE_MUTUAL_GROWTH_LOG, null, null)
-            writableDatabase.setTransactionSuccessful()
-        } finally {
-            writableDatabase.endTransaction()
         }
         return total
     }
@@ -5435,15 +5405,11 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         ensureSupplementalPhase3SchemaLocked(writableDatabase)
         ensureDurableEvictedTurnsTableLocked(writableDatabase)
         val db = writableDatabase
-        db.beginTransaction()
-        try {
+        db.runSafeWriteTransaction {
             val cv = ContentValues().apply { put("rolled_up", 1) }
             turnIds.forEach { id ->
                 db.update(TABLE_DURABLE_EVICTED_TURNS, cv, "turn_id = ?", arrayOf(id))
             }
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
         }
     }
 
@@ -5566,8 +5532,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         ensureSupplementalPhase3SchemaLocked(writableDatabase)
         ensureDurableEvictedTurnsTableLocked(writableDatabase)
         var total = 0
-        writableDatabase.beginTransaction()
-        try {
+        writableDatabase.runSafeWriteTransaction {
             if (!preserveIdentityManifest) {
                 total += writableDatabase.delete(TABLE_SELF_IDENTITY_MANIFEST, null, null)
             }
@@ -5578,9 +5543,6 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             total += writableDatabase.delete(TABLE_PERSONALITY_CALIBRATION_WEIGHTS, null, null)
             total += writableDatabase.delete(TABLE_FRIENDSHIP_CHAPTERS, null, null)
             total += writableDatabase.delete(TABLE_DURABLE_EVICTED_TURNS, null, null)
-            writableDatabase.setTransactionSuccessful()
-        } finally {
-            writableDatabase.endTransaction()
         }
         return total
     }
@@ -5792,15 +5754,11 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     fun clearAllPcAutomationTables(): Int {
         ensureSupplementalPhase3SchemaLocked(writableDatabase)
         var total = 0
-        writableDatabase.beginTransaction()
-        try {
+        writableDatabase.runSafeWriteTransaction {
             total += writableDatabase.delete(TABLE_PC_LEARNED_SKILLS, null, null)
             total += writableDatabase.delete(TABLE_PC_ACTION_AUDIT_LOG, null, null)
             total += writableDatabase.delete(TABLE_PC_TUNNEL_CREDENTIALS, null, null)
             total += writableDatabase.delete(TABLE_PC_SYNC_DEDUP_LEDGER, null, null)
-            writableDatabase.setTransactionSuccessful()
-        } finally {
-            writableDatabase.endTransaction()
         }
         return total
     }
@@ -5870,13 +5828,9 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
     fun clearPcTunnelCredentials(): Int {
         ensureSupplementalPhase3SchemaLocked(writableDatabase)
         var deleted = 0
-        writableDatabase.beginTransaction()
-        try {
+        writableDatabase.runSafeWriteTransaction {
             deleted += writableDatabase.delete(TABLE_PC_TUNNEL_CREDENTIALS, null, null)
             deleted += writableDatabase.delete(TABLE_PC_SYNC_DEDUP_LEDGER, null, null)
-            writableDatabase.setTransactionSuccessful()
-        } finally {
-            writableDatabase.endTransaction()
         }
         return deleted
     }
@@ -5951,8 +5905,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             put("lang_code", langCode.trim().lowercase(Locale.ROOT).ifBlank { "hinglish" })
             put("created_at_ms", createdAtMs)
         }
-        writableDatabase.beginTransaction()
-        try {
+        writableDatabase.runSafeWriteTransaction {
             writableDatabase.insert(TABLE_ANTI_REPETITION_LEDGER, null, cv)
             writableDatabase.execSQL(
                 """
@@ -5967,9 +5920,6 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
                 """.trimIndent(),
                 arrayOf(cleanSlot, cleanSlot, safeMax.toString())
             )
-            writableDatabase.setTransactionSuccessful()
-        } finally {
-            writableDatabase.endTransaction()
         }
     }
 
@@ -6891,8 +6841,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         val db = writableDatabase
         ensureSupplementalPhase3SchemaLocked(db)
         var imported = 0
-        db.beginTransaction()
-        try {
+        db.runSafeWriteTransaction {
 
         root.optJSONArray(TABLE_ANTI_REPETITION_LEDGER)?.let { arr ->
             for (i in 0 until arr.length()) {
@@ -7245,9 +7194,6 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
             imported++
         }
 
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
         }
         return imported
     }
@@ -7284,19 +7230,105 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         }
     }
 
+    @Synchronized
     private fun loadOrGenerateAes256Key(): SecretKey {
-        val prefs = appContext.getSharedPreferences("jarvis_sqlcipher_keystore", Context.MODE_PRIVATE)
-        val existingB64 = prefs.getString("aes256_master_key", null)
-        if (!existingB64.isNullOrBlank()) {
-            val raw = runCatching { Base64.decode(existingB64, Base64.NO_WRAP) }.getOrNull()
-            if (raw != null && raw.size == 32) {
-                return SecretKeySpec(raw, "AES")
-            }
+        val prefsName = "jarvis_sqlcipher_keystore"
+        val wrapAlias = "jarvis_db_wrap_key_v1"
+        val legacyKeyPref = "aes256_master_key"
+        val wrappedKeyPref = "aes256_master_key_wrapped"
+        val prefs = appContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+
+        fun wrapWithKeystore(rawKey: ByteArray, masterKey: SecretKey): String {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, masterKey)
+            val iv = cipher.iv
+            val ct = cipher.doFinal(rawKey)
+            val combined = ByteArray(1 + iv.size + ct.size)
+            combined[0] = iv.size.toByte()
+            System.arraycopy(iv, 0, combined, 1, iv.size)
+            System.arraycopy(ct, 0, combined, 1 + iv.size, ct.size)
+            return Base64.encodeToString(combined, Base64.NO_WRAP)
         }
-        val keyBytes = ByteArray(32)
-        SecureRandom().nextBytes(keyBytes)
-        prefs.edit().putString("aes256_master_key", Base64.encodeToString(keyBytes, Base64.NO_WRAP)).apply()
-        return SecretKeySpec(keyBytes, "AES")
+
+        fun unwrapWithKeystore(wrappedB64: String, masterKey: SecretKey): ByteArray? {
+            val combined = Base64.decode(wrappedB64, Base64.NO_WRAP)
+            if (combined.size <= 13) return null
+            val ivLen = combined[0].toInt() and 0xFF
+            if (ivLen !in 12..16 || combined.size <= 1 + ivLen) return null
+            val iv = combined.copyOfRange(1, 1 + ivLen)
+            val ct = combined.copyOfRange(1 + ivLen, combined.size)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, masterKey, GCMParameterSpec(128, iv))
+            return cipher.doFinal(ct).takeIf { it.size == 32 }
+        }
+
+        // 1. Prefer existing hardware-backed wrapped key
+        val wrappedB64 = prefs.getString(wrappedKeyPref, null)
+        if (!wrappedB64.isNullOrBlank()) {
+            val recovered = com.jarvis.assistant.privacy.KeystoreCorruptionRecovery.initializeWithRecovery(
+                initializer = {
+                    val master = com.jarvis.assistant.privacy.KeystoreCorruptionRecovery.getOrCreateAes256GcmKey(wrapAlias)
+                    val curWrapped = prefs.getString(wrappedKeyPref, null)
+                    if (!curWrapped.isNullOrBlank()) {
+                        val unwrapped = unwrapWithKeystore(curWrapped, master)
+                        if (unwrapped != null) return@initializeWithRecovery unwrapped
+                    }
+                    val fresh = ByteArray(32).also { SecureRandom().nextBytes(it) }
+                    prefs.edit().putString(wrappedKeyPref, wrapWithKeystore(fresh, master)).apply()
+                    fresh
+                },
+                deleteCorruptedPrefs = { prefs.edit().remove(wrappedKeyPref).apply() },
+                deleteKeystoreAlias = {
+                    com.jarvis.assistant.privacy.KeystoreCorruptionRecovery.deleteAndroidKeyStoreAliasSafely(wrapAlias)
+                },
+                fallback = {
+                    val legacyRaw = prefs.getString(legacyKeyPref, null)
+                        ?.let { runCatching { Base64.decode(it, Base64.NO_WRAP) }.getOrNull() }
+                        ?.takeIf { it.size == 32 }
+                    legacyRaw ?: ByteArray(32).also {
+                        SecureRandom().nextBytes(it)
+                        prefs.edit().putString(legacyKeyPref, Base64.encodeToString(it, Base64.NO_WRAP)).apply()
+                    }
+                }
+            )
+            return SecretKeySpec(recovered.value, "AES")
+        }
+
+        // 2. Migrate legacy plaintext key (or generate fresh key) and wrap via AndroidKeyStore when available
+        val existingLegacyB64 = prefs.getString(legacyKeyPref, null)
+        val rawKey = if (!existingLegacyB64.isNullOrBlank()) {
+            runCatching { Base64.decode(existingLegacyB64, Base64.NO_WRAP) }
+                .getOrNull()
+                ?.takeIf { it.size == 32 }
+                ?: ByteArray(32).also { SecureRandom().nextBytes(it) }
+        } else {
+            ByteArray(32).also { SecureRandom().nextBytes(it) }
+        }
+
+        val wrappedAttempt = com.jarvis.assistant.privacy.KeystoreCorruptionRecovery.initializeWithRecovery(
+            initializer = {
+                val master = com.jarvis.assistant.privacy.KeystoreCorruptionRecovery.getOrCreateAes256GcmKey(wrapAlias)
+                val wrapped = wrapWithKeystore(rawKey, master)
+                val verified = unwrapWithKeystore(wrapped, master)
+                if (verified != null && verified.contentEquals(rawKey)) {
+                    prefs.edit()
+                        .putString(wrappedKeyPref, wrapped)
+                        .remove(legacyKeyPref)
+                        .apply()
+                }
+                rawKey
+            },
+            deleteCorruptedPrefs = { prefs.edit().remove(wrappedKeyPref).apply() },
+            deleteKeystoreAlias = {
+                com.jarvis.assistant.privacy.KeystoreCorruptionRecovery.deleteAndroidKeyStoreAliasSafely(wrapAlias)
+            },
+            fallback = {
+                // Robolectric / JVM test environment where AndroidKeyStore provider is unavailable
+                prefs.edit().putString(legacyKeyPref, Base64.encodeToString(rawKey, Base64.NO_WRAP)).apply()
+                rawKey
+            }
+        )
+        return SecretKeySpec(wrappedAttempt.value, "AES")
     }
 
     data class EphemeralPruneResult(
@@ -7335,8 +7367,7 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
         var audit = 0
         var dedup = 0
         var hist = 0
-        db.beginTransaction()
-        try {
+        db.runSafeWriteTransaction {
             fp = db.delete(TABLE_MESSAGE_FINGERPRINTS, "updated_at_ms < ?", arrayOf(sevenDaysAgo.toString()))
             refl = db.delete(TABLE_INNER_WORLD_REFLECTIONS, "expires_at_ms > 0 AND expires_at_ms < ?", arrayOf(nowMs.toString()))
             disc = db.delete(TABLE_INNER_WORLD_DISCOVERIES, "expires_at_ms > 0 AND expires_at_ms < ?", arrayOf(nowMs.toString()))
@@ -7352,9 +7383,6 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
                 "id NOT IN (SELECT id FROM $TABLE_AUTO_REPLY_HISTORY ORDER BY timestamp_ms DESC LIMIT ?)",
                 arrayOf(MAX_HISTORY_ROWS.toString())
             )
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
         }
         return EphemeralPruneResult(
             fingerprintsDeleted = fp,

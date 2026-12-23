@@ -32,9 +32,8 @@ jobs:
       - name: "Gate 1: Monorepo Isolation & Integrity Guard"
         run: |
           set -euo pipefail
-          echo "=== Verifying protected Companion & Keystore files ==="
+          echo "=== Verifying protected Companion files ==="
           test -f companion/jarvis_os_bridge.py
-          test -f android/app/jarvis-signing.keystore.base64
 
           python3 -m py_compile companion/jarvis_os_bridge.py
 
@@ -55,9 +54,9 @@ jobs:
             echo "${CHANGED_FILES}"
           fi
           if [ -n "${DELETED_FILES}" ]; then
-            if echo "${DELETED_FILES}" | grep -qE '^(companion/|android/app/jarvis-signing\.keystore\.base64$)'; then
-              echo "ERROR: Isolation Gate Failed! Protected Companion/Keystore files were deleted:"
-              echo "${DELETED_FILES}" | grep -E '^(companion/|android/app/jarvis-signing\.keystore\.base64$)'
+            if echo "${DELETED_FILES}" | grep -qE '^companion/'; then
+              echo "ERROR: Isolation Gate Failed! Protected Companion files were deleted:"
+              echo "${DELETED_FILES}" | grep -E '^companion/'
               exit 1
             fi
           fi
@@ -119,12 +118,30 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x android/gradlew
 
-      - name: Restore permanent Android APK signing keystore
+      - name: Decode Android release signing keystore from GitHub Secrets
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+        env:
+          JARVIS_KEYSTORE_BASE64: ${{ secrets.JARVIS_KEYSTORE_BASE64 }}
+          JARVIS_KEYSTORE_PASSWORD: ${{ secrets.JARVIS_KEYSTORE_PASSWORD }}
+          JARVIS_KEY_ALIAS: ${{ secrets.JARVIS_KEY_ALIAS }}
+          JARVIS_KEY_PASSWORD: ${{ secrets.JARVIS_KEY_PASSWORD }}
         run: |
-          if [ -f android/app/jarvis-signing.keystore.base64 ]; then
-            tr -d '\r\n ' < android/app/jarvis-signing.keystore.base64 | base64 -d > android/app/jarvis-signing.keystore
-            ls -lh android/app/jarvis-signing.keystore
+          set -euo pipefail
+          MISSING=""
+          [ -z "${JARVIS_KEYSTORE_BASE64:-}" ] && MISSING="${MISSING} JARVIS_KEYSTORE_BASE64"
+          [ -z "${JARVIS_KEYSTORE_PASSWORD:-}" ] && MISSING="${MISSING} JARVIS_KEYSTORE_PASSWORD"
+          [ -z "${JARVIS_KEY_ALIAS:-}" ] && MISSING="${MISSING} JARVIS_KEY_ALIAS"
+          [ -z "${JARVIS_KEY_PASSWORD:-}" ] && MISSING="${MISSING} JARVIS_KEY_PASSWORD"
+          if [ -n "${MISSING}" ]; then
+            echo "ERROR: Missing required GitHub Actions Secrets for signed release APK:${MISSING}"
+            exit 1
           fi
+          KS_PATH="${RUNNER_TEMP}/jarvis-signing.keystore"
+          printf '%s' "${JARVIS_KEYSTORE_BASE64}" | tr -d '\r\n ' | base64 -d > "${KS_PATH}"
+          chmod 600 "${KS_PATH}"
+          test -s "${KS_PATH}"
+          echo "JARVIS_KEYSTORE_PATH=${KS_PATH}" >> "$GITHUB_ENV"
+          echo "Decoded release signing keystore to temporary path (size: $(wc -c < "${KS_PATH}") bytes)."
 
       - name: "Gate 2: Android Lint Static Analysis (:app:lintRelease)"
         working-directory: android
@@ -209,13 +226,27 @@ jobs:
             android/app/build/outputs/emulator-logcat.txt
           retention-days: 14
 
-      - name: "Gate 5: Signed Release R8 Build & APK Verification"
+      - name: "Gate 5 (PR): Release Kotlin Compile Verification (:app:compileReleaseKotlin)"
+        if: github.event_name == 'pull_request' || (github.ref != 'refs/heads/main' && github.ref != 'refs/heads/master')
         working-directory: android
+        run: ./gradlew :app:compileReleaseKotlin --no-daemon
+
+      - name: "Gate 5: Signed Release R8 Build & APK Verification"
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+        working-directory: android
+        env:
+          JARVIS_KEYSTORE_PASSWORD: ${{ secrets.JARVIS_KEYSTORE_PASSWORD }}
+          JARVIS_KEY_ALIAS: ${{ secrets.JARVIS_KEY_ALIAS }}
+          JARVIS_KEY_PASSWORD: ${{ secrets.JARVIS_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           ./gradlew :app:assembleRelease --no-daemon
           APKSIGNER="$(ls -1 "${ANDROID_HOME}"/build-tools/*/apksigner | sort -V | tail -n 1)"
           "${APKSIGNER}" verify --print-certs app/build/outputs/apk/release/app-release.apk
+
+      - name: Cleanup decoded temporary release keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/jarvis-signing.keystore"
 
       - name: Generate Automated Zero-Touch QA Scorecard
         run: |
@@ -256,17 +287,25 @@ jobs:
                   pass
 
           apk_path = "android/app/build/outputs/apk/release/app-release.apk"
-          apk_mb = os.path.getsize(apk_path) / (1024 * 1024) if os.path.exists(apk_path) else 0.0
+          if os.path.exists(apk_path):
+              apk_mb = os.path.getsize(apk_path) / (1024 * 1024)
+              gate5_label = "Signed R8 Minified Release APK (`assembleRelease` + `apksigner`)"
+              gate5_result = "PASSED"
+              gate5_metrics = f"{apk_mb:.2f} MB (`com.jarvis.assistant`)"
+          else:
+              gate5_label = "Release Kotlin Compile (`compileReleaseKotlin`, PR mode — no signing secrets)"
+              gate5_result = "PASSED (PR)"
+              gate5_metrics = "Signing deferred to `main` release"
 
           summary = f"""## JARVIS Android Zero-Touch 5-Gate QA Scorecard
 
           | Gate | Check | Result | Metrics |
           | :--- | :--- | :--- | :--- |
-          | **Gate 1** | Monorepo Isolation & Integrity (`companion/`, signing keystore) | PASSED | Untouched & valid |
+          | **Gate 1** | Monorepo Isolation & Integrity (`companion/`) | PASSED | Untouched & valid |
           | **Gate 2** | Android Lint (`:app:lintRelease`, `abortOnError=true`) | PASSED | {lint_errors} errors, {lint_warnings} warnings |
           | **Gate 3** | Layer 1 JVM Unit, MockWebServer & Robolectric Compose Suite | PASSED | {l1_pass}/{l1_total} passed ({l1_fail} failed, {l1_skip} skipped) |
           | **Gate 4** | Layer 2 Real Emulator (API 34) + 500-event Monkey + Logcat Guard | PASSED | {l2_pass}/{l2_total} passed ({l2_fail} failed, 0 Fatal/ANR) |
-          | **Gate 5** | Signed R8 Minified Release APK (`assembleRelease` + `apksigner`) | PASSED | {apk_mb:.2f} MB (`com.jarvis.assistant`) |
+          | **Gate 5** | {gate5_label} | {gate5_result} | {gate5_metrics} |
           """
           summary = "\n".join(line.lstrip() for line in summary.splitlines()) + "\n"
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
@@ -320,7 +359,7 @@ jobs:
             - **In-Place Upgrade:** Install over any previous build without losing saved memories, chats, or settings.
 
             ### 5-Gate Zero-Touch CI Verification Passed
-            - **Gate 1:** Monorepo Isolation & Integrity Guard (`companion/` & signing keystore untouched & valid)
+            - **Gate 1:** Monorepo Isolation & Integrity Guard (`companion/` untouched & valid)
             - **Gate 2:** `:app:lintRelease` Static Analysis (`abortOnError = true`, 0 lint errors)
             - **Gate 3:** Layer 1 JVM Unit, `MockWebServer` & Robolectric Compose UI Traversal
             - **Gate 4:** Layer 2 Headless Emulator (API 34) Instrumented Suite + 500-event Monkey + Logcat Fatal/ANR Scan

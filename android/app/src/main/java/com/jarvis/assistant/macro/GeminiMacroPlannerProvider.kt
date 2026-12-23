@@ -255,6 +255,7 @@ class GeminiMacroPlannerProvider(
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .writeTimeout(12, TimeUnit.SECONDS)
+            .addInterceptor(com.jarvis.assistant.privacy.NetworkUrlPolicy.okHttpInterceptor())
             .build()
 
         internal fun extractCandidateText(rawEnvelope: String): String {

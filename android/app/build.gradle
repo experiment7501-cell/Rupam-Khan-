@@ -2,15 +2,26 @@ apply plugin: 'com.android.application'
 apply plugin: 'org.jetbrains.kotlin.android'
 apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 
-def keystoreFile = file("jarvis-signing.keystore")
-def keystoreBase64File = file("jarvis-signing.keystore.base64")
-if ((!keystoreFile.exists() || keystoreFile.length() == 0) && keystoreBase64File.exists()) {
-    def cleanBase64 = keystoreBase64File.getText("UTF-8").replaceAll("\\s+", "")
-    keystoreFile.bytes = cleanBase64.decodeBase64()
+def resolveSigningEnv(String name) {
+    def v = System.getenv(name)
+    return (v != null && !v.trim().isEmpty()) ? v.trim() : null
 }
-if (!keystoreFile.exists() || keystoreFile.length() == 0) {
-    throw new GradleException("CRITICAL: jarvis-signing.keystore is missing or empty! APK must be signed with the permanent repository key.")
+
+def releaseKeystorePath = resolveSigningEnv("JARVIS_KEYSTORE_PATH")
+def releaseStorePassword = resolveSigningEnv("JARVIS_KEYSTORE_PASSWORD")
+def releaseKeyAlias = resolveSigningEnv("JARVIS_KEY_ALIAS")
+def releaseKeyPassword = resolveSigningEnv("JARVIS_KEY_PASSWORD")
+
+def missingReleaseSigningVars = []
+if (!releaseKeystorePath) {
+    missingReleaseSigningVars.add("JARVIS_KEYSTORE_PATH (from secret JARVIS_KEYSTORE_BASE64)")
+} else if (!file(releaseKeystorePath).exists() || file(releaseKeystorePath).length() == 0L) {
+    missingReleaseSigningVars.add("JARVIS_KEYSTORE_PATH (file missing or empty)")
 }
+if (!releaseStorePassword) missingReleaseSigningVars.add("JARVIS_KEYSTORE_PASSWORD")
+if (!releaseKeyAlias) missingReleaseSigningVars.add("JARVIS_KEY_ALIAS")
+if (!releaseKeyPassword) missingReleaseSigningVars.add("JARVIS_KEY_PASSWORD")
+def hasCompleteReleaseSigning = missingReleaseSigningVars.isEmpty()
 
 android {
     namespace "com.jarvis.assistant"
@@ -83,10 +94,18 @@ android {
 
     signingConfigs {
         jarvisPersistent {
-            storeFile file("jarvis-signing.keystore")
-            storePassword "jarvisandroid"
-            keyAlias "jarviskey"
-            keyPassword "jarvisandroid"
+            if (releaseKeystorePath != null && !releaseKeystorePath.isEmpty()) {
+                storeFile file(releaseKeystorePath)
+            }
+            if (releaseStorePassword != null) {
+                storePassword releaseStorePassword
+            }
+            if (releaseKeyAlias != null) {
+                keyAlias releaseKeyAlias
+            }
+            if (releaseKeyPassword != null) {
+                keyPassword releaseKeyPassword
+            }
             storeType "PKCS12"
             v1SigningEnabled true
             v2SigningEnabled true
@@ -97,15 +116,39 @@ android {
 
     buildTypes {
         debug {
-            signingConfig signingConfigs.jarvisPersistent
+            if (hasCompleteReleaseSigning) {
+                signingConfig signingConfigs.jarvisPersistent
+            }
         }
         release {
-            signingConfig signingConfigs.jarvisPersistent
+            if (hasCompleteReleaseSigning) {
+                signingConfig signingConfigs.jarvisPersistent
+            }
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
+}
+
+def verifyReleaseSigningSecretsTask = tasks.register("verifyReleaseSigningSecrets") {
+    group = "verification"
+    description = "Fail-closed guard executed only during release packaging/signing so unsigned release APKs/AABs can never ship."
+    doLast {
+        if (!hasCompleteReleaseSigning) {
+            throw new GradleException(
+                "CRITICAL: Release signing secrets missing! Configure GitHub Secrets / env vars: " +
+                    missingReleaseSigningVars.join(", ") +
+                    " (never commit keystores or hardcoded passwords to git)."
+            )
+        }
+    }
+}
+
+tasks.matching { t ->
+    t.name in ["packageRelease", "assembleRelease", "bundleRelease", "signReleaseBundle"]
+}.configureEach {
+    dependsOn(verifyReleaseSigningSecretsTask)
 }
 
 dependencies {

@@ -266,6 +266,12 @@
             </intent-filter>
         </receiver>
 
+        <!-- Non-exported internal receiver for Auto-Reply notification actions (prevents spoofing) -->
+        <receiver
+            android:name=".autoreply.JarvisInternalActionReceiver"
+            android:enabled="true"
+            android:exported="false" />
+
         <!-- Internal Macro Agent Notification Action Receiver (Pause/Resume, Confirm, Skip, Cancel) -->
         <receiver
             android:name=".macro.MacroNotificationActionReceiver"
