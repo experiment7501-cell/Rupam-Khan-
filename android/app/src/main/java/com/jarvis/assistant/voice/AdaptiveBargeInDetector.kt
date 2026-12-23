@@ -64,7 +64,8 @@ class AdaptiveBargeInDetector {
         aiSpeaking: Boolean,
         isHeadsetConnected: Boolean,
         inPostSpeechEchoLockout: Boolean,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        partialTranscript: String = ""
     ): AdaptiveBargeInEvaluation {
         val clampedRms = rms.coerceIn(0f, 1f)
         val speechConfidence = (1f - spectralFlatness.coerceIn(0f, 1f)).coerceIn(0f, 1f)
@@ -110,6 +111,19 @@ class AdaptiveBargeInDetector {
                 sustainedSpeechMs += frameDurationMs.coerceAtLeast(10L)
                 val latency = (nowMs - speechOnsetAtMs).coerceAtLeast(sustainedSpeechMs)
 
+                if (partialTranscript.isNotBlank() &&
+                    sustainedSpeechMs < SHORT_BACKCHANNEL_MAX_MS &&
+                    isIgnorableShortBackchannel(partialTranscript, sustainedSpeechMs)
+                ) {
+                    return AdaptiveBargeInEvaluation(
+                        action = AdaptiveBargeInAction.IGNORE_SHORT_BACKCHANNEL,
+                        sustainedSpeechMs = sustainedSpeechMs,
+                        adaptiveNoiseFloorRms = adaptiveNoiseFloorRms,
+                        speechConfidence = speechConfidence,
+                        latencySinceOnsetMs = latency
+                    )
+                }
+
                 val requiredSustainedMs = minSustainedSpeechMsForRoute(isHeadsetConnected)
                 if (!triggeredForCurrentUtterance && sustainedSpeechMs >= requiredSustainedMs) {
                     triggeredForCurrentUtterance = true
@@ -134,14 +148,26 @@ class AdaptiveBargeInDetector {
                     adaptiveNoiseFloorRms = (adaptiveNoiseFloorRms * 0.92f + clampedRms * 0.08f)
                         .coerceIn(0.015f, 0.35f)
                 }
+                val droppedBurstMs = sustainedSpeechMs
+                val wasShortUnconfirmedBurst =
+                    !triggeredForCurrentUtterance && droppedBurstMs in 1L until SHORT_BACKCHANNEL_MAX_MS
+                val droppedLatency = if (speechOnsetAtMs > 0L) {
+                    (nowMs - speechOnsetAtMs).coerceAtLeast(droppedBurstMs)
+                } else {
+                    droppedBurstMs
+                }
                 speechOnsetAtMs = 0L
                 sustainedSpeechMs = 0L
                 return AdaptiveBargeInEvaluation(
-                    action = AdaptiveBargeInAction.NO_SPEECH,
-                    sustainedSpeechMs = 0L,
+                    action = if (wasShortUnconfirmedBurst) {
+                        AdaptiveBargeInAction.IGNORE_SHORT_BACKCHANNEL
+                    } else {
+                        AdaptiveBargeInAction.NO_SPEECH
+                    },
+                    sustainedSpeechMs = if (wasShortUnconfirmedBurst) droppedBurstMs else 0L,
                     adaptiveNoiseFloorRms = adaptiveNoiseFloorRms,
                     speechConfidence = speechConfidence,
-                    latencySinceOnsetMs = 0L
+                    latencySinceOnsetMs = if (wasShortUnconfirmedBurst) droppedLatency else 0L
                 )
             }
         }

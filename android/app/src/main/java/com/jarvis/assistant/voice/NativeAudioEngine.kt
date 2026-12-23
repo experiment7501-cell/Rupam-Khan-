@@ -677,6 +677,9 @@ class NativeAudioEngine(private val appContext: Context) {
                                 JarvisPipelineDiagnostics.recordBargeInEvent(flushLatencyMs)
                                 onLocalBargeInCallback?.invoke(flushLatencyMs, playedFraction)
                             }
+                        } else if (eval.action == AdaptiveBargeInAction.IGNORE_SHORT_BACKCHANNEL) {
+                            // Short passive backchannel or transient burst ignored; keep audio flowing so sustained speech escalates cleanly.
+                            JarvisPipelineDiagnostics.recordSelfBargeInBlocked()
                         } else if (speakingNow && blockedSpeakerEcho &&
                             rms >= max(bargeInDetector.currentNoiseFloorRms() * 1.6f, 0.06f) &&
                             (1f - spectralFlatness) >= AdaptiveBargeInDetector.MIN_TONAL_SPEECH_CONFIDENCE

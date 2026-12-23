@@ -9,6 +9,7 @@ import com.jarvis.assistant.JarvisScreenShareService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,6 +18,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 @Immutable
 data class ScreenVisionState(
@@ -36,7 +38,15 @@ data class ScreenVisionState(
  * All frames are dispatched off the main/capture threads on `Dispatchers.Default` using a
  * `Channel.CONFLATED` drop-oldest buffer synchronized with `ScreenVisionGate`.
  */
-class ScreenVisionController(private val appContext: Context) {
+class ScreenVisionController(
+    private val appContext: Context,
+    private val clockMs: () -> Long = { System.currentTimeMillis() }
+) {
+
+    data class CachedScreenFrame(
+        val base64Jpeg: String,
+        val capturedAtMs: Long
+    )
 
     private data class ScreenFramePacket(
         val base64Jpeg: String,
@@ -48,6 +58,8 @@ class ScreenVisionController(private val appContext: Context) {
 
     private val dispatchScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val frameChannel = Channel<ScreenFramePacket>(Channel.CONFLATED)
+    private val released = AtomicBoolean(false)
+    private val latestCachedFrame = AtomicReference<CachedScreenFrame?>(null)
 
     private val _state = MutableStateFlow(
         ScreenVisionState(active = JarvisScreenShareService.isRunning())
@@ -74,6 +86,7 @@ class ScreenVisionController(private val appContext: Context) {
                     continue
                 }
                 if (VisionFrameArbitrator.isPrivacyBlackoutActive()) {
+                    latestCachedFrame.set(null)
                     continue
                 }
                 val fgPkg = runCatching { JarvisAccessibilityService.getInstance()?.foregroundPackageName }.getOrNull()
@@ -96,6 +109,7 @@ class ScreenVisionController(private val appContext: Context) {
                     inspection.action == com.jarvis.assistant.privacy.PrivacyShieldAction.BLOCK_PRE_CAPTURE ||
                     inspection.action == com.jarvis.assistant.privacy.PrivacyShieldAction.PAUSED_BY_USER
                 ) {
+                    latestCachedFrame.set(null)
                     VisionFrameArbitrator.reportSecureWindowBlackout(inspection.action.name)
                     decodedBitmap?.takeIf { !it.isRecycled }?.recycle()
                     continue
@@ -126,6 +140,7 @@ class ScreenVisionController(private val appContext: Context) {
                     decodedBitmap?.takeIf { !it.isRecycled }?.recycle()
                 }
 
+                cacheFrameForFallback(payloadB64, packet.timestampMs)
                 VisionFrameArbitrator.recordAutomationFrame(payloadB64, packet.timestampMs)
 
                 val count = frameCounter.incrementAndGet()
@@ -148,6 +163,15 @@ class ScreenVisionController(private val appContext: Context) {
                 }
             }
         }
+    }
+
+    internal fun cacheFrameForFallback(base64Jpeg: String, capturedAtMs: Long = clockMs()) {
+        if (base64Jpeg.isBlank() || capturedAtMs <= 0L) return
+        latestCachedFrame.set(CachedScreenFrame(base64Jpeg = base64Jpeg, capturedAtMs = capturedAtMs))
+    }
+
+    internal fun clearCachedFrame() {
+        latestCachedFrame.set(null)
     }
 
     fun attachListeners(
@@ -178,6 +202,7 @@ class ScreenVisionController(private val appContext: Context) {
 
             override fun onScreenShareStateChanged(active: Boolean, reason: String) {
                 if (!active) {
+                    latestCachedFrame.set(null)
                     frameCounter.set(0L)
                     previousFrameBytes = null
                 }
@@ -281,6 +306,7 @@ class ScreenVisionController(private val appContext: Context) {
         if (VisionFrameArbitrator.state.value.userBaseline == VisionBaseline.LIVE_SCREEN_SHARE) {
             VisionFrameArbitrator.setUserBaseline(VisionBaseline.NONE)
         }
+        latestCachedFrame.set(null)
         previousFrameBytes = null
         frameCounter.set(0L)
         _state.update {
@@ -289,20 +315,45 @@ class ScreenVisionController(private val appContext: Context) {
         onStateChangedCallback?.invoke(false, "Stopped")
     }
 
-    fun getLatestCachedFrameBase64(maxAgeMs: Long = 5_000L): String? {
+    fun getLatestCachedFrameBase64(maxAgeMs: Long = DEFAULT_CACHE_TTL_MS): String? {
+        if (maxAgeMs <= 0L) return null
+        val snap = latestCachedFrame.get()
+        if (snap != null) {
+            val ageMs = clockMs() - snap.capturedAtMs
+            if (ageMs in 0L..maxAgeMs && snap.base64Jpeg.isNotBlank()) {
+                return snap.base64Jpeg
+            }
+            if (ageMs > maxAgeMs || ageMs < 0L) {
+                latestCachedFrame.compareAndSet(snap, null)
+            }
+        }
         return JarvisScreenShareService.getLatestFrameBase64(maxAgeMs)
     }
 
     fun detach() {
         stopAccessibilityStream()
+        latestCachedFrame.set(null)
+        previousFrameBytes = null
         onFrameCallback = null
         onStateChangedCallback = null
         JarvisScreenShareService.setFrameListener(null)
+    }
+
+    /**
+     * Idempotent full teardown releasing scope, channel, listeners, and any cached screenshot in RAM.
+     */
+    fun release() {
+        if (!released.compareAndSet(false, true)) return
+        stop()
+        detach()
+        runCatching { frameChannel.close() }
+        runCatching { dispatchScope.cancel() }
     }
 
     companion object {
         const val DEFAULT_INTERVAL_MS = 1000L
         const val MIN_INTERVAL_MS = 500L
         const val MAX_INTERVAL_MS = 5000L
+        const val DEFAULT_CACHE_TTL_MS = 5_000L
     }
 }

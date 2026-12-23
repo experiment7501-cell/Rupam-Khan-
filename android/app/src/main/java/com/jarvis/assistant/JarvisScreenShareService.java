@@ -55,10 +55,20 @@ public class JarvisScreenShareService extends Service {
         void onScreenShareStateChanged(boolean active, String reason);
     }
 
+    private static final class CachedFrame {
+        final String base64Jpeg;
+        final long timestampMs;
+
+        CachedFrame(String base64Jpeg, long timestampMs) {
+            this.base64Jpeg = base64Jpeg;
+            this.timestampMs = timestampMs;
+        }
+    }
+
     private static volatile boolean running = false;
     private static volatile FrameListener frameListener;
-    private static volatile String latestFrameBase64;
-    private static volatile long latestFrameTimestampMs = 0L;
+    private static final java.util.concurrent.atomic.AtomicReference<CachedFrame> latestFrameSnapshot =
+        new java.util.concurrent.atomic.AtomicReference<>(null);
     private static volatile int latestScreenWidth = 0;
     private static volatile int latestScreenHeight = 0;
 
@@ -88,11 +98,16 @@ public class JarvisScreenShareService extends Service {
 
     @Nullable
     public static String getLatestFrameBase64(long maxAgeMs) {
-        if (!running || latestFrameBase64 == null) return null;
-        if (maxAgeMs > 0 && (System.currentTimeMillis() - latestFrameTimestampMs) > maxAgeMs) {
+        if (!running || maxAgeMs <= 0L) return null;
+        CachedFrame snapshot = latestFrameSnapshot.get();
+        if (snapshot == null || snapshot.base64Jpeg == null || snapshot.base64Jpeg.isEmpty()) {
             return null;
         }
-        return latestFrameBase64;
+        long ageMs = System.currentTimeMillis() - snapshot.timestampMs;
+        if (ageMs < 0L || ageMs > maxAgeMs) {
+            return null;
+        }
+        return snapshot.base64Jpeg;
     }
 
     public static int getLatestScreenWidth() {
@@ -251,6 +266,7 @@ public class JarvisScreenShareService extends Service {
     private final MediaProjection.Callback projectionCallback = new MediaProjection.Callback() {
         @Override
         public void onStop() {
+            latestFrameSnapshot.set(null);
             com.jarvis.assistant.vision.VisionFrameArbitrator.onMediaProjectionStoppedMidTask();
             stopScreenCapture("Screen sharing ended by Android system");
         }
@@ -346,7 +362,10 @@ public class JarvisScreenShareService extends Service {
             // Fast delta check: skip full bitmap copy + JPEG encode when screen pixels haven't changed
             long frameHash = computeSampledBufferHash(buffer);
             if (lastEmittedMs > 0 && frameHash == lastFrameHash && (now - lastEmittedMs) < 5500L) {
-                latestFrameTimestampMs = now;
+                CachedFrame prev = latestFrameSnapshot.get();
+                if (prev != null && prev.base64Jpeg != null && !prev.base64Jpeg.isEmpty()) {
+                    latestFrameSnapshot.set(new CachedFrame(prev.base64Jpeg, now));
+                }
                 return;
             }
 
@@ -390,8 +409,7 @@ public class JarvisScreenShareService extends Service {
             toEncode.compress(Bitmap.CompressFormat.JPEG, 64, reusableJpegOut);
             String b64 = Base64.encodeToString(reusableJpegOut.toByteArray(), Base64.NO_WRAP);
 
-            latestFrameBase64 = b64;
-            latestFrameTimestampMs = now;
+            latestFrameSnapshot.set(new CachedFrame(b64, now));
             lastEmittedMs = now;
             lastFrameHash = frameHash;
 
@@ -468,8 +486,7 @@ public class JarvisScreenShareService extends Service {
     private void stopScreenCapture(String reason) {
         boolean wasRunning = running;
         running = false;
-        latestFrameBase64 = null;
-        latestFrameTimestampMs = 0L;
+        latestFrameSnapshot.set(null);
         releaseProjectionResources();
         if (wasRunning) {
             notifyState(false, reason);
@@ -498,7 +515,7 @@ public class JarvisScreenShareService extends Service {
     public void onDestroy() {
         boolean wasRunning = running;
         running = false;
-        latestFrameBase64 = null;
+        latestFrameSnapshot.set(null);
         releaseProjectionResources();
         if (wasRunning) {
             notifyState(false, "Screen sharing stopped");

@@ -147,6 +147,8 @@ class GeminiLiveClient(
 
     // V6 Override #2: Track individual stripped optional fields on 1007/1008 without crash-looping
     private val strippedOptionalSetupFields = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val optionalFieldStripAttempts = AtomicInteger(0)
+    private val gapOpenerSentForCurrentConnection = AtomicBoolean(false)
     private val pendingTurnBoundaryWhispers = java.util.concurrent.ConcurrentLinkedQueue<String>()
     @Volatile
     private var lastLiveSessionEndedAtMs: Long = 0L
@@ -156,6 +158,15 @@ class GeminiLiveClient(
 
     @Volatile
     var onSessionResumedCallback: (() -> Unit)? = null
+
+    @Volatile
+    var onGapAwareSessionOpenerCallback: ((opener: String, gapMs: Long) -> Unit)? = null
+
+    @Volatile
+    var sessionLanguageProvider: (() -> com.jarvis.assistant.data.AssistantLanguage)? = null
+
+    @Volatile
+    var isWingmanActiveProvider: (() -> Boolean)? = null
 
     val isAffectiveDialogEnabled: Boolean
         get() = affectiveDialogEnabledForSession.get() &&
@@ -290,6 +301,27 @@ class GeminiLiveClient(
 
     internal fun replayQueueSizeForTest(): Int = synchronized(replayQueueLock) { trackedReplayQueue.size }
 
+    internal fun optionalFieldStripAttemptsForTest(): Int = optionalFieldStripAttempts.get()
+
+    internal fun markSetupCompleteForTest(complete: Boolean) {
+        setupComplete.set(complete)
+        if (complete) {
+            optionalFieldStripAttempts.set(0)
+        }
+    }
+
+    internal fun setLastSessionEndedAtMsForTest(timestampMs: Long) {
+        lastLiveSessionEndedAtMs = timestampMs
+    }
+
+    internal fun getLastSpeechDetectedAtMsForTest(): Long = lastSpeechDetectedAtMs.get()
+
+    fun markUserSpeechDetected(timestampMs: Long = clockMs()) {
+        if (timestampMs > 0L) {
+            lastSpeechDetectedAtMs.set(timestampMs)
+        }
+    }
+
     val isSetupComplete: Boolean
         get() = setupComplete.get()
 
@@ -328,8 +360,11 @@ class GeminiLiveClient(
         didForceRefreshOnReject.set(false)
         whispersDisabledForSession.set(false)
         lastWhisperSentAtMs.set(0L)
+        lastSpeechDetectedAtMs.set(0L)
         serverAudioTurnEpoch.set(1L)
         strippedOptionalSetupFields.clear()
+        optionalFieldStripAttempts.set(0)
+        gapOpenerSentForCurrentConnection.set(false)
         pendingTurnBoundaryWhispers.clear()
         clearReplayTrackingState()
         intentionallyClosed.set(false)
@@ -359,11 +394,19 @@ class GeminiLiveClient(
 
     fun disconnect() {
         val activeWs: WebSocket?
+        val wasActiveSession: Boolean
         synchronized(socketLifecycleLock) {
+            wasActiveSession = !intentionallyClosed.get() && (setupComplete.get() || webSocket != null)
             intentionallyClosed.set(true)
             socketGeneration.incrementAndGet()
             setupComplete.set(false)
             currentlyInSpeakingState.set(false)
+            if (wasActiveSession) {
+                lastLiveSessionEndedAtMs = clockMs()
+            }
+            lastSpeechDetectedAtMs.set(0L)
+            optionalFieldStripAttempts.set(0)
+            gapOpenerSentForCurrentConnection.set(false)
             reconnectJob?.cancel()
             reconnectJob = null
             silentTurnWatchdogJob?.cancel()
@@ -420,7 +463,10 @@ class GeminiLiveClient(
             compatFallbackPassStarted.set(false)
             didForceRefreshOnReject.set(false)
             whispersDisabledForSession.set(false)
+            lastSpeechDetectedAtMs.set(0L)
             strippedOptionalSetupFields.clear()
+            optionalFieldStripAttempts.set(0)
+            gapOpenerSentForCurrentConnection.set(false)
             pendingTurnBoundaryWhispers.clear()
             currentTurnHasAudio.set(false)
             currentTurnPoisoned.set(false)
@@ -565,6 +611,7 @@ class GeminiLiveClient(
     }
 
     fun notifyLocalBargeInInterrupt() {
+        lastSpeechDetectedAtMs.set(clockMs())
         currentlyInSpeakingState.set(false)
     }
 
@@ -978,6 +1025,8 @@ class GeminiLiveClient(
             lowerText.contains("api_key_invalid") ||
             lowerText.contains("api key not valid") ||
             lowerText.contains("invalid api key") ||
+            lowerText.contains("leaked") ||
+            lowerText.contains("reported as leaked") ||
             lowerText.contains("permission_denied") ||
             lowerText.contains("unauthenticated") ||
             AUTH_CODE_REGEX.containsMatchIn(lowerText)
@@ -1038,15 +1087,10 @@ class GeminiLiveClient(
 
             val fieldToStrip = detectUnsupportedOptionalField(lowerText)
             if (fieldToStrip != null && fieldToStrip != OPT_FIELD_AFFECTIVE) {
-                val newlyStripped = strippedOptionalSetupFields.add(fieldToStrip)
-                if (fieldToStrip == OPT_FIELD_SESSION_RESUMPTION) {
-                    latestResumptionHandle = null
-                    wasResumingWithHandleOnCurrentSocket.set(false)
-                }
-                if (newlyStripped) {
+                if (tryStripUnsupportedOptionalFieldOnReject(code, lowerText)) {
                     com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
                         "GeminiLiveClient",
-                        "Setup rejected optional field '$fieldToStrip' on $selectedModel (code=$code) — stripped and retrying"
+                        "Setup rejected optional field '$fieldToStrip' on $selectedModel (code=$code, attempt=${optionalFieldStripAttempts.get()}/$MAX_OPTIONAL_FIELD_STRIP_RETRIES) — stripped and retrying"
                     )
                     runCatching { wsToClose?.close(1000, "Optional field downgrade") }
                     openSocketInternal()
@@ -1183,12 +1227,23 @@ class GeminiLiveClient(
 
     /**
      * Override #2: Graceful 1007/1008 single-field setup-payload downgrade.
-     * Strips ONLY the specific unsupported optional field and triggers a single seamless reconnect
-     * instead of failing or crash-looping.
+     * Strips ONLY the specific unsupported optional field and triggers a bounded reconnect
+     * instead of failing or crash-looping. Never triggers post-setupComplete or on auth/quota/network errors.
      */
     internal fun tryStripUnsupportedOptionalFieldOnReject(code: Int, lowerReason: String): Boolean {
+        if (setupComplete.get()) return false
         if (code != 1007 && code != 1008 && code != 400) return false
-        val fieldToStrip = detectUnsupportedOptionalField(lowerReason) ?: return false
+        val normalized = lowerReason.lowercase(Locale.ROOT)
+        if (isAuthFailureReason(code, normalized) ||
+            normalized.contains("api key") ||
+            normalized.contains("api_key") ||
+            normalized.contains("leaked") ||
+            isQuotaFailureReason(code, normalized)
+        ) {
+            return false
+        }
+        val fieldToStrip = detectUnsupportedOptionalField(normalized) ?: return false
+        if (optionalFieldStripAttempts.get() >= MAX_OPTIONAL_FIELD_STRIP_RETRIES) return false
         val newlyStripped = strippedOptionalSetupFields.add(fieldToStrip)
         if (fieldToStrip == OPT_FIELD_SESSION_RESUMPTION) {
             latestResumptionHandle = null
@@ -1196,7 +1251,14 @@ class GeminiLiveClient(
         }
         if (fieldToStrip == OPT_FIELD_AFFECTIVE) {
             val switchedToCompat = triedCompatOnCurrentCandidate.compareAndSet(false, true)
-            return newlyStripped || switchedToCompat
+            if (newlyStripped || switchedToCompat) {
+                optionalFieldStripAttempts.incrementAndGet()
+                return true
+            }
+            return false
+        }
+        if (newlyStripped) {
+            optionalFieldStripAttempts.incrementAndGet()
         }
         return newlyStripped
     }
@@ -1397,11 +1459,23 @@ class GeminiLiveClient(
             setupComplete.set(true)
             currentlyInSpeakingState.set(false)
             reconnectAttempts.set(0)
+            optionalFieldStripAttempts.set(0)
             if (resumedSession) {
                 flushUnackedReplayQueueOnSetupComplete()
                 runCatching { onSessionResumedCallback?.invoke() }
             } else {
                 writerWakeSignal.trySend(Unit)
+                val nowMs = clockMs()
+                val gapMs = if (lastLiveSessionEndedAtMs > 0L) (nowMs - lastLiveSessionEndedAtMs).coerceAtLeast(0L) else 0L
+                val opener = consumeGapAwareOpenerIfEligible(
+                    nowMs = nowMs,
+                    isResumedSession = false,
+                    isWingmanActive = isWingmanActiveProvider?.invoke() ?: false,
+                    register = sessionLanguageProvider?.invoke() ?: com.jarvis.assistant.data.AssistantLanguage.HINGLISH
+                )
+                if (opener != null) {
+                    runCatching { onGapAwareSessionOpenerCallback?.invoke(opener, gapMs) }
+                }
             }
             callbacks.onStateChanged(LiveConnectionState.LISTENING, "Live connected")
             return
@@ -1410,8 +1484,8 @@ class GeminiLiveClient(
         val serverContent = msg.optJSONObject("serverContent")
         if (serverContent != null) {
             if (serverContent.optBoolean("interrupted", false)) {
-                val nowMs = System.currentTimeMillis()
-                val speechStartMs = lastSpeechDetectedAtMs.get()
+                val nowMs = clockMs()
+                val speechStartMs = lastSpeechDetectedAtMs.getAndSet(0L)
                 if (speechStartMs > 0L && nowMs >= speechStartMs) {
                     com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordBargeInServerInterruptMs(
                         (nowMs - speechStartMs).coerceAtMost(30_000L)
@@ -1438,6 +1512,9 @@ class GeminiLiveClient(
                     callbacks.onInternalEmotionSignal(cleanIn.extractedUserEmotion, cleanIn.extractedModelEmotion)
                 }
                 if (cleanIn.cleanText.isNotEmpty()) {
+                    if (currentlyInSpeakingState.get()) {
+                        lastSpeechDetectedAtMs.compareAndSet(0L, clockMs())
+                    }
                     armSilentTurnWatchdog()
                     callbacks.onUserTranscript(cleanIn.cleanText)
                 }
@@ -1528,6 +1605,7 @@ class GeminiLiveClient(
                 val wasPoisonedNoAudio = currentTurnPoisoned.getAndSet(false) && !currentTurnHasAudio.get()
                 currentTurnHasAudio.set(false)
                 currentlyInSpeakingState.set(false)
+                lastSpeechDetectedAtMs.set(0L)
                 callbacks.onAssistantTranscript("", true)
                 callbacks.onStateChanged(LiveConnectionState.LISTENING)
                 flushPendingTurnSafeStatusUpdates()
@@ -1605,8 +1683,30 @@ class GeminiLiveClient(
         }
     }
 
+    internal fun consumeGapAwareOpenerIfEligible(
+        nowMs: Long = clockMs(),
+        isResumedSession: Boolean = false,
+        isWingmanActive: Boolean = false,
+        register: com.jarvis.assistant.data.AssistantLanguage = com.jarvis.assistant.data.AssistantLanguage.HINGLISH
+    ): String? {
+        if (isResumedSession) return null
+        val endedAt = lastLiveSessionEndedAtMs
+        if (endedAt <= 0L) return null
+        val gapMs = (nowMs - endedAt).coerceAtLeast(0L)
+        if (gapMs < MIN_GAP_FOR_SESSION_OPENER_MS) return null
+        if (!gapOpenerSentForCurrentConnection.compareAndSet(false, true)) return null
+        lastLiveSessionEndedAtMs = 0L
+        return buildGapAwareSessionOpener(
+            gapSinceLastSessionMs = gapMs,
+            isWingmanActive = isWingmanActive,
+            register = register
+        )
+    }
+
     companion object {
         const val DEFAULT_MAX_RECONNECT_ATTEMPTS = 4
+        const val MAX_OPTIONAL_FIELD_STRIP_RETRIES = 4
+        const val MIN_GAP_FOR_SESSION_OPENER_MS = 10_000L
         const val DEFAULT_LIVE_TEMPERATURE = 0.9
         const val TOOL_RESPONSE_MAX_TIMEOUT_MS = 12_000L
         const val SILENT_TURN_WATCHDOG_MS = 6_500L

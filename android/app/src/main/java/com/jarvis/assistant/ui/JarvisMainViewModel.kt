@@ -1596,6 +1596,22 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 liveClient.sendSystemStatusUpdate(summary)
             }
         }
+        liveClient.sessionLanguageProvider = {
+            settingsStore.current.language
+        }
+        liveClient.isWingmanActiveProvider = {
+            com.jarvis.assistant.hyperawareness.SocialContextShield.isActive(System.currentTimeMillis())
+        }
+        liveClient.onGapAwareSessionOpenerCallback = { opener, gapMs ->
+            if (gapMs >= com.jarvis.assistant.voice.GeminiLiveClient.MIN_GAP_FOR_SESSION_OPENER_MS &&
+                opener.isNotBlank() &&
+                !com.jarvis.assistant.voice.SilentHoldMuteController.snapshot.value.isPaused
+            ) {
+                liveClient.sendSystemStatusUpdate(
+                    "Session resumed after ${gapMs / 1000L}s gap. Natural opener cue: \"$opener\""
+                )
+            }
+        }
         // Phase 4 Hyper-Awareness <100ms instant Silent Hold & Hardware Shield initialization
         ConversationalHyperAwarenessEngine.setImmediateCallbacks(
             onImmediateSilentHold = {

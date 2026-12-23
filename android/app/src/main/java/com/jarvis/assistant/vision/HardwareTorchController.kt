@@ -62,28 +62,54 @@ class HardwareTorchController private constructor(private val appContext: Contex
     }
 
     fun setTorch(enabled: Boolean): Pair<Boolean, String> {
+        if (!hasFlashHardware()) {
+            _isTorchOn.value = false
+            return false to "No rear flashlight hardware found on this device."
+        }
+
         val camControl = activeCameraControl
         if (camControl != null) {
             return try {
                 camControl.enableTorch(enabled)
                 _isTorchOn.value = enabled
                 true to if (enabled) "Flashlight turned ON." else "Flashlight turned OFF."
-            } catch (e: Exception) {
-                false to "CameraX torch failed: ${e.message ?: "unavailable"}"
+            } catch (_: SecurityException) {
+                false to "Camera permission is required to use the flashlight."
+            } catch (_: IllegalArgumentException) {
+                false to "This camera does not support flashlight control."
+            } catch (_: Exception) {
+                false to "Camera flashlight is currently unavailable."
             }
         }
 
         val id = backFlashCameraId ?: resolveBackFlashCameraId()
         val cm = cameraManager
         if (id.isNullOrBlank() || cm == null) {
+            _isTorchOn.value = false
             return false to "No rear flashlight hardware found on this device."
         }
         return try {
             cm.setTorchMode(id, enabled)
             _isTorchOn.value = enabled
             true to if (enabled) "Flashlight turned ON." else "Flashlight turned OFF."
-        } catch (e: Exception) {
-            false to "Flashlight error: ${e.message ?: "camera busy"}"
+        } catch (e: android.hardware.camera2.CameraAccessException) {
+            when (e.reason) {
+                android.hardware.camera2.CameraAccessException.CAMERA_IN_USE,
+                android.hardware.camera2.CameraAccessException.MAX_CAMERAS_IN_USE ->
+                    false to "Flashlight unavailable while the camera is in use."
+                android.hardware.camera2.CameraAccessException.CAMERA_DISABLED ->
+                    false to "Flashlight is disabled by device policy."
+                android.hardware.camera2.CameraAccessException.CAMERA_DISCONNECTED ->
+                    false to "Camera disconnected; flashlight unavailable."
+                else ->
+                    false to "Flashlight hardware is currently unavailable."
+            }
+        } catch (_: IllegalArgumentException) {
+            false to "This camera does not support flashlight control."
+        } catch (_: SecurityException) {
+            false to "Camera permission is required to use the flashlight."
+        } catch (_: Exception) {
+            false to "Unable to toggle flashlight right now."
         }
     }
 
@@ -107,6 +133,12 @@ class HardwareTorchController private constructor(private val appContext: Contex
             }
             backFlashCameraId = found
             found
+        } catch (_: android.hardware.camera2.CameraAccessException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        } catch (_: SecurityException) {
+            null
         } catch (_: Exception) {
             null
         }

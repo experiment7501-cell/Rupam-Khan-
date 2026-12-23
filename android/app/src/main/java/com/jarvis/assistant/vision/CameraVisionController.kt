@@ -67,8 +67,10 @@ class CameraVisionController(private val appContext: Context) {
     val framesStreamed: StateFlow<Long> = _framesStreamed.asStateFlow()
 
     fun setFrameIntervalMs(intervalMs: Long) {
-        frameIntervalMs.set(intervalMs.coerceIn(500L, 4000L))
+        frameIntervalMs.set(intervalMs.coerceIn(MIN_FRAME_INTERVAL_MS, MAX_FRAME_INTERVAL_MS))
     }
+
+    fun getFrameIntervalMs(): Long = frameIntervalMs.get()
 
     @Volatile
     private var cameraProvider: ProcessCameraProvider? = null
@@ -155,6 +157,9 @@ class CameraVisionController(private val appContext: Context) {
                 lastUnavailableLens = null
                 _zoomRatio.value = 1f
                 _isBound.value = true
+                VisionFrameArbitrator.setCameraIntervalListener { interval ->
+                    setFrameIntervalMs(interval)
+                }
                 torchController.attachCameraXControl(if (useFrontCamera) null else camera.cameraControl)
             } catch (_: Exception) {
                 lastUnavailableLens = useFrontCamera
@@ -181,6 +186,7 @@ class CameraVisionController(private val appContext: Context) {
     }
 
     fun unbind() {
+        VisionFrameArbitrator.setCameraIntervalListener(null)
         torchController.attachCameraXControl(null)
         runCatching { cameraProvider?.unbindAll() }
         PrivacyShieldFirewall.releaseOcrEngine()
@@ -392,5 +398,7 @@ class CameraVisionController(private val appContext: Context) {
 
     companion object {
         const val DEFAULT_FRAME_INTERVAL_MS = 1000L
+        const val MIN_FRAME_INTERVAL_MS = 500L
+        const val MAX_FRAME_INTERVAL_MS = 4000L
     }
 }
