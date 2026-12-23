@@ -35,6 +35,7 @@ object HttpUrlConnectionYouTubeFetcher : YouTubeSearchHtmlFetcher {
     override suspend fun fetchSearchHtml(searchUrl: String): String? = withContext(Dispatchers.IO) {
         var conn: HttpURLConnection? = null
         try {
+            if (!com.jarvis.assistant.privacy.NetworkUrlPolicy.isAllowedUrl(searchUrl)) return@withContext null
             val url = URL(searchUrl)
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"

@@ -11,6 +11,7 @@ import java.io.File
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.exp
+import com.jarvis.assistant.data.runSafeWriteTransaction
 
 @Keep
 data class TimelineEventRecord(
@@ -221,8 +222,7 @@ class UnifiedTimelineRepository private constructor(private val appContext: Cont
         val db = dbHelper.writableDatabase
         ensureSchema(db)
         var inserted = 0
-        db.beginTransaction()
-        try {
+        db.runSafeWriteTransaction {
             val cv = ContentValues()
             for (r in records) {
                 if (!PrivacyShieldFirewall.canPersistMemoryOrClipboard(r.content)) continue
@@ -243,9 +243,6 @@ class UnifiedTimelineRepository private constructor(private val appContext: Cont
                     inserted++
                 }
             }
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
         }
         return inserted
     }
@@ -506,12 +503,8 @@ class UnifiedTimelineRepository private constructor(private val appContext: Cont
             }
         }
         if (out.isNotEmpty()) {
-            db.beginTransaction()
-            try {
+            db.runSafeWriteTransaction {
                 out.forEach { db.delete(TABLE_OFFLINE_QUEUE, "idempotency_key = ?", arrayOf(it.idempotencyKey)) }
-                db.setTransactionSuccessful()
-            } finally {
-                db.endTransaction()
             }
         }
         return out
@@ -521,16 +514,12 @@ class UnifiedTimelineRepository private constructor(private val appContext: Cont
     fun clearAllForFreshStartWipe() {
         val db = dbHelper.writableDatabase
         ensureSchema(db)
-        db.beginTransaction()
-        try {
+        db.runSafeWriteTransaction {
             db.delete(TABLE_TIMELINE, null, null)
             runCatching { db.delete(TABLE_TIMELINE_FTS, null, null) }
             db.delete(TABLE_VISUAL_MEMORIES, null, null)
             db.delete(TABLE_OPEN_COMMITMENTS, null, null)
             db.delete(TABLE_OFFLINE_QUEUE, null, null)
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
         }
     }
 

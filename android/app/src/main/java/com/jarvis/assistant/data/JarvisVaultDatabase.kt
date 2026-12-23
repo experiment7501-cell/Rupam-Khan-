@@ -422,8 +422,7 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
         val hasLegacyKindCol = "kind" in cols || "type" in cols
         val defaultZone = ZoneId.systemDefault()
 
-        db.beginTransaction()
-        try {
+        db.runSafeWriteTransaction {
             val selectSql = buildString {
                 append("SELECT id, title, due_at_ms, notes, created_at_ms, local_date, local_time, zone_id, repeat_mode, priority")
                 if ("kind" in cols) append(", kind")
@@ -480,9 +479,6 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
             db.execSQL(
                 "CREATE INDEX IF NOT EXISTS idx_reminders_active_due ON reminders(completed, is_paused, due_at_ms ASC)"
             )
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
         }
     }
 
@@ -505,83 +501,82 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
         val hasToolLogsCol = "tool_logs_json" in existingCols
 
         runCatching { db.setForeignKeyConstraintsEnabled(false) }
-        db.beginTransaction()
         try {
-            db.execSQL("DROP TABLE IF EXISTS chat_messages_v5_tmp")
-            createChatMessagesV5Table(db, "chat_messages_v5_tmp")
-
-            var rowCount = 0
-            var minTs = Long.MAX_VALUE
-            var maxTs = 0L
-            var latestText = ""
-            db.rawQuery(
-                "SELECT text, timestamp_ms FROM chat_messages ORDER BY timestamp_ms ASC",
-                null
-            ).use { c ->
-                while (c.moveToNext()) {
-                    rowCount++
-                    val txt = c.getString(0).orEmpty()
-                    val ts = c.getLong(1)
-                    if (ts < minTs) minTs = ts
-                    if (ts >= maxTs) {
-                        maxTs = ts
-                        if (txt.isNotBlank()) latestText = txt
+            db.runSafeWriteTransaction {
+                db.execSQL("DROP TABLE IF EXISTS chat_messages_v5_tmp")
+                createChatMessagesV5Table(db, "chat_messages_v5_tmp")
+    
+                var rowCount = 0
+                var minTs = Long.MAX_VALUE
+                var maxTs = 0L
+                var latestText = ""
+                db.rawQuery(
+                    "SELECT text, timestamp_ms FROM chat_messages ORDER BY timestamp_ms ASC",
+                    null
+                ).use { c ->
+                    while (c.moveToNext()) {
+                        rowCount++
+                        val txt = c.getString(0).orEmpty()
+                        val ts = c.getLong(1)
+                        if (ts < minTs) minTs = ts
+                        if (ts >= maxTs) {
+                            maxTs = ts
+                            if (txt.isNotBlank()) latestText = txt
+                        }
                     }
                 }
-            }
-
-            if (rowCount > 0) {
-                val now = System.currentTimeMillis()
-                val createdAt = if (minTs == Long.MAX_VALUE || minTs <= 0L) now else minTs
-                val updatedAt = if (maxTs <= 0L) createdAt else maxTs
-                val preview = SessionTitleGenerator.sanitizePreviewSnippet(latestText)
-                val sessionCv = ContentValues().apply {
-                    put("id", LEGACY_MIGRATED_SESSION_ID)
-                    put("title", LEGACY_MIGRATED_SESSION_TITLE)
-                    put("is_title_custom", 1)
-                    put("is_pinned", 0)
-                    putNull("pinned_at")
-                    put("mode", ChatSessionMode.CHAT.wireValue)
-                    put("last_message_preview", preview)
-                    put("message_count", rowCount)
-                    put("created_at", createdAt)
-                    put("updated_at", updatedAt)
+    
+                if (rowCount > 0) {
+                    val now = System.currentTimeMillis()
+                    val createdAt = if (minTs == Long.MAX_VALUE || minTs <= 0L) now else minTs
+                    val updatedAt = if (maxTs <= 0L) createdAt else maxTs
+                    val preview = SessionTitleGenerator.sanitizePreviewSnippet(latestText)
+                    val sessionCv = ContentValues().apply {
+                        put("id", LEGACY_MIGRATED_SESSION_ID)
+                        put("title", LEGACY_MIGRATED_SESSION_TITLE)
+                        put("is_title_custom", 1)
+                        put("is_pinned", 0)
+                        putNull("pinned_at")
+                        put("mode", ChatSessionMode.CHAT.wireValue)
+                        put("last_message_preview", preview)
+                        put("message_count", rowCount)
+                        put("created_at", createdAt)
+                        put("updated_at", updatedAt)
+                    }
+                    db.insertWithOnConflict(
+                        "chat_sessions",
+                        null,
+                        sessionCv,
+                        SQLiteDatabase.CONFLICT_REPLACE
+                    )
+    
+                    val toolLogsExpr = if (hasToolLogsCol) "COALESCE(tool_logs_json, '[]')" else "'[]'"
+                    val archivedExpr = if (hasArchivedCol) "COALESCE(archived_from_chat, 0)" else "0"
+                    db.execSQL(
+                        """
+                        INSERT INTO chat_messages_v5_tmp
+                            (id, session_id, role, text, timestamp_ms, media_uri, metadata_json, tool_logs_json, archived_from_chat)
+                        SELECT
+                            id,
+                            ?,
+                            role,
+                            text,
+                            timestamp_ms,
+                            NULL,
+                            NULL,
+                            $toolLogsExpr,
+                            $archivedExpr
+                        FROM chat_messages
+                        """.trimIndent(),
+                        arrayOf(LEGACY_MIGRATED_SESSION_ID)
+                    )
                 }
-                db.insertWithOnConflict(
-                    "chat_sessions",
-                    null,
-                    sessionCv,
-                    SQLiteDatabase.CONFLICT_REPLACE
-                )
-
-                val toolLogsExpr = if (hasToolLogsCol) "COALESCE(tool_logs_json, '[]')" else "'[]'"
-                val archivedExpr = if (hasArchivedCol) "COALESCE(archived_from_chat, 0)" else "0"
-                db.execSQL(
-                    """
-                    INSERT INTO chat_messages_v5_tmp
-                        (id, session_id, role, text, timestamp_ms, media_uri, metadata_json, tool_logs_json, archived_from_chat)
-                    SELECT
-                        id,
-                        ?,
-                        role,
-                        text,
-                        timestamp_ms,
-                        NULL,
-                        NULL,
-                        $toolLogsExpr,
-                        $archivedExpr
-                    FROM chat_messages
-                    """.trimIndent(),
-                    arrayOf(LEGACY_MIGRATED_SESSION_ID)
-                )
+    
+                db.execSQL("DROP TABLE chat_messages")
+                db.execSQL("ALTER TABLE chat_messages_v5_tmp RENAME TO chat_messages")
+                createChatIndexes(db)
             }
-
-            db.execSQL("DROP TABLE chat_messages")
-            db.execSQL("ALTER TABLE chat_messages_v5_tmp RENAME TO chat_messages")
-            createChatIndexes(db)
-            db.setTransactionSuccessful()
         } finally {
-            db.endTransaction()
             runCatching { db.setForeignKeyConstraintsEnabled(true) }
         }
     }
@@ -853,8 +848,7 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
             mediaUri = persistedMediaUri
         )
 
-        db.beginTransaction()
-        try {
+        db.runSafeWriteTransaction {
             ensureSessionRowExistsLocked(
                 db = db,
                 sessionId = effectiveSessionId,
@@ -886,9 +880,6 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
                 sessionId = effectiveSessionId,
                 touchedAtMs = storedItem.timestampMs
             )
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
         }
 
         refreshChatFlows()
@@ -1020,15 +1011,11 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
         val db = writableDatabase
         deleteMediaFilesForSessions(db, listOf(sessionId))
         var deleted = 0
-        db.beginTransaction()
-        try {
+        db.runSafeWriteTransaction {
             deleteHubsForSessionsLocked(db, listOf(sessionId))
             // Foreign key ON DELETE CASCADE cleans chat_messages; explicit delete guards any legacy engine quirks
             db.delete("chat_messages", "session_id = ?", arrayOf(sessionId))
             deleted = db.delete("chat_sessions", "id = ?", arrayOf(sessionId))
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
         }
         if (deleted > 0) refreshChatFlows()
         return deleted > 0
@@ -1051,15 +1038,11 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
         deleteMediaFilesForSessions(db, unpinnedIds)
 
         var deleted = 0
-        db.beginTransaction()
-        try {
+        db.runSafeWriteTransaction {
             deleteHubsForSessionsLocked(db, unpinnedIds)
             val placeholders = unpinnedIds.joinToString(",") { "?" }
             db.delete("chat_messages", "session_id IN ($placeholders)", unpinnedIds.toTypedArray())
             deleted = db.delete("chat_sessions", "is_pinned = 0", null)
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
         }
         refreshChatFlows()
         return deleted
@@ -1075,16 +1058,12 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
         val db = writableDatabase
         deleteAllChatMediaFiles()
         var deletedSessions = 0
-        db.beginTransaction()
-        try {
+        db.runSafeWriteTransaction {
             db.delete("live_session_segments", null, null)
             db.delete("daily_memory_state", null, null)
             db.delete("daily_live_hubs", null, null)
             db.delete("chat_messages", null, null)
             deletedSessions = db.delete("chat_sessions", null, null)
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
         }
         _dailyLiveHubs.value = emptyList()
         _chatSessions.value = emptyList()
@@ -1389,8 +1368,7 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
     fun clearAllVaultData() {
         val db = writableDatabase
         deleteAllChatMediaFiles()
-        db.beginTransaction()
-        try {
+        db.runSafeWriteTransaction {
             db.delete("live_session_segments", null, null)
             db.delete("daily_memory_state", null, null)
             db.delete("daily_live_hubs", null, null)
@@ -1403,9 +1381,6 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
             db.delete("contact_aliases", null, null)
             db.delete("reminders", null, null)
             db.delete("greeting_session_state", null, null)
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
         }
         reloadAll()
     }
@@ -1510,13 +1485,8 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
     ): DailyLiveHubRecord {
         val cleanDayKey = dayKey.trim().ifEmpty { formatDayKey(nowMs) }
         val db = writableDatabase
-        var hub: DailyLiveHubRecord
-        db.beginTransaction()
-        try {
-            hub = ensureDailyLiveHubLocked(db, cleanDayKey, nowMs, defaultLanguage)
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
+        val hub = db.runSafeWriteTransaction {
+            ensureDailyLiveHubLocked(db, cleanDayKey, nowMs, defaultLanguage)
         }
         refreshChatFlows()
         return hub
@@ -1535,8 +1505,7 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
         val db = writableDatabase
         lateinit var updatedHub: DailyLiveHubRecord
         lateinit var segment: LiveSessionSegmentRecord
-        db.beginTransaction()
-        try {
+        db.runSafeWriteTransaction {
             val baseHub = ensureDailyLiveHubLocked(db, cleanDayKey, nowMs, defaultLanguage)
 
             // Close any dangling open segment on this day as a clean mode transition
@@ -1600,9 +1569,6 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
                 activeModesUsed = mergedModes,
                 sessionCount = nextCount
             )
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
         }
         refreshChatFlows()
         return updatedHub to segment
@@ -1616,8 +1582,7 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
     ) {
         if (segmentId.isBlank()) return
         val db = writableDatabase
-        db.beginTransaction()
-        try {
+        db.runSafeWriteTransaction {
             val segCv = ContentValues().apply {
                 put("last_heartbeat_at", nowMs)
             }
@@ -1633,9 +1598,6 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
                 }
                 db.update("daily_live_hubs", hubCv, "day_key = ?", arrayOf(dayKey.trim()))
             }
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
         }
     }
 
@@ -1649,8 +1611,7 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
         if (segmentId.isBlank()) return null
         val db = writableDatabase
         var result: LiveSessionSegmentRecord? = null
-        db.beginTransaction()
-        try {
+        db.runSafeWriteTransaction {
             var dayKey = ""
             db.query(
                 "live_session_segments",
@@ -1694,9 +1655,6 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
             ).use { c ->
                 if (c.moveToFirst()) result = readSegmentCursor(c)
             }
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
         }
         _dailyLiveHubs.value = queryAllDailyLiveHubs()
         return result
@@ -1706,8 +1664,7 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
     fun healOrphanLiveSegments(nowMs: Long = System.currentTimeMillis()): Int {
         val db = writableDatabase
         var healed = 0
-        db.beginTransaction()
-        try {
+        db.runSafeWriteTransaction {
             val orphans = mutableListOf<LiveSessionSegmentRecord>()
             db.query(
                 "live_session_segments",
@@ -1739,9 +1696,6 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
                     arrayOf(seg.segmentId)
                 )
             }
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
         }
         if (healed > 0) {
             _dailyLiveHubs.value = queryAllDailyLiveHubs()
@@ -1834,8 +1788,7 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
         val db = writableDatabase
         lateinit var hubSessionId: String
         lateinit var memState: DailyMemoryState
-        db.beginTransaction()
-        try {
+        db.runSafeWriteTransaction {
             val hub = ensureDailyLiveHubLocked(
                 db = db,
                 dayKey = cleanDayKey,
@@ -1908,9 +1861,6 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
             }
             db.update("daily_live_hubs", hubCv, "day_key = ?", arrayOf(cleanDayKey))
 
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
         }
         refreshChatFlows()
         val session = getSessionById(hubSessionId) ?: ChatSessionRecord(
@@ -1933,8 +1883,7 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
         val db = writableDatabase
         var removedCount = 0
         val cleanQuery = query.trim().lowercase(Locale.ROOT)
-        db.beginTransaction()
-        try {
+        db.runSafeWriteTransaction {
             val allMsgs = mutableListOf<ChatMessageItem>()
             db.query(
                 "chat_messages",
@@ -2019,9 +1968,6 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
                 )
             }
             recomputeSessionMetadataLocked(db, hub.hubSessionId, System.currentTimeMillis())
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
         }
         refreshChatFlows()
         return removedCount
@@ -2043,8 +1989,7 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
             lastClosingContext = state.lastClosingContext.trim().take(240),
             updatedAtMs = if (state.updatedAtMs > 0L) state.updatedAtMs else System.currentTimeMillis()
         )
-        db.beginTransaction()
-        try {
+        db.runSafeWriteTransaction {
             ensureDailyLiveHubLocked(
                 db = db,
                 dayKey = normalized.dayKey,
@@ -2052,9 +1997,6 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
                 defaultLanguage = AssistantLanguage.HINGLISH.wireValue
             )
             saveDailyMemoryStateLocked(db, normalized)
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
         }
         _chatSessions.value = queryAllSessions()
         return normalized
@@ -2128,8 +2070,7 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
         val db = writableDatabase
         var updated = 0
         val nowMs = System.currentTimeMillis()
-        db.beginTransaction()
-        try {
+        db.runSafeWriteTransaction {
             for (fact in matches) {
                 val cv = ContentValues().apply {
                     put("is_active", 0)
@@ -2137,9 +2078,6 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
                 }
                 updated += db.update("long_term_memory_facts", cv, "fact_id = ?", arrayOf(fact.factId))
             }
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
         }
         _longTermMemoryFacts.value = queryActiveLongTermFacts()
         return updated
@@ -2587,8 +2525,7 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
         val db = writableDatabase
         var count = 0
         val now = System.currentTimeMillis()
-        db.beginTransaction()
-        try {
+        db.runSafeWriteTransaction {
             for (c in imported) {
                 val cleanName = c.name.trim()
                 val cleanPhone = c.phone.trim()
@@ -2620,9 +2557,6 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
                 db.insertWithOnConflict("contacts_vault", null, values, SQLiteDatabase.CONFLICT_REPLACE)
                 count++
             }
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
         }
         _contacts.value = queryContacts()
         return count
@@ -2632,8 +2566,7 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
     fun replaceSyncedDeviceContacts(synced: List<ContactRecord>) {
         val existingByPhone = _contacts.value.associateBy { ContactResolver.normalizeDigits(it.phone) }
         val db = writableDatabase
-        db.beginTransaction()
-        try {
+        db.runSafeWriteTransaction {
             db.delete("contacts_vault", "source = ?", arrayOf("device_sync"))
             for (c in synced) {
                 val digits = ContactResolver.normalizeDigits(c.phone)
@@ -2658,9 +2591,6 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
                 }
                 db.insertWithOnConflict("contacts_vault", null, values, SQLiteDatabase.CONFLICT_REPLACE)
             }
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
         }
         _contacts.value = queryContacts()
     }
@@ -2887,23 +2817,22 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
     ): Boolean {
         if (reminderId.isBlank() || triggerEpochMs <= 0L) return false
         val db = writableDatabase
-        db.beginTransaction()
         return try {
-            val current = getReminderById(reminderId) ?: return false
-            if (current.completed || current.isPaused) return false
-            val last = current.lastTriggeredEpochMs
-            if (last > 0L && kotlin.math.abs(triggerEpochMs - last) < dedupWindowMs) {
-                return false
+            db.runSafeWriteTransaction {
+                val current = getReminderById(reminderId) ?: return@runSafeWriteTransaction false
+                if (current.completed || current.isPaused) return@runSafeWriteTransaction false
+                val last = current.lastTriggeredEpochMs
+                if (last > 0L && kotlin.math.abs(triggerEpochMs - last) < dedupWindowMs) {
+                    return@runSafeWriteTransaction false
+                }
+                val cv = ContentValues().apply {
+                    put("last_triggered_epoch_ms", triggerEpochMs)
+                    put("updated_at_ms", System.currentTimeMillis())
+                }
+                db.update("reminders", cv, "id = ?", arrayOf(reminderId))
+                true
             }
-            val cv = ContentValues().apply {
-                put("last_triggered_epoch_ms", triggerEpochMs)
-                put("updated_at_ms", System.currentTimeMillis())
-            }
-            db.update("reminders", cv, "id = ?", arrayOf(reminderId))
-            db.setTransactionSuccessful()
-            true
         } finally {
-            db.endTransaction()
             _reminders.value = queryReminders()
         }
     }
@@ -2961,8 +2890,7 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
         sessions: List<ChatSessionRecord> = emptyList()
     ) {
         val db = writableDatabase
-        db.beginTransaction()
-        try {
+        db.runSafeWriteTransaction {
             memories.forEach { m ->
                 val cv = ContentValues().apply {
                     put("id", m.id)
@@ -3056,9 +2984,6 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
                     SQLiteDatabase.CONFLICT_IGNORE
                 )
             }
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
         }
         reloadAll()
     }

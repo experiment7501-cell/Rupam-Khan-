@@ -678,38 +678,35 @@ object IntruderSelfieCaptureEngine {
         if (level >= 0) (level * 100) / scale else -1
     }.getOrDefault(-1)
 
+    @Synchronized
     private fun getOrCreateEvidenceKey(context: Context): SecretKey {
-        // Prefer hardware-backed AndroidKeyStore AES-256-GCM key
-        runCatching {
-            val ks = KeyStore.getInstance(KEYSTORE_PROVIDER)
-            ks.load(null)
-            (ks.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
-            val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
-            gen.init(
-                KeyGenParameterSpec.Builder(
-                    KEY_ALIAS,
-                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+        // Prefer hardware-backed AndroidKeyStore AES-256-GCM key with bounded single-retry recovery
+        val result = com.jarvis.assistant.privacy.KeystoreCorruptionRecovery.initializeWithRecovery(
+            initializer = {
+                com.jarvis.assistant.privacy.KeystoreCorruptionRecovery.getOrCreateAes256GcmKey(
+                    alias = KEY_ALIAS,
+                    randomizedEncryptionRequired = false
                 )
-                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                    .setKeySize(256)
-                    .setRandomizedEncryptionRequired(false)
-                    .build()
-            )
-            return gen.generateKey()
-        }
-
-        // Robolectric / JVM fallback inside private vault dir (never accessible outside app sandbox)
-        val dir = ensurePrivateVaultDirectory(context)
-        val keyFile = File(dir, FALLBACK_KEY_FILE)
-        val keyBytes = if (keyFile.exists() && keyFile.length() == 32L) {
-            keyFile.readBytes()
-        } else {
-            ByteArray(32).also {
-                SecureRandom().nextBytes(it)
-                keyFile.writeBytes(it)
+            },
+            deleteCorruptedPrefs = {},
+            deleteKeystoreAlias = {
+                com.jarvis.assistant.privacy.KeystoreCorruptionRecovery.deleteAndroidKeyStoreAliasSafely(KEY_ALIAS)
+            },
+            fallback = {
+                // Robolectric / JVM or unavailable-Keystore fallback inside private vault dir
+                val dir = ensurePrivateVaultDirectory(context)
+                val keyFile = File(dir, FALLBACK_KEY_FILE)
+                val keyBytes = if (keyFile.exists() && keyFile.length() == 32L) {
+                    keyFile.readBytes()
+                } else {
+                    ByteArray(32).also {
+                        SecureRandom().nextBytes(it)
+                        keyFile.writeBytes(it)
+                    }
+                }
+                SecretKeySpec(keyBytes, "AES")
             }
-        }
-        return SecretKeySpec(keyBytes, "AES")
+        )
+        return result.value
     }
 }

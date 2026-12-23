@@ -454,6 +454,7 @@ object GeminiModelResolver {
             .readTimeout(8, TimeUnit.SECONDS)
             .writeTimeout(6, TimeUnit.SECONDS)
             .callTimeout(12, TimeUnit.SECONDS)
+            .addInterceptor(com.jarvis.assistant.privacy.NetworkUrlPolicy.okHttpInterceptor())
             .build()
     }
 

@@ -50,7 +50,7 @@ class SmartGuardDeviceAdminReceiver : DeviceAdminReceiver() {
                         nowMs = now
                     )
                 }.onFailure { err ->
-                    Log.w(TAG, "Guarded intruder selfie capture error: ${err.message}")
+                    Log.w(TAG, "Guarded intruder selfie capture error: ${com.jarvis.assistant.privacy.SecretLogRedactor.redact(err.message)}")
                 }.getOrNull()
 
                 if (record != null) {

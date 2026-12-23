@@ -36,6 +36,7 @@ object SessionTitleGenerator {
             .connectTimeout(6, TimeUnit.SECONDS)
             .readTimeout(8, TimeUnit.SECONDS)
             .writeTimeout(6, TimeUnit.SECONDS)
+            .addInterceptor(com.jarvis.assistant.privacy.NetworkUrlPolicy.okHttpInterceptor())
             .build()
     }
 

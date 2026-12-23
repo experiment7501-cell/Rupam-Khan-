@@ -300,7 +300,7 @@ object ReminderAlarmScheduler {
                 )
                 return
             } catch (se: SecurityException) {
-                Log.w(TAG, "Exact alarm SecurityException for $tagId; using inexact fallback: ${se.message}")
+                Log.w(TAG, "Exact alarm SecurityException for $tagId; using inexact fallback: ${com.jarvis.assistant.privacy.SecretLogRedactor.redact(se.message)}")
             }
         }
         try {

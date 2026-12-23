@@ -352,11 +352,11 @@ class ReminderPlaybackService : Service() {
                 ContextCompat.startForegroundService(appCtx, intent)
                 true
             } catch (se: SecurityException) {
-                Log.w(TAG, "FGS SecurityException for reminder $reminderId: ${se.message}")
+                Log.w(TAG, "FGS SecurityException for reminder $reminderId: ${com.jarvis.assistant.privacy.SecretLogRedactor.redact(se.message)}")
                 false
             } catch (e: Exception) {
                 // Covers ForegroundServiceStartNotAllowedException on API 31+ without hard API guard
-                Log.w(TAG, "FGS start not allowed for reminder $reminderId: ${e.message}")
+                Log.w(TAG, "FGS start not allowed for reminder $reminderId: ${com.jarvis.assistant.privacy.SecretLogRedactor.redact(e.message)}")
                 false
             }
         }

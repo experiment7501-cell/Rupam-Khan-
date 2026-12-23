@@ -2266,7 +2266,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
         ): JSONObject? {
             var conn: HttpURLConnection? = null
             return try {
-                val url = URL("$baseUrl$path")
+                val url = URL(com.jarvis.assistant.privacy.NetworkUrlPolicy.requireAllowedUrl("$baseUrl$path"))
                 conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     connectTimeout = connectTimeoutMs

@@ -60,6 +60,7 @@ object AdaptiveHabitAndTasteEngine {
             .readTimeout(10, TimeUnit.SECONDS)
             .writeTimeout(6, TimeUnit.SECONDS)
             .callTimeout(14, TimeUnit.SECONDS)
+            .addInterceptor(com.jarvis.assistant.privacy.NetworkUrlPolicy.okHttpInterceptor())
             .build()
     }
 

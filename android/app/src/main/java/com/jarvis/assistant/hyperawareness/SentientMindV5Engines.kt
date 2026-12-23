@@ -629,6 +629,7 @@ object AmbientWorldAnchorEngine {
     }
 
     private fun httpGetJson(urlString: String): JSONObject? {
+        if (!com.jarvis.assistant.privacy.NetworkUrlPolicy.isAllowedUrl(urlString)) return null
         val conn = (URL(urlString).openConnection() as? HttpURLConnection) ?: return null
         return try {
             conn.connectTimeout = 3500

@@ -23,3 +23,7 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 
+# Signing keystores & encoded secrets (store exclusively in GitHub Actions Secrets / local env)
+*.jks
+*.keystore
+*.keystore.base64
