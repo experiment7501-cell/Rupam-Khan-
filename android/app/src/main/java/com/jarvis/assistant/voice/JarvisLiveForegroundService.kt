@@ -138,23 +138,68 @@ class JarvisLiveForegroundService : Service() {
             }
             try {
                 startForeground(NOTIFICATION_ID, notification, typeMask)
-            } catch (_: SecurityException) {
+                lastStartFailureReason = ""
+            } catch (e: SecurityException) {
                 // Android 15-17 Background Mic FGS Crash Guard: fall back cleanly to playback-only
+                lastStartFailureReason = "fgs_security_exception"
+                com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                    "JarvisLiveForegroundService",
+                    "startForeground SecurityException; falling back to playback-only",
+                    e
+                )
                 runCatching {
                     startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-                }.onFailure {
+                    liveVoiceSessionActive = false
+                }.onFailure { fallbackErr ->
+                    com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                        "JarvisLiveForegroundService",
+                        "Playback-only FGS fallback failed",
+                        fallbackErr
+                    )
                     stopSelfSafe()
                 }
-            } catch (_: Exception) {
+            } catch (e: IllegalStateException) {
+                // Covers API 31+ ForegroundServiceStartNotAllowedException
+                lastStartFailureReason = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    e.javaClass.name == "android.app.ForegroundServiceStartNotAllowedException"
+                ) {
+                    "fgs_start_not_allowed"
+                } else {
+                    "fgs_illegal_state"
+                }
+                com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                    "JarvisLiveForegroundService",
+                    "startForeground blocked ($lastStartFailureReason); transitioning to recoverable paused state",
+                    e
+                )
+                stopSelfSafe()
+            } catch (e: Exception) {
+                lastStartFailureReason = "fgs_start_error"
+                com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                    "JarvisLiveForegroundService",
+                    "Unexpected startForeground failure; falling back to playback-only",
+                    e
+                )
                 runCatching {
                     startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+                    liveVoiceSessionActive = false
                 }.onFailure {
                     stopSelfSafe()
                 }
             }
         } else {
-            runCatching { startForeground(NOTIFICATION_ID, notification) }
-                .onFailure { stopSelfSafe() }
+            runCatching {
+                startForeground(NOTIFICATION_ID, notification)
+                lastStartFailureReason = ""
+            }.onFailure { e ->
+                lastStartFailureReason = "fgs_legacy_start_error"
+                com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                    "JarvisLiveForegroundService",
+                    "Legacy startForeground failed",
+                    e
+                )
+                stopSelfSafe()
+            }
         }
     }
 
@@ -271,6 +316,9 @@ class JarvisLiveForegroundService : Service() {
         var currentStatusText: String = "Listening live..."
 
         @Volatile
+        var lastStartFailureReason: String = ""
+
+        @Volatile
         var onControlAction: ((String) -> Unit)? = null
 
         fun start(
@@ -289,13 +337,23 @@ class JarvisLiveForegroundService : Service() {
             }
             return try {
                 ContextCompat.startForegroundService(context.applicationContext, intent)
+                lastStartFailureReason = ""
                 true
-            } catch (_: IllegalStateException) {
+            } catch (e: IllegalStateException) {
                 // Covers Android 12+ ForegroundServiceStartNotAllowedException (subclass of IllegalStateException)
+                lastStartFailureReason = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    e.javaClass.name == "android.app.ForegroundServiceStartNotAllowedException"
+                ) {
+                    "fgs_start_not_allowed"
+                } else {
+                    "fgs_illegal_state"
+                }
                 false
             } catch (_: SecurityException) {
+                lastStartFailureReason = "fgs_security_exception"
                 false
             } catch (_: Exception) {
+                lastStartFailureReason = "fgs_start_error"
                 false
             }
         }

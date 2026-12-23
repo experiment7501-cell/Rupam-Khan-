@@ -336,15 +336,15 @@ class JarvisAutonomousDatabase private constructor(private val appContext: Conte
 
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
+        runCatching { db.setMaxSqlCacheSize(SQLiteDatabase.MAX_SQL_CACHE_SIZE) }
         configureConnectionPragmas(db, allowTransactionForPrimary = false)
     }
 
     override fun onOpen(db: SQLiteDatabase) {
         super.onOpen(db)
         configureConnectionPragmas(db, allowTransactionForPrimary = true)
-        if (!db.isReadOnly) {
+        if (!db.isReadOnly && !supplementalSchemaEnsured) {
             ensureSupplementalPhase3SchemaLocked(db)
-            ensureDurableEvictedTurnsTableLocked(db)
         }
     }
 

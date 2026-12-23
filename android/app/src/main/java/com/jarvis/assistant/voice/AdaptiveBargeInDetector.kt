@@ -41,14 +41,34 @@ class AdaptiveBargeInDetector {
     private var speechOnsetAtMs = 0L
     private var sustainedSpeechMs = 0L
     private var triggeredForCurrentUtterance = false
+    private var wasAiSpeaking = false
+    private var activePartialTranscript: String = ""
 
     fun resetUtterance() {
         synchronized(lock) {
             speechOnsetAtMs = 0L
             sustainedSpeechMs = 0L
             triggeredForCurrentUtterance = false
+            activePartialTranscript = ""
         }
     }
+
+    /** Updates the current turn's partial user transcript used for short backchannel filtering. */
+    fun setActivePartialTranscript(transcript: String) {
+        synchronized(lock) {
+            activePartialTranscript = transcript.trim()
+        }
+    }
+
+    /** Explicitly clears any stale partial user transcript at a turn boundary, speech end, or session stop. */
+    fun clearActivePartialTranscript() {
+        synchronized(lock) {
+            activePartialTranscript = ""
+        }
+    }
+
+    /** Returns the currently cached partial user transcript (empty after any turn-boundary reset). */
+    fun currentActivePartialTranscript(): String = synchronized(lock) { activePartialTranscript }
 
     fun currentNoiseFloorRms(): Float = synchronized(lock) { adaptiveNoiseFloorRms }
 
@@ -77,9 +97,11 @@ class AdaptiveBargeInDetector {
                     adaptiveNoiseFloorRms = (adaptiveNoiseFloorRms * 0.90f + clampedRms * 0.10f)
                         .coerceIn(0.015f, 0.35f)
                 }
+                wasAiSpeaking = false
                 speechOnsetAtMs = 0L
                 sustainedSpeechMs = 0L
                 triggeredForCurrentUtterance = false
+                activePartialTranscript = ""
                 return AdaptiveBargeInEvaluation(
                     action = AdaptiveBargeInAction.NO_SPEECH,
                     sustainedSpeechMs = 0L,
@@ -88,6 +110,17 @@ class AdaptiveBargeInDetector {
                     latencySinceOnsetMs = 0L
                 )
             }
+
+            if (!wasAiSpeaking) {
+                // Assistant speech just started: drop any stale backchannel from the previous turn.
+                wasAiSpeaking = true
+                speechOnsetAtMs = 0L
+                sustainedSpeechMs = 0L
+                triggeredForCurrentUtterance = false
+                activePartialTranscript = ""
+            }
+
+            val effectivePartial = if (partialTranscript.isNotBlank()) partialTranscript else activePartialTranscript
 
             if (inPostSpeechEchoLockout && !isHeadsetConnected) {
                 // Model speaker echo residual slowly without breaking flow
@@ -111,9 +144,9 @@ class AdaptiveBargeInDetector {
                 sustainedSpeechMs += frameDurationMs.coerceAtLeast(10L)
                 val latency = (nowMs - speechOnsetAtMs).coerceAtLeast(sustainedSpeechMs)
 
-                if (partialTranscript.isNotBlank() &&
+                if (effectivePartial.isNotBlank() &&
                     sustainedSpeechMs < SHORT_BACKCHANNEL_MAX_MS &&
-                    isIgnorableShortBackchannel(partialTranscript, sustainedSpeechMs)
+                    isIgnorableShortBackchannel(effectivePartial, sustainedSpeechMs)
                 ) {
                     return AdaptiveBargeInEvaluation(
                         action = AdaptiveBargeInAction.IGNORE_SHORT_BACKCHANNEL,

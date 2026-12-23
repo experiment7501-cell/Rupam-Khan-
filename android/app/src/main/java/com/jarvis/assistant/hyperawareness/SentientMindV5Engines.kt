@@ -447,13 +447,49 @@ object MoodContagionEngine {
             UserEnergyBucket.CALM_LOW -> Pair(-2.0f, -6.0f)
             UserEnergyBucket.BALANCED -> Pair(0f, 0f)
         }
-        return MoodContagionOutcome(
+        val outcome = MoodContagionOutcome(
             aligned = true,
             consecutiveTurns = streak,
             bucket = bucket,
             appliedValenceDelta = vDelta,
             appliedArousalDelta = aDelta
         )
+        runCatching {
+            val db = com.jarvis.assistant.autoreply.JarvisAutonomousDatabase.getInstance(context)
+            val current = db.getAffectiveState()
+            val updated = applyOutcomeToAffectiveState(current, outcome, nowMs)
+            db.upsertAffectiveState(updated)
+        }.onFailure { err ->
+            JarvisPipelineDiagnostics.recordError(
+                "MoodContagionEngine",
+                "Failed to persist sustained mood shift to SQLite",
+                err
+            )
+        }
+        return outcome
+    }
+
+    /**
+     * Pure state transition helper applying a sustained [MoodContagionOutcome] to [current].
+     * Leaves state untouched when `outcome.aligned == false`.
+     */
+    fun applyOutcomeToAffectiveState(
+        current: JarvisAffectiveStateRecord,
+        outcome: MoodContagionOutcome,
+        nowMs: Long = System.currentTimeMillis()
+    ): JarvisAffectiveStateRecord {
+        if (!outcome.aligned) return current
+        return current.copy(
+            valence = (current.valence + outcome.appliedValenceDelta).coerceIn(0f, 100f),
+            arousal = (current.arousal + outcome.appliedArousalDelta).coerceIn(0f, 100f),
+            lastInteractionAtMillis = nowMs
+        )
+    }
+
+    fun resetForTesting() {
+        synchronized(lock) {
+            recentBuckets.clear()
+        }
     }
 
     private fun classifyBucket(userText: String, acousticMood: AcousticMoodFlag): UserEnergyBucket {
