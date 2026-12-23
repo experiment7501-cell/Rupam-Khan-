@@ -50,11 +50,11 @@
 
 ## LIVE PROJECT STATE
 - **Forensic Audit:** 35/35 batches complete (479 files audited).
-- **Completed Waves:** None yet.
-- **Next Active Wave:** Wave 1 (Final Hardened — Dead Code, Legacy Bloat & Fake Placeholder Cleanup ONLY).
+- **Completed Waves:** Wave 1 (branch `wave-1-cleanup` — Web/Vercel purge, Gradle/Kotlin RAM fix, dead deps/symbols/placeholders cleaned, workflow Gate 1 & Pages perms cleaned, `pptx_engine.py` mirror synced).
+- **Next Active Wave:** Wave 2A (Live Voice/Vision safety & repair hooks).
 - **Active Security / Build Deferrals:**
   - `android/app/jarvis-signing.keystore.base64` -> Wave 3A (move safely to GitHub Secrets).
   - `companion/jarvis_os_bridge.py` -> Wave 4A (lock/retire unauthenticated bridge).
   - 6 unwired PC Sky modules (`pc_live_voice_engine`, `pc_live_vision_streamer`, `pending_retry_queue`, `ptt_overlay`, `audio_shield`, `smart_clipboard`) -> Wave 4B (wire into production, DO NOT delete).
-- **Locked Regression Guards:** Pending Wave 1 completion.
-- **Last Verified Build:** Pending Wave 1.
+- **Locked Regression Guards:** `PcCapabilityRegistry` (113 PC capabilities), `buildGapAwareSessionOpener()`, `lastSpeechDetectedAtMs`, `abortedForIncomingCall`, `VocalMicroExpressionWindow`, Vision hooks preserved.
+- **Last Verified Build:** Gradle/Kotlin CI run blocked locally (offline sandbox, `services.gradle.org` unreachable); Python unittest: 107/109 passed (0 failures; 4/4 mirror-parity PASS; 2 env-only errors: missing `openpyxl` in `test_pc_daemon_v65_e2e`, offline DNS in `test_ssrf_redirect_to_private_ip_and_2mb_cap`); PyYAML unavailable locally.

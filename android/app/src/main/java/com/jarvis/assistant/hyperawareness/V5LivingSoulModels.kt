@@ -188,20 +188,6 @@ data class LiveBackchannelDecision(
 // V5 Conditional Slot-Routing & Diagnostics Models
 // =============================================================================
 
-data class V5BudgetedSlots(
-    val selfIdentitySummary: String = "",
-    val metaEvolutionLine: String = "",
-    val topOpinionLine: String = "",
-    val parkedThreadLine: String = "",
-    val ambientWorldAnchorLine: String = "",
-    val patternOrChapterLine: String = "",
-    val loyalPushbackHint: String = "",
-    val vocalDeliveryCue: String = "",
-    val opinionGateOpen: Boolean = false,
-    val estimatedTokens: Int = 0,
-    val activeSlotNames: List<String> = emptyList()
-)
-
 data class AmbientWorldAnchorSnapshot(
     val cityName: String = "",
     val weatherSummary: String = "",

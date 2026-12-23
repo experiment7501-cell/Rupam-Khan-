@@ -134,7 +134,6 @@ dependencies {
     implementation "androidx.compose.animation:animation"
     implementation "androidx.compose.material3:material3"
     implementation "androidx.compose.material:material-icons-extended"
-    implementation "androidx.navigation:navigation-compose:2.8.3"
 
     // OkHttp (Direct Gemini Live WebSocket, Streaming Chat SSE & PC Companion Bridge)
     implementation "com.squareup.okhttp3:okhttp:4.12.0"
@@ -156,12 +155,6 @@ dependencies {
     // DataStore Preferences (App Settings, API Key, PC Bridge & Auto-Reply Config)
     implementation "androidx.datastore:datastore-preferences:1.1.1"
 
-    // Room + SQLCipher Local Encryption (Vault & Auto-Reply History DB)
-    implementation "androidx.room:room-runtime:2.6.1"
-    implementation "androidx.room:room-ktx:2.6.1"
-    implementation "net.zetetic:sqlcipher-android:4.6.1@aar"
-    implementation "androidx.sqlite:sqlite-ktx:2.4.0"
-
     // WorkManager (Self-Healing Background Watchdog & Auto-Backup)
     implementation "androidx.work:work-runtime-ktx:2.9.1"
 
@@ -177,7 +170,6 @@ dependencies {
     testImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     testImplementation "com.squareup.okhttp3:mockwebserver:4.12.0"
     testImplementation "org.mockito:mockito-core:5.14.2"
-    testImplementation "androidx.room:room-testing:2.6.1"
     testImplementation "androidx.work:work-testing:2.9.1"
     testImplementation platform("androidx.compose:compose-bom:2024.10.00")
     testImplementation "androidx.compose.ui:ui-test-junit4"

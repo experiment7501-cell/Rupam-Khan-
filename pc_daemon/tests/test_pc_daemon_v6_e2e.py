@@ -1,8 +1,8 @@
 """
 JARVIS V6 Ultimate — Windows & Cross-Platform PC Daemon E2E Verification Suite (`test_pc_daemon_v6_e2e.py`).
 
-Verifies ALL 7 V6 PC superpowers, canonical `Rupam-Khan-` URL lock, 120/120 Android<->PC
-capability parity, AST non-stub audit (`120 + 7`), One-Soul WSS sync, and byte-for-byte
+Verifies ALL 7 V6 PC superpowers, canonical `Rupam-Khan-` URL lock, 113/113 Android<->PC
+capability parity, AST non-stub audit (`113 + 7`), One-Soul WSS sync, and byte-for-byte
 asset mirror parity — 100% headless CI & Windows `WinError 32`-safe.
 """
 
