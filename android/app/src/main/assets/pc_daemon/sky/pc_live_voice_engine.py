@@ -45,7 +45,14 @@ import time
 from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
 
+try:
+    from ..bridge_security import attach_secret_redaction_filter, redact_secrets
+except ImportError:  # pragma: no cover - direct cwd=pc_daemon launch
+    from bridge_security import attach_secret_redaction_filter, redact_secrets
+
+
 LOGGER = logging.getLogger("jarvis.pc_daemon.sky.pc_live_voice")
+attach_secret_redaction_filter(LOGGER)
 
 STATE_IDLE = "IDLE"
 STATE_CONTINUOUS_LIVE = "CONTINUOUS_LIVE"
@@ -69,6 +76,8 @@ POISON_HEAL_MAX_PER_60S = 2
 REBIND_MAX_PER_30S = 2
 TOOL_TIMEOUT_SEC = 12.0
 SILENT_TURN_WATCHDOG_SEC = 6.5
+MAX_PLAYBACK_QUEUE_SLICES = 500  # ~10s of 20ms slices
+MAX_PRIORITY_QUEUE_ITEMS = 256
 
 HUMAN_COMPANION_AND_RESPECT_LOCK = (
     "[HUMAN_COMPANION_AND_RESPECT_LOCK] "
@@ -92,12 +101,13 @@ _AI_KEY_REDACT_RE = re.compile(r"\bAIza[0-9A-Za-z_\-]{12,}\b")
 
 
 def redact_api_key_in_text(text: str) -> str:
-    """Redacts Gemini API keys and `?key=...` query params before logging or returning errors."""
+    """Redacts Gemini API keys, `?key=...` query params, and Wave 4A secret patterns."""
     raw = str(text or "")
     if not raw:
         return raw
     masked = _QUERY_KEY_REDACT_RE.sub(r"\1[REDACTED]", raw)
-    return _AI_KEY_REDACT_RE.sub("[REDACTED_KEY]", masked)
+    masked = _AI_KEY_REDACT_RE.sub("[REDACTED_KEY]", masked)
+    return redact_secrets(masked)
 
 
 def build_gemini_live_ws_url(api_key: str, api_version: str = LIVE_API_VERSION_AFFECTIVE) -> str:
@@ -318,13 +328,21 @@ def build_live_audio_chunk_payload(pcm16k_bytes: bytes) -> Dict[str, Any]:
 class PriorityWsSendQueue:
     """Single serialized priority WebSocket send queue (`control(0) > audio(1) > video(2)`)."""
 
-    def __init__(self) -> None:
+    def __init__(self, max_items: int = MAX_PRIORITY_QUEUE_ITEMS) -> None:
         self._lock = threading.Lock()
+        self._max_items = max(8, int(max_items))
         self._heap: List[Tuple[int, int, Dict[str, Any]]] = []
         self._seq: int = 0
+        self._dropped_overflow: int = 0
 
     def push(self, priority: int, payload: Dict[str, Any]) -> None:
         with self._lock:
+            if len(self._heap) >= self._max_items:
+                # Evict lowest-priority (highest numeric priority value) item first, preferring video(2)
+                worst_idx = max(range(len(self._heap)), key=lambda i: (self._heap[i][0], -self._heap[i][1]))
+                self._heap.pop(worst_idx)
+                heapq.heapify(self._heap)
+                self._dropped_overflow += 1
             self._seq += 1
             heapq.heappush(self._heap, (int(priority), self._seq, payload))
 
@@ -433,6 +451,7 @@ class PcLiveVoiceEngine:
         clock_fn: Callable[[], float] = time.monotonic,
         noise_floor_rms: float = DEFAULT_NOISE_FLOOR_RMS,
         echo_margin: float = DEFAULT_ECHO_MARGIN,
+        vad_gate_fn: Optional[Callable[[bytes], bool]] = None,
     ) -> None:
         self._lock = threading.RLock()
         self.key_vault = key_vault
@@ -446,12 +465,15 @@ class PcLiveVoiceEngine:
         self._hud_status_fn = hud_status_fn
         self._on_state_change_fn = on_state_change_fn
         self._clock_fn = clock_fn
+        self._vad_gate_fn = vad_gate_fn
         self.noise_floor_rms = max(0.002, float(noise_floor_rms))
         self.echo_margin = max(1.05, float(echo_margin))
 
+        self._running: bool = False
+        self._stop_event: threading.Event = threading.Event()
         self._state: str = STATE_IDLE
         self._playback_turn_epoch: int = 0
-        self._playback_queue: Deque[Tuple[int, bytes]] = deque()
+        self._playback_queue: Deque[Tuple[int, bytes]] = deque(maxlen=MAX_PLAYBACK_QUEUE_SLICES)
         self._playback_rms_envelope: float = 0.0
         self._preroll_buffer = bytearray()
         self._ptt_buffer = bytearray()
@@ -470,9 +492,9 @@ class PcLiveVoiceEngine:
         self._follow_up_start: float = 0.0
         self._follow_up_chain_count: int = 0
 
-        # Circuit breakers
-        self._poison_heals_window: Deque[float] = deque()
-        self._rebind_window: Deque[float] = deque()
+        # Circuit breakers (bounded for 24x7 uptime)
+        self._poison_heals_window: Deque[float] = deque(maxlen=32)
+        self._rebind_window: Deque[float] = deque(maxlen=32)
         self._turn_started_mono: float = 0.0
 
         # Serialized priority WS send queue
@@ -485,6 +507,7 @@ class PcLiveVoiceEngine:
         self._follow_up_dismissals: int = 0
         self._turn_epoch_flushes: int = 0
         self._self_echo_blocks: int = 0
+        self._vad_shield_rejects: int = 0
         self._whispers_suppressed_dedup: int = 0
         self._last_barge_in_local_flush_ms: float = 0.0
         self._last_barge_in_server_interrupt_ms: float = 0.0
@@ -501,6 +524,30 @@ class PcLiveVoiceEngine:
         if self.key_vault is not None and hasattr(self.key_vault, "register_hydrate_listener"):
             self.key_vault.register_hydrate_listener(self._on_key_hydrated)
 
+    def bind_stop_event(self, stop_event: threading.Event) -> None:
+        with self._lock:
+            self._stop_event = stop_event
+
+    def set_vad_gate(self, vad_gate_fn: Optional[Callable[[bytes], bool]]) -> None:
+        with self._lock:
+            self._vad_gate_fn = vad_gate_fn
+
+    def start(self) -> None:
+        """Idempotent lifecycle start."""
+        with self._lock:
+            self._running = True
+
+    def stop(self) -> None:
+        """Idempotent lifecycle stop releasing audio streams and resetting state."""
+        with self._lock:
+            self._running = False
+        self.stop_to_idle(reason="daemon_stop")
+        if hasattr(self.audio_backend, "close"):
+            try:
+                self.audio_backend.close()
+            except Exception as exc:
+                LOGGER.debug("Audio backend close warning: %s", redact_api_key_in_text(str(exc)))
+
     def _on_key_hydrated(self, key: str) -> None:
         with self._lock:
             self._cached_api_key = (key or "").strip()
@@ -511,15 +558,21 @@ class PcLiveVoiceEngine:
             self._cached_api_key = ""
 
     def is_ready(self) -> bool:
-        key = self._cached_api_key
+        with self._lock:
+            key = self._cached_api_key
         if not key and self.key_vault is not None and hasattr(self.key_vault, "get_api_key"):
-            key = self.key_vault.get_api_key()
+            try:
+                key = self.key_vault.get_api_key()
+            except Exception as exc:
+                LOGGER.debug("Key vault read failed in is_ready: %s", redact_api_key_in_text(str(exc)))
+                return False
         if not key:
             return False
         if hasattr(self.audio_backend, "has_audio_device"):
             try:
                 return bool(self.audio_backend.has_audio_device())
-            except Exception:
+            except Exception as exc:
+                LOGGER.debug("Audio device probe failed in is_ready: %s", redact_api_key_in_text(str(exc)))
                 return False
         return True
 
@@ -551,13 +604,13 @@ class PcLiveVoiceEngine:
         if hud_label and hud_cb is not None:
             try:
                 hud_cb(hud_label)
-            except Exception:
-                pass
+            except Exception as exc:
+                LOGGER.debug("HUD status callback warning: %s", redact_api_key_in_text(str(exc)))
         if state_cb is not None:
             try:
                 state_cb(next_state)
-            except Exception:
-                pass
+            except Exception as exc:
+                LOGGER.debug("State change callback warning: %s", redact_api_key_in_text(str(exc)))
 
     # ------------------------------------------------------------------
     # Dual-Mode Ctrl+Space Handlers & State Machine
@@ -731,8 +784,8 @@ class PcLiveVoiceEngine:
         try:
             if hasattr(self.audio_backend, "flush_playback"):
                 self.audio_backend.flush_playback()
-        except Exception:
-            pass
+        except Exception as exc:
+            LOGGER.debug("Audio flush warning: %s", redact_api_key_in_text(str(exc)))
         if self.duck_controller is not None and hasattr(self.duck_controller, "restore_immediately"):
             self.duck_controller.restore_immediately()
         flush_ms = max(0.01, (time.perf_counter() - t0) * 1000.0)
@@ -748,7 +801,7 @@ class PcLiveVoiceEngine:
         """
         Resamples mic PCM from native device rate (`48kHz`/`44.1kHz`) to `16kHz`, appends
         to rolling `300ms` pre-roll ring, and enforces the speaker-bleed reference echo gate.
-        Returns `"forwarded"`, `"barge_in_triggered"`, `"self_echo_blocked"`, or `"buffered"`.
+        Returns `"forwarded"`, `"barge_in_triggered"`, `"self_echo_blocked"`, `"vad_rejected"`, or `"buffered"`.
         """
         pcm16k = resample_pcm16_linear(pcm_bytes, input_sample_rate, TARGET_INPUT_SR)
         rms = compute_pcm16_rms(pcm16k)
@@ -778,6 +831,7 @@ class PcLiveVoiceEngine:
                 barge_now = False
                 if rms < self.noise_floor_rms * 1.4:
                     return "buffered"
+            vad_gate = self._vad_gate_fn
 
         if barge_now:
             # 1) Silence local playback in < 30ms
@@ -787,6 +841,15 @@ class PcLiveVoiceEngine:
             self.ws_queue.push(1, build_live_audio_chunk_payload(pcm16k))
             self._flush_ws_queue_sync()
             return "barge_in_triggered"
+
+        if vad_gate is not None:
+            try:
+                if not bool(vad_gate(pcm16k)):
+                    with self._lock:
+                        self._vad_shield_rejects += 1
+                    return "vad_rejected"
+            except Exception as exc:
+                LOGGER.debug("VAD gate error (fail-open to preserve speech): %s", redact_api_key_in_text(str(exc)))
 
         self.ws_queue.push(1, build_live_audio_chunk_payload(pcm16k))
         self._flush_ws_queue_sync()
@@ -1119,7 +1182,7 @@ class PcLiveVoiceEngine:
             except Exception:
                 return {"ok": False, "error": "PC_VOICE_DEPS_MISSING", "message": "Python 'websockets' package not installed."}
 
-        model_id = self._resolve_live_model_id(api_key)
+        model_id = await asyncio.to_thread(self._resolve_live_model_id, api_key)
         if not model_id:
             return {"ok": False, "error": "PC_VOICE_NO_LIVE_MODEL", "message": "No live_affective Gemini model discovered."}
 
@@ -1153,17 +1216,26 @@ class PcLiveVoiceEngine:
                             await ws.send(_json.dumps(obj))
 
                     def _threadsafe_send(obj: Dict[str, Any]) -> None:
-                        asyncio.run_coroutine_threadsafe(_send_json(obj), loop)
+                        if not loop.is_closed() and not self._stop_event.is_set():
+                            fut = asyncio.run_coroutine_threadsafe(_send_json(obj), loop)
+                            fut.add_done_callback(
+                                lambda f: LOGGER.debug("WS threadsafe send error: %s", redact_api_key_in_text(str(f.exception())))
+                                if (not f.cancelled() and f.exception() is not None)
+                                else None
+                            )
 
                     self._ws_send_fn = _threadsafe_send
                     await _send_json(setup_payload)
                     self._set_state(STATE_CONTINUOUS_LIVE, "Listening...")
                     handled = 0
                     async for raw in ws:
+                        if self._stop_event.is_set():
+                            break
                         raw_str = raw.decode("utf-8", errors="replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
                         try:
                             parsed = _json.loads(raw_str)
-                        except Exception:
+                        except Exception as exc:
+                            LOGGER.debug("Skipping malformed Gemini Live frame: %s", redact_api_key_in_text(str(exc)))
                             continue
                         await self._handle_live_server_message(parsed, _send_json)
                         handled += 1
@@ -1206,6 +1278,7 @@ class PcLiveVoiceEngine:
                 "pc_live_follow_up_dismissals": int(self._follow_up_dismissals),
                 "pc_live_turn_epoch_flushes": int(self._turn_epoch_flushes),
                 "pc_live_self_echo_blocks": int(self._self_echo_blocks),
+                "vad_shield_rejects": int(self._vad_shield_rejects),
                 "last_barge_in_local_flush_ms": round(self._last_barge_in_local_flush_ms, 3),
                 "last_barge_in_server_interrupt_ms": round(self._last_barge_in_server_interrupt_ms, 3),
                 "last_turn_ttft_ms": round(self._last_turn_ttft_ms, 3),
@@ -1214,4 +1287,5 @@ class PcLiveVoiceEngine:
                 "playback_queue_depth_ms": round(float(len(self._playback_queue) * 20.0), 1),
                 "whispers_suppressed_dedup": int(self._whispers_suppressed_dedup),
                 "audio_stream_end_emitted": int(self._audio_stream_end_emitted),
+                "running": self._running,
             }

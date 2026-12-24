@@ -15,15 +15,23 @@ Implements Confirmed User Decision 3:
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass, field
 import logging
 import sys
 import threading
 import time
-from typing import Callable, Dict, List, Optional, Protocol, Tuple
+from typing import Callable, Deque, Dict, List, Optional, Protocol, Tuple
+
+try:
+    from bridge_security import attach_secret_redaction_filter, redact_secrets
+except ImportError:  # pragma: no cover - imported as package pc_daemon.ptt_overlay
+    from .bridge_security import attach_secret_redaction_filter, redact_secrets
 
 LOGGER = logging.getLogger("jarvis.pc_daemon.ptt_overlay")
+attach_secret_redaction_filter(LOGGER)
 
+MAX_TRANSITION_HISTORY = 32
 HOLD_THRESHOLD_SEC = 0.26
 FULLSCREEN_CALL_KEYWORDS = (
     "zoom meeting",
@@ -94,7 +102,7 @@ class DefaultPttPlatformAdapter:
                 monitor_bounds=(rect.left, rect.top, rect.right, rect.bottom),
             )
         except Exception as exc:
-            LOGGER.debug("Foreground fullscreen check fallback: %s", exc)
+            LOGGER.debug("Foreground fullscreen check fallback: %s", redact_secrets(exc))
             return ForegroundWindowInfo(title="", process_name="", is_fullscreen=False)
 
     def render_pill_state(self, state: Dict[str, object]) -> None:
@@ -148,6 +156,46 @@ class PttOverlayController:
         self._key_down_ts: Optional[float] = None
         self._was_latched_before_down: bool = False
         self._snapshot = PttPillSnapshot(hotkey=hotkey)
+        self._running: bool = False
+        self._stop_event: threading.Event = threading.Event()
+        self._history: Deque[Dict[str, object]] = deque(maxlen=MAX_TRANSITION_HISTORY)
+
+    def bind_stop_event(self, stop_event: threading.Event) -> None:
+        with self._lock:
+            self._stop_event = stop_event
+
+    def start(self) -> None:
+        """Idempotent lifecycle start."""
+        with self._lock:
+            self._running = True
+
+    def stop(self) -> None:
+        """Idempotent lifecycle stop cancelling any active PTT session."""
+        with self._lock:
+            self._running = False
+        self.cancel_listening(reason="daemon_stop")
+
+    def _record_transition_locked(self, event: str) -> None:
+        self._history.append(
+            {
+                "event": event,
+                "listening": self._snapshot.listening,
+                "triggerMode": self._snapshot.trigger_mode,
+                "visible": self._snapshot.visible,
+                "hiddenReason": self._snapshot.hidden_reason,
+            }
+        )
+
+    def stats(self) -> Dict[str, object]:
+        with self._lock:
+            return {
+                "running": self._running,
+                "listening": self._snapshot.listening,
+                "triggerMode": self._snapshot.trigger_mode,
+                "visible": self._snapshot.visible,
+                "hiddenReason": self._snapshot.hidden_reason,
+                "historyCount": len(self._history),
+            }
 
     @property
     def snapshot(self) -> PttPillSnapshot:
@@ -167,6 +215,7 @@ class PttOverlayController:
                 self._snapshot.active_register = str(active_register)
             if mood_label:
                 self._snapshot.mood_label = str(mood_label)
+            self._record_transition_locked("one_soul_update")
             snap = PttPillSnapshot(**self._snapshot.__dict__)
         self.adapter.render_pill_state(snap.to_dict())
         return snap
@@ -179,6 +228,7 @@ class PttOverlayController:
         in_call_or_media = any(k in lower_title or k in lower_proc for k in FULLSCREEN_CALL_KEYWORDS)
 
         with self._lock:
+            prev_vis = (self._snapshot.visible, self._snapshot.hidden_reason)
             if self._snapshot.listening:
                 self._snapshot.visible = True
                 self._snapshot.hidden_reason = ""
@@ -191,6 +241,8 @@ class PttOverlayController:
             else:
                 self._snapshot.visible = True
                 self._snapshot.hidden_reason = ""
+            if (self._snapshot.visible, self._snapshot.hidden_reason) != prev_vis:
+                self._record_transition_locked("visibility_change")
             snap = PttPillSnapshot(**self._snapshot.__dict__)
         self.adapter.render_pill_state(snap.to_dict())
         return snap
@@ -212,6 +264,7 @@ class PttOverlayController:
                 self._snapshot.visible = True
                 self._snapshot.hidden_reason = ""
                 self._snapshot.last_transition_ms = int(time.time() * 1000)
+                self._record_transition_locked("hotkey_down_hold")
                 notify = (True, "HOLD")
             snap = PttPillSnapshot(**self._snapshot.__dict__)
 
@@ -240,12 +293,14 @@ class PttOverlayController:
                 self._snapshot.listening = False
                 self._snapshot.trigger_mode = "IDLE"
                 self._snapshot.last_transition_ms = int(time.time() * 1000)
+                self._record_transition_locked("hotkey_up_toggle_off")
                 notify = (False, "TOGGLE_OFF")
             elif held_sec >= self.hold_threshold_sec:
                 # Hold-to-talk completed -> stop listening
                 self._snapshot.listening = False
                 self._snapshot.trigger_mode = "IDLE"
                 self._snapshot.last_transition_ms = int(time.time() * 1000)
+                self._record_transition_locked("hotkey_up_hold_release")
                 notify = (False, "HOLD_RELEASE")
             else:
                 # Quick tap -> latch ON in tap-to-toggle mode
@@ -254,6 +309,7 @@ class PttOverlayController:
                 self._snapshot.visible = True
                 self._snapshot.hidden_reason = ""
                 self._snapshot.last_transition_ms = int(time.time() * 1000)
+                self._record_transition_locked("hotkey_up_toggle_on")
                 notify = (True, "TOGGLE_ON")
             snap = PttPillSnapshot(**self._snapshot.__dict__)
 
@@ -272,6 +328,7 @@ class PttOverlayController:
                 self._snapshot.listening = False
                 self._snapshot.trigger_mode = "IDLE"
                 self._snapshot.last_transition_ms = int(time.time() * 1000)
+                self._record_transition_locked(f"cancel:{reason}")
                 notify = True
             snap = PttPillSnapshot(**self._snapshot.__dict__)
         self.adapter.render_pill_state(snap.to_dict())

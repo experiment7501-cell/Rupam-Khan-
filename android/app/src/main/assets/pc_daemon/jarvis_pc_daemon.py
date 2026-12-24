@@ -104,6 +104,7 @@ from sky import (
     Rect,
     RiskGateClassifier,
     SecureKeyVault,
+    SkyLifecycleOrchestrator,
     UnifiedUndoStack,
     UntrustedUiSanitizer,
     VisionSomEngine,
@@ -1099,6 +1100,96 @@ class JarvisPcDaemonServer:
         self.hotkey_hub.add_hold_ptt_release_listener(self._on_hotkey_hold_ptt_release)
         self.hotkey_hub.add_kill_listener(lambda _rsn: self._on_wave6_emergency_stop())
 
+        # Wave 4B: Wire PcAudioShieldVad into PC Live Voice mic frame pre-gate & register all 6 modules
+        # in a pure, fault-isolated SkyLifecycleOrchestrator (ZERO threads/tasks spawned in __init__!).
+        self.pc_live_voice.set_vad_gate(self.audio_shield.should_pass_pcm16)
+        self.sky_orchestrator = SkyLifecycleOrchestrator()
+        self._register_sky_orchestrator_modules()
+
+    def _register_sky_orchestrator_modules(self) -> None:
+        self.sky_orchestrator.register_module(
+            "pc_live_voice_engine",
+            self.pc_live_voice,
+            start_fn=self.pc_live_voice.start,
+            stop_fn=self.pc_live_voice.stop,
+            tick_fn=self.pc_live_voice.tick_follow_up_timer,
+            tick_interval_sec=1.0,
+            health_fn=self.pc_live_voice.stats,
+        )
+        self.sky_orchestrator.register_module(
+            "pc_live_vision_streamer",
+            self.live_vision_streamer,
+            start_fn=lambda: self.live_vision_streamer.start(loop=self._loop),
+            stop_fn=self.live_vision_streamer.stop,
+            health_fn=self.live_vision_streamer.stats,
+        )
+        self.sky_orchestrator.register_module(
+            "pending_retry_queue",
+            self.pending_retry_queue,
+            start_fn=lambda: self.pending_retry_queue.start(loop=self._loop),
+            stop_fn=self.pending_retry_queue.stop,
+            health_fn=self.pending_retry_queue.stats,
+        )
+        self.sky_orchestrator.register_module(
+            "ptt_overlay",
+            self.ptt_overlay,
+            start_fn=self.ptt_overlay.start,
+            stop_fn=self.ptt_overlay.stop,
+            tick_fn=lambda: asyncio.to_thread(self.ptt_overlay.evaluate_visibility),
+            tick_interval_sec=3.0,
+            health_fn=self.ptt_overlay.stats,
+        )
+        self.sky_orchestrator.register_module(
+            "audio_shield",
+            self.audio_shield,
+            start_fn=self.audio_shield.start,
+            stop_fn=self.audio_shield.stop,
+            health_fn=self.audio_shield.stats,
+        )
+        self.sky_orchestrator.register_module(
+            "smart_clipboard",
+            self.smart_clipboard,
+            start_fn=self.smart_clipboard.start,
+            stop_fn=self.smart_clipboard.stop,
+            health_fn=self.smart_clipboard.stats,
+        )
+
+    async def _on_pending_retry_due(self, entry: Any) -> Dict[str, Any]:
+        """Executes a single safe read-only retry entry off-loop and pushes redacted result."""
+        kind = str(getattr(entry, "kind", "") or "").strip().lower()
+        query = str(getattr(entry, "query", "") or "").strip()
+        retry_id = str(getattr(entry, "retry_id", "") or "")
+        if kind == "read_status":
+            result_payload: Dict[str, Any] = {
+                "ok": True,
+                "kind": kind,
+                "retryId": retry_id,
+                "skyOrchestrator": self.sky_orchestrator.health_report(),
+            }
+            self._on_wave5_push_event_sync({"type": "sky_pending_retry_event", **result_payload})
+            return result_payload
+
+        cap_map = {
+            "web_search": ("browser_search_web", {"query": query}),
+            "info_lookup": ("browser_search_web", {"query": query}),
+            "weather_lookup": ("browser_search_web", {"query": f"{query} weather"}),
+        }
+        target = cap_map.get(kind)
+        if target is None:
+            return {"ok": False, "error": "RETRY_KIND_NOT_ALLOWED", "retryId": retry_id}
+        cap_id, cap_args = target
+        res = await asyncio.to_thread(dispatch_capability, self.exec_ctx, cap_id, cap_args)
+        event = {
+            "type": "sky_pending_retry_event",
+            "retryId": retry_id,
+            "kind": kind,
+            "ok": bool(res.ok),
+            "message": redact_secrets(res.message or "")[:200],
+            "error": redact_secrets(res.error or "")[:120],
+        }
+        self._on_wave5_push_event_sync(event)
+        return event
+
     def _get_active_window_crop_rect(self) -> Optional[Tuple[int, int, int, int]]:
         try:
             snap = self.active_window_cache.get(force_refresh=False)
@@ -1183,6 +1274,7 @@ class JarvisPcDaemonServer:
         self.youtube_engine.mark_ready(True)
         self.shortcut_turbo.mark_ready(True)
         self.activity_sensor.start_monitor_loop()
+        await self.sky_orchestrator.start(loop=self._loop)
         tls_ctx = self.build_tls_context()
 
         if websockets is not None:
@@ -1267,6 +1359,7 @@ class JarvisPcDaemonServer:
         self._sky_wave3_started = False
         self._sky_wave5_started = False
         self._sky_wave6_started = False
+        await self.sky_orchestrator.stop()
         self.live_vision_streamer.stop_immediately()
         self.pc_live_voice.stop_to_idle(reason="daemon_stop")
         self.wasapi_duck.restore_immediately()
@@ -1708,16 +1801,25 @@ class JarvisPcDaemonServer:
 
     def _on_hotkey_tap_live_toggle(self) -> None:
         self.voice_arbitrator.claim_pc(reason="hotkey_ctrl_space_tap", explicit_user_action=True)
-        self.pc_live_voice.on_hotkey_tap_toggle()
+        next_state = self.pc_live_voice.on_hotkey_tap_toggle()
+        if next_state == "IDLE":
+            self.ptt_overlay.cancel_listening(reason="hotkey_tap_off")
+        else:
+            now = time.monotonic()
+            self.ptt_overlay.on_hotkey_down(now_monotonic=now)
+            self.ptt_overlay.on_hotkey_up(now_monotonic=now)
 
     def _on_hotkey_hold_ptt_active(self) -> None:
         self.voice_arbitrator.claim_pc(reason="hotkey_ctrl_space_hold", explicit_user_action=True)
+        self.ptt_overlay.on_hotkey_down()
         self.pc_live_voice.on_hotkey_hold_ptt_active()
 
     def _on_hotkey_hold_ptt_release(self, _hold_ms: float) -> None:
+        self.ptt_overlay.on_hotkey_up()
         self.pc_live_voice.on_hotkey_hold_ptt_release()
 
     def _on_wave6_emergency_stop(self) -> None:
+        self.ptt_overlay.cancel_listening(reason="ESC_DOUBLE_TAP")
         self.live_vision_streamer.stop_immediately()
         self.pc_live_voice.stop_to_idle(reason="ESC_DOUBLE_TAP")
         self.wasapi_duck.restore_immediately()
@@ -2419,6 +2521,18 @@ class JarvisPcDaemonServer:
                 code_name=str(getattr(res, "code_name", "") or ""),
                 status="ok" if res.ok else (res.error or "error"),
             )
+            if (
+                not res.ok
+                and str(getattr(res, "code_name", "") or cap_key).lower() in ("browser_search_web", "web_search")
+                and any(tok in str(res.error or "").upper() for tok in ("429", "RATE_LIMIT", "RESOURCE_EXHAUSTED"))
+            ):
+                self.pending_retry_queue.enqueue_if_allowed(
+                    kind="web_search",
+                    query=str(args.get("query") or ""),
+                    cooldown_delay_sec=float(args.get("retryDelaySec") or 15.0),
+                    loop=self._loop,
+                    callback=self._on_pending_retry_due,
+                )
             self.one_soul_state = self.continuity_engine.export_legacy_one_soul_dict()
             out = res.to_dict()
             out["type"] = "rpc_response"
@@ -2448,6 +2562,7 @@ class JarvisPcDaemonServer:
                 "skyWave45Heartbeat": self.get_wave45_heartbeat(),
                 "skyWave5Heartbeat": self.get_wave5_heartbeat(),
                 "skyWave6Heartbeat": self.get_wave6_heartbeat(),
+                "skyOrchestrator": self.sky_orchestrator.health_report(),
                 "skyCapabilities": list(SKY_CAPABILITIES_18),
                 "skyWave1": {
                     "uiaEngine": self.uia_engine.stats(),
@@ -2478,6 +2593,15 @@ class JarvisPcDaemonServer:
                 "modelResolver": self.model_resolver.stats(),
                 "continuity": self.continuity_engine.runtime_stats(),
                 "oneSoulCanonical": self.continuity_engine.export_canonical_one_soul_dict(),
+                "skyOrchestrator": self.sky_orchestrator.health_report(),
+            }
+
+        if method == "sky/modules_health":
+            return {
+                "type": "rpc_response",
+                "requestId": req_id,
+                "ok": True,
+                "skyOrchestrator": self.sky_orchestrator.health_report(),
             }
 
         if method == "sky/heartbeat":
@@ -2588,6 +2712,7 @@ class JarvisPcDaemonServer:
                 "skyWave45Heartbeat": self.get_wave45_heartbeat(),
                 "skyWave5Heartbeat": self.get_wave5_heartbeat(),
                 "skyWave6Heartbeat": self.get_wave6_heartbeat(),
+                "skyOrchestrator": self.sky_orchestrator.health_report(),
             }
 
         if method == "sky_zero_copy_transform":
@@ -3161,10 +3286,20 @@ class JarvisPcDaemonServer:
                 self.voice_arbitrator.claim_pc(reason="rpc_live_voice_start", explicit_user_action=True)
                 if self.pc_live_voice.state == "IDLE":
                     self.pc_live_voice.on_hotkey_tap_toggle()
+                    now = time.monotonic()
+                    self.ptt_overlay.on_hotkey_down(now_monotonic=now)
+                    self.ptt_overlay.on_hotkey_up(now_monotonic=now)
             elif action == "stop":
                 self.pc_live_voice.stop_to_idle(reason="rpc_stop")
+                self.ptt_overlay.cancel_listening(reason="rpc_stop")
             elif action == "toggle":
-                self.pc_live_voice.on_hotkey_tap_toggle()
+                next_state = self.pc_live_voice.on_hotkey_tap_toggle()
+                if next_state == "IDLE":
+                    self.ptt_overlay.cancel_listening(reason="rpc_toggle_off")
+                else:
+                    now = time.monotonic()
+                    self.ptt_overlay.on_hotkey_down(now_monotonic=now)
+                    self.ptt_overlay.on_hotkey_up(now_monotonic=now)
             elif action == "set_vision":
                 if bool(payload.get("live_vision_enabled", False)):
                     self.live_vision_streamer.activate_for_task()
@@ -3176,7 +3311,127 @@ class JarvisPcDaemonServer:
                 "ok": True,
                 "state": self.pc_live_voice.state,
                 "pcVoiceReady": self.pc_live_voice.is_ready(),
+                "pttOverlay": self.ptt_overlay.snapshot.to_dict(),
                 "skyWave6Heartbeat": self.get_wave6_heartbeat(),
+            }
+
+        if method == "sky/pending_retry":
+            action = str(payload.get("action") or "status").strip().lower()
+            if action == "enqueue":
+                kind = str(payload.get("kind") or "").strip().lower()
+                query = str(payload.get("query") or "").strip()
+                delay = float(payload.get("cooldownDelaySec") or 15.0)
+                ok_cb, entry, err = self.sky_orchestrator.call_module_sync(
+                    "pending_retry_queue",
+                    lambda: self.pending_retry_queue.enqueue_if_allowed(
+                        kind=kind,
+                        query=query,
+                        cooldown_delay_sec=delay,
+                        language=str(payload.get("language") or "hinglish"),
+                        target_model_id=str(payload.get("targetModelId") or ""),
+                        loop=self._loop,
+                        callback=self._on_pending_retry_due,
+                    ),
+                )
+                return {
+                    "type": "rpc_response",
+                    "requestId": req_id,
+                    "ok": bool(ok_cb and entry is not None),
+                    "entry": entry.to_dict() if entry is not None else None,
+                    "error": "" if (ok_cb and entry is not None) else (err if not ok_cb else "RETRY_KIND_OR_QUERY_REJECTED"),
+                    "pendingRetry": self.pending_retry_queue.stats(),
+                }
+            if action == "drain":
+                due = self.pending_retry_queue.drain_due_entries()
+                return {
+                    "type": "rpc_response",
+                    "requestId": req_id,
+                    "ok": True,
+                    "dueEntries": [e.to_dict() for e in due],
+                    "pendingRetry": self.pending_retry_queue.stats(),
+                }
+            if action == "clear":
+                self.pending_retry_queue.clear()
+                return {
+                    "type": "rpc_response",
+                    "requestId": req_id,
+                    "ok": True,
+                    "pendingRetry": self.pending_retry_queue.stats(),
+                }
+            return {
+                "type": "rpc_response",
+                "requestId": req_id,
+                "ok": True,
+                "entries": self.pending_retry_queue.list_entries(),
+                "pendingRetry": self.pending_retry_queue.stats(),
+            }
+
+        if method == "v6/ptt_control":
+            action = str(payload.get("action") or "status").strip().lower()
+            if action == "down":
+                ok_cb, snap, err = self.sky_orchestrator.call_module_sync("ptt_overlay", self.ptt_overlay.on_hotkey_down)
+            elif action == "up":
+                ok_cb, snap, err = self.sky_orchestrator.call_module_sync("ptt_overlay", self.ptt_overlay.on_hotkey_up)
+            elif action == "cancel":
+                ok_cb, snap, err = self.sky_orchestrator.call_module_sync(
+                    "ptt_overlay", self.ptt_overlay.cancel_listening, str(payload.get("reason") or "rpc_cancel")
+                )
+            elif action == "evaluate_visibility":
+                ok_cb, snap, err = await self.sky_orchestrator.call_module_async(
+                    "ptt_overlay", lambda: asyncio.to_thread(self.ptt_overlay.evaluate_visibility)
+                )
+            else:
+                ok_cb, snap, err = True, self.ptt_overlay.snapshot, "ok"
+            return {
+                "type": "rpc_response",
+                "requestId": req_id,
+                "ok": bool(ok_cb),
+                "pttOverlay": snap.to_dict() if snap is not None else self.ptt_overlay.snapshot.to_dict(),
+                "error": "" if ok_cb else err,
+            }
+
+        if method == "v6/audio_shield":
+            action = str(payload.get("action") or "status").strip().lower()
+            if action == "enable":
+                self.sky_orchestrator.call_module_sync("audio_shield", self.audio_shield.set_enabled, True)
+            elif action == "disable":
+                self.sky_orchestrator.call_module_sync("audio_shield", self.audio_shield.set_enabled, False)
+            elif action == "reset":
+                self.sky_orchestrator.call_module_sync("audio_shield", self.audio_shield.reset)
+            elif action == "analyze_frame":
+                pcm_b64 = str(payload.get("pcm16Base64") or "")
+                if not validate_payload_size(len(pcm_b64), 32 * 1024):
+                    return {
+                        "type": "rpc_response",
+                        "requestId": req_id,
+                        "ok": False,
+                        "error": "AUDIO_FRAME_TOO_LARGE",
+                    }
+                try:
+                    pcm_bytes = base64.b64decode(pcm_b64, validate=True)
+                except Exception:
+                    return {
+                        "type": "rpc_response",
+                        "requestId": req_id,
+                        "ok": False,
+                        "error": "INVALID_PCM_BASE64",
+                    }
+                ok_cb, dec, err = self.sky_orchestrator.call_module_sync(
+                    "audio_shield", self.audio_shield.analyze_frame, pcm_bytes
+                )
+                return {
+                    "type": "rpc_response",
+                    "requestId": req_id,
+                    "ok": bool(ok_cb and dec is not None),
+                    "decision": dec.to_dict() if dec is not None else None,
+                    "audioShield": self.audio_shield.stats(),
+                    "error": "" if ok_cb else err,
+                }
+            return {
+                "type": "rpc_response",
+                "requestId": req_id,
+                "ok": True,
+                "audioShield": self.audio_shield.stats(),
             }
 
         if method == "sky_voice_endpoint_handoff":
@@ -3224,13 +3479,47 @@ class JarvisPcDaemonServer:
             return await self._handle_rpc_request(req_id, payload)
 
         if method == "v6/clipboard_sync":
+            direction = str(payload.get("direction") or "inbound").strip().lower()
+            if direction == "outbound":
+                ok_cb, outcome, err = await self.sky_orchestrator.call_module_async(
+                    "smart_clipboard",
+                    lambda: asyncio.to_thread(
+                        self.smart_clipboard.filter_outbound_with_reader,
+                        self.exec_ctx.read_clipboard_os,
+                        source="pc",
+                    ),
+                )
+                return {
+                    "type": "rpc_response",
+                    "requestId": req_id,
+                    "ok": bool(ok_cb and outcome is not None and outcome.allowed),
+                    "clipboard": outcome.to_wire_dict() if outcome is not None else {"allowed": False, "reason": err, "text": ""},
+                }
             raw_text = str(payload.get("text") or "")
-            outcome = self.smart_clipboard.accept_inbound(raw_text, source="android")
+            ok_cb, outcome, err = self.sky_orchestrator.call_module_sync(
+                "smart_clipboard", self.smart_clipboard.accept_inbound, raw_text, source="android"
+            )
             return {
                 "type": "rpc_response",
                 "requestId": req_id,
-                "ok": outcome.allowed,
-                "clipboard": outcome.to_wire_dict(),
+                "ok": bool(ok_cb and outcome is not None and outcome.allowed),
+                "clipboard": outcome.to_wire_dict() if outcome is not None else {"allowed": False, "reason": err, "text": ""},
+            }
+
+        if method == "v6/clipboard_outbound":
+            ok_cb, outcome, err = await self.sky_orchestrator.call_module_async(
+                "smart_clipboard",
+                lambda: asyncio.to_thread(
+                    self.smart_clipboard.filter_outbound_with_reader,
+                    self.exec_ctx.read_clipboard_os,
+                    source="pc",
+                ),
+            )
+            return {
+                "type": "rpc_response",
+                "requestId": req_id,
+                "ok": bool(ok_cb and outcome is not None and outcome.allowed),
+                "clipboard": outcome.to_wire_dict() if outcome is not None else {"allowed": False, "reason": err, "text": ""},
             }
 
         if method == "v6/health_mitigate":
