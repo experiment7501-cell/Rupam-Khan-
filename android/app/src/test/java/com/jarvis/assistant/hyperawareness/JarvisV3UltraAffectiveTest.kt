@@ -612,7 +612,7 @@ class JarvisV3UltraAffectiveTest {
         )
         assertTrue(prompt.contains("[REAL_HUMAN_SOUL"))
         assertTrue(prompt.contains("ANTI-YES-MAN"))
-        assertTrue(prompt.contains("Affective Dialog"))
+        assertTrue(prompt.contains("ZERO ROBOTIC CLICHÉS"))
         assertTrue(prompt.contains("Sir"))
         assertFalse("Clean-slate prompt must NEVER hardcode personal name Rupam", prompt.contains("Rupam"))
     }

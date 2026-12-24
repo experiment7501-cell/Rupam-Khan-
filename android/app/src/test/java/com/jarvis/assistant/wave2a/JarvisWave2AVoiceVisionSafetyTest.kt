@@ -128,7 +128,7 @@ class JarvisWave2AVoiceVisionSafetyTest {
                 isWingmanActive = false,
                 register = AssistantLanguage.BENGLISH
             )
-            assertEquals("Haan bolo?", opener)
+            assertEquals("Hyan bolun?", opener)
 
             // Second call is suppressed by single-shot guard
             assertNull(client.consumeGapAwareOpenerIfEligible(nowMs = 160_000L, isResumedSession = false))

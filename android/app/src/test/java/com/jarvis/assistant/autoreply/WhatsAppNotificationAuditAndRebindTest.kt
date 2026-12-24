@@ -493,6 +493,8 @@ class WhatsAppNotificationAuditAndRebindTest {
         )
         service.onNotificationPosted(wrapSbn(pkg = "com.whatsapp", id = 106, tag = "meera", notification = pausedNotif, postTime = baseTs + 5_000L))
 
+        JarvisNotificationListenerService.drainPendingNotificationWorkForTest()
+
         val skippedPage = db.getAutoReplyHistoryPage(
             limit = 50,
             offset = 0,

@@ -169,9 +169,9 @@ class JarvisV7BargeInAndProactiveMicTest {
             assertFalse(eval.action == AdaptiveBargeInAction.TRIGGER_BARGE_IN)
         }
 
-        // 2. Quiet soft tonal speech rising cleanly above adaptive floor + echo residual sustains >= 20ms -> TRIGGER_BARGE_IN
+        // 2. Quiet soft tonal speech rising cleanly above adaptive floor + echo residual sustains >= 200ms -> TRIGGER_BARGE_IN
         var triggered = false
-        for (idx in 0 until 8) {
+        for (idx in 0 until 12) {
             val eval = detector.onCaptureFrame(
                 rms = 0.16f,
                 spectralFlatness = 0.25f,
@@ -183,7 +183,7 @@ class JarvisV7BargeInAndProactiveMicTest {
             )
             if (eval.action == AdaptiveBargeInAction.TRIGGER_BARGE_IN) {
                 triggered = true
-                assertTrue(eval.latencySinceOnsetMs >= 20L)
+                assertTrue(eval.latencySinceOnsetMs >= 180L)
             }
         }
         assertTrue(triggered)
@@ -229,9 +229,9 @@ class JarvisV7BargeInAndProactiveMicTest {
         assertTrue(LiveCaptionSanitizer.appendCleanAssistantChunk(sb, "now."))
         assertEquals("Sure, checking now.", sb.toString())
 
-        // VAD tuning stays natural without excessive chop or runaway latency (Wave 6: 150ms / 380ms)
-        assertEquals(150, GeminiLiveClient.DEFAULT_PREFIX_PADDING_MS)
-        assertEquals(380, GeminiLiveClient.DEFAULT_SILENCE_DURATION_MS)
+        // Wave 5A conservative mobile-safe Server VAD tuning (300ms prefix / 850ms silence)
+        assertEquals(300, GeminiLiveClient.DEFAULT_PREFIX_PADDING_MS)
+        assertEquals(850, GeminiLiveClient.DEFAULT_SILENCE_DURATION_MS)
     }
 
     @Test

@@ -481,51 +481,30 @@ class JarvisPostWaveDHotfixTest {
     fun bargeInThreshold_separatesHeadsetAndLoudspeaker() {
         val headsetMs = AdaptiveBargeInDetector.minSustainedSpeechMsForRoute(isHeadsetConnected = true)
         val speakerMs = AdaptiveBargeInDetector.minSustainedSpeechMsForRoute(isHeadsetConnected = false)
-        assertTrue("Expected headset barge-in < 30ms, got $headsetMs", headsetMs < 30L)
-        assertTrue("Expected loudspeaker barge-in in 55..75ms, got $speakerMs", speakerMs in 55L..75L)
+        assertTrue("Expected headset barge-in in 180..220ms, got $headsetMs", headsetMs in 180L..220L)
+        assertTrue("Expected loudspeaker barge-in in 180..220ms, got $speakerMs", speakerMs in 180L..220L)
+        assertTrue("Expected loudspeaker threshold >= headset threshold", speakerMs >= headsetMs)
 
         val detector = AdaptiveBargeInDetector()
-        // 40ms transient on loudspeaker must NOT trigger self-cutoff
-        val eval20 = detector.onCaptureFrame(
-            rms = 0.45f,
-            spectralFlatness = 0.25f,
-            frameDurationMs = 20L,
-            aiSpeaking = true,
-            isHeadsetConnected = false,
-            inPostSpeechEchoLockout = false,
-            nowMs = 1000L
-        )
-        val eval40 = detector.onCaptureFrame(
-            rms = 0.45f,
-            spectralFlatness = 0.25f,
-            frameDurationMs = 20L,
-            aiSpeaking = true,
-            isHeadsetConnected = false,
-            inPostSpeechEchoLockout = false,
-            nowMs = 1020L
-        )
-        val eval60 = detector.onCaptureFrame(
-            rms = 0.45f,
-            spectralFlatness = 0.25f,
-            frameDurationMs = 20L,
-            aiSpeaking = true,
-            isHeadsetConnected = false,
-            inPostSpeechEchoLockout = false,
-            nowMs = 1040L
-        )
-        val eval80 = detector.onCaptureFrame(
-            rms = 0.45f,
-            spectralFlatness = 0.25f,
-            frameDurationMs = 20L,
-            aiSpeaking = true,
-            isHeadsetConnected = false,
-            inPostSpeechEchoLockout = false,
-            nowMs = 1060L
-        )
-        assertEquals(AdaptiveBargeInAction.CONTINUE_MONITORING, eval20.action)
-        assertEquals(AdaptiveBargeInAction.CONTINUE_MONITORING, eval40.action)
-        assertEquals(AdaptiveBargeInAction.CONTINUE_MONITORING, eval60.action)
-        assertEquals(AdaptiveBargeInAction.TRIGGER_BARGE_IN, eval80.action)
+        // Short transients (<200ms) on loudspeaker must NOT trigger self-cutoff
+        var triggered = false
+        for (i in 0 until 10) {
+            val eval = detector.onCaptureFrame(
+                rms = 0.45f,
+                spectralFlatness = 0.25f,
+                frameDurationMs = 20L,
+                aiSpeaking = true,
+                isHeadsetConnected = false,
+                inPostSpeechEchoLockout = false,
+                nowMs = 1000L + i * 20L
+            )
+            if (i < 9) {
+                assertEquals(AdaptiveBargeInAction.CONTINUE_MONITORING, eval.action)
+            } else if (eval.action == AdaptiveBargeInAction.TRIGGER_BARGE_IN) {
+                triggered = true
+            }
+        }
+        assertTrue("Expected sustained 200ms loudspeaker speech to trigger barge-in", triggered)
     }
 
     @Test

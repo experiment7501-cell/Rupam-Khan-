@@ -275,9 +275,11 @@ class JarvisNotificationListenerService : NotificationListenerService() {
 
         val now = System.currentTimeMillis()
         // NON-BLOCKING BINDER HANDOFF: Never run DB, ContextEngine, or MessagingStyle parsing on Binder thread.
-        scope.launch {
+        val job = scope.launch {
             handleNotificationPostedOffBinder(notificationSbn, pkg, notification, sbnKey, now)
         }
+        pendingNotificationJobs.add(job)
+        job.invokeOnCompletion { pendingNotificationJobs.remove(job) }
     }
 
     private suspend fun handleNotificationPostedOffBinder(
@@ -1981,6 +1983,23 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         const val POST_REPLY_COOLDOWN_MS: Long = 5_000L   // 5 seconds per sbn.key
         const val AWAY_INTRO_COOLDOWN_MS: Long = 20L * 60_000L // 20 minutes per sender away-intro window
         const val CONVERSATION_LOCK_TIMEOUT_MS: Long = 30_000L
+
+        private val pendingNotificationJobs = java.util.concurrent.ConcurrentHashMap.newKeySet<Job>()
+
+        @JvmStatic
+        @androidx.annotation.VisibleForTesting
+        fun drainPendingNotificationWorkForTest(timeoutMs: Long = 5_000L) {
+            val deadline = System.currentTimeMillis() + timeoutMs.coerceAtLeast(100L)
+            while (System.currentTimeMillis() < deadline) {
+                val active = pendingNotificationJobs.toList().filter { it.isActive }
+                if (active.isEmpty()) return
+                kotlinx.coroutines.runBlocking {
+                    kotlinx.coroutines.withTimeoutOrNull(500L) {
+                        active.forEach { it.join() }
+                    }
+                }
+            }
+        }
 
         private val SMS_SHORTCODE_SENDER_REGEX = Regex("^[A-Za-z]{2}-[A-Za-z0-9]{2,12}(?:-[A-Za-z])?$")
         private val NO_REPLY_SENDER_REGEX = Regex("(?:no[\\s._-]*reply|do[\\s._-]*not[\\s._-]*reply)", RegexOption.IGNORE_CASE)
