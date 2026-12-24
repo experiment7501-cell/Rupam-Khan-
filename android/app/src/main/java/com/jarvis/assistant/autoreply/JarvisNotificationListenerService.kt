@@ -269,8 +269,9 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         val notification = notificationSbn.notification ?: return
         val sbnKey = notificationSbn.key ?: return
 
-        // FAST BINDER-THREAD PRE-FILTER: Unconditionally drop group summaries & ongoing/foreground alerts.
-        if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
+        // FAST BINDER-THREAD PRE-FILTER: Drop ongoing/foreground alerts and bare group summaries
+        // (FLAG_GROUP_SUMMARY without a valid RemoteInput reply action). Replyable grouped summaries
+        // pass into the off-Binder canonical convKey + monotonic timestamp + ref-counted Mutex dedup path.
         if (isOngoingOrProgressSystemNotification(notification)) return
 
         val now = System.currentTimeMillis()
@@ -1450,8 +1451,8 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             val key = sbn?.key ?: continue
             liveKeys.add(key)
             val n = sbn.notification ?: continue
-            // Unconditionally skip group summaries so WhatsApp/Gmail never double-index or contaminate buckets.
-            if ((n.flags and Notification.FLAG_GROUP_SUMMARY) != 0) continue
+            // Skip ongoing/foreground alerts and bare group summaries (no RemoteInput); replyable
+            // grouped summaries pass through Wave 5A canonical convKey + timestamp + Mutex dedup.
             if (isOngoingOrProgressSystemNotification(n)) continue
             indexSbnIntoRegistryIfEligible(sbn, cfg, now)
         }
@@ -1477,7 +1478,6 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         if (pkg == packageName || pkg == applicationContext.packageName) return
         // STRICT BUCKET ISOLATION: Only whitelisted messaging/communication apps may populate notification/message buckets.
         if (!cfg.whitelistedPackages.contains(pkg)) return
-        if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
         if (isOngoingOrProgressSystemNotification(notification)) return
         if (notification.category == Notification.CATEGORY_PROMO ||
             notification.category == Notification.CATEGORY_TRANSPORT ||
@@ -2403,9 +2403,13 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         @JvmStatic
         fun isOngoingOrProgressSystemNotification(notification: Notification): Boolean {
             val blockedAlwaysFlags = Notification.FLAG_ONGOING_EVENT or
-                Notification.FLAG_FOREGROUND_SERVICE or
-                Notification.FLAG_GROUP_SUMMARY
+                Notification.FLAG_FOREGROUND_SERVICE
             if ((notification.flags and blockedAlwaysFlags) != 0) {
+                return true
+            }
+            if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0 &&
+                !hasRemoteInputReplyAction(notification)
+            ) {
                 return true
             }
             val category = notification.category

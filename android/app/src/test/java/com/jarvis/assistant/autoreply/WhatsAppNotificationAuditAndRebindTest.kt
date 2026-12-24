@@ -426,6 +426,7 @@ class WhatsAppNotificationAuditAndRebindTest {
             withRemoteInput = true
         )
         service.onNotificationPosted(wrapSbn(pkg = "com.whatsapp", id = 101, tag = "rahul", notification = haanNotif, postTime = baseTs))
+        JarvisNotificationListenerService.drainPendingNotificationWorkForTest()
 
         // Case B: Missing RemoteInput on WhatsApp Business must log Skipped: Missing RemoteInput
         val noReplyNotif = buildWhatsAppMessagingStyleNotification(
@@ -436,6 +437,7 @@ class WhatsAppNotificationAuditAndRebindTest {
             withRemoteInput = false
         )
         service.onNotificationPosted(wrapSbn(pkg = "com.whatsapp.w4b", id = 102, tag = "priya", notification = noReplyNotif, postTime = baseTs + 1_000L))
+        JarvisNotificationListenerService.drainPendingNotificationWorkForTest()
 
         // Case C: Blocked contact must log Skipped: Blocked contact
         db.upsertContactRule("Spam Merchant", ContactAutoReplyRuleMode.BLOCK)
@@ -447,6 +449,7 @@ class WhatsAppNotificationAuditAndRebindTest {
             withRemoteInput = true
         )
         service.onNotificationPosted(wrapSbn(pkg = "com.whatsapp", id = 103, tag = "spam", notification = blockedNotif, postTime = baseTs + 2_000L))
+        JarvisNotificationListenerService.drainPendingNotificationWorkForTest()
 
         // Case D: Active-Chat Guard open on same chat must log Skipped: Active-Chat Guard
         val engine = JarvisContextEngine.getInstance(context)
@@ -469,6 +472,7 @@ class WhatsAppNotificationAuditAndRebindTest {
             withRemoteInput = true
         )
         service.onNotificationPosted(wrapSbn(pkg = "com.whatsapp", id = 104, tag = "karan", notification = activeChatNotif, postTime = baseTs + 3_000L))
+        JarvisNotificationListenerService.drainPendingNotificationWorkForTest()
         JarvisContextEngine.resetForTesting()
 
         // Case E: Status AVAILABLE must log Skipped: Status AVAILABLE
@@ -481,6 +485,7 @@ class WhatsAppNotificationAuditAndRebindTest {
             withRemoteInput = true
         )
         service.onNotificationPosted(wrapSbn(pkg = "com.whatsapp", id = 105, tag = "aditya", notification = availableNotif, postTime = baseTs + 4_000L))
+        JarvisNotificationListenerService.drainPendingNotificationWorkForTest()
 
         // Case F: Auto-Reply paused must log Skipped: Auto-Reply paused
         repo.updateAutoReplyControls(autoReplyEnabled = false)
