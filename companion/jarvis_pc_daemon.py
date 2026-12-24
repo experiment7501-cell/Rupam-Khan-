@@ -37,12 +37,31 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+_PC_DAEMON_DIR = str(Path(__file__).resolve().parent.parent / "pc_daemon")
+if _PC_DAEMON_DIR not in sys.path:
+    sys.path.insert(0, _PC_DAEMON_DIR)
+
+from bridge_security import (
+    AuthFailureRateLimiter,
+    DEFAULT_MAX_HTTP_PAYLOAD_BYTES,
+    atomic_write_bytes,
+    constant_time_token_equals,
+    drain_and_close_pipes_safe,
+    is_trusted_local_origin,
+    parse_content_length_header,
+    redact_secrets,
+    terminate_process_tree_safe,
+    validate_safe_path,
+    windows_no_window_flags,
+)
+
 DAEMON_VERSION = "5.5.0"
 DEFAULT_PORT = 7777
 E2EE_SCHEME_V1 = "aes-256-gcm-v1"
 E2EE_KDF_DOMAIN = "jarvis-v55-e2ee:"
 REPLAY_WINDOW_SEC = 60
 MAX_NONCE_CACHE = 4096
+_AUTH_RATE_LIMITER = AuthFailureRateLimiter(max_failures=8, window_sec=60.0, lockout_sec=60.0)
 
 # ── Lazy-Guarded Optional Dependencies (Zero ImportError on Fresh Windows) ───
 try:
@@ -314,6 +333,7 @@ def _run_safe_argv(argv: List[str], timeout_sec: float = 12.0, cwd: Optional[str
     if ABORT_EVENT.is_set():
         return False, "Aborted by V5.5 Emergency Kill-Switch"
     kwargs: Dict[str, Any] = {
+        "stdin": subprocess.DEVNULL,
         "stdout": subprocess.PIPE,
         "stderr": subprocess.PIPE,
         "text": True,
@@ -321,7 +341,7 @@ def _run_safe_argv(argv: List[str], timeout_sec: float = 12.0, cwd: Optional[str
         "cwd": cwd,
     }
     if os.name == "nt":
-        kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        kwargs["creationflags"] = windows_no_window_flags() | int(getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
     else:
         kwargs["start_new_session"] = True
 
@@ -336,6 +356,7 @@ def _run_safe_argv(argv: List[str], timeout_sec: float = 12.0, cwd: Optional[str
         return proc.returncode == 0, combined[:1200]
     except subprocess.TimeoutExpired:
         _terminate_process_tree(proc)
+        drain_and_close_pipes_safe(proc)
         return False, f"Command timed out after {timeout_sec}s"
     finally:
         with _PROC_LOCK:
@@ -343,27 +364,7 @@ def _run_safe_argv(argv: List[str], timeout_sec: float = 12.0, cwd: Optional[str
 
 
 def _terminate_process_tree(proc: subprocess.Popen) -> None:
-    try:
-        if proc.poll() is not None:
-            return
-        if os.name == "nt":
-            subprocess.run(
-                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                shell=False,
-                timeout=3,
-            )
-        else:
-            try:
-                os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
-                time.sleep(0.15)
-                if proc.poll() is None:
-                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-            except Exception:
-                proc.kill()
-    except Exception:
-        pass
+    terminate_process_tree_safe(proc, timeout_sec=3.0)
 
 
 def engage_emergency_kill() -> int:
@@ -383,12 +384,16 @@ def engage_emergency_kill() -> int:
 def _resolve_confined_path(raw_path: str) -> Optional[Path]:
     if not raw_path or "\x00" in raw_path:
         return None
-    expanded = Path(os.path.expanduser(raw_path.strip())).resolve()
+    expanded = os.path.expanduser(raw_path.strip())
     for root in _ALLOWED_ROOTS:
         try:
-            expanded.relative_to(root)
-            return expanded
-        except ValueError:
+            return validate_safe_path(
+                expanded,
+                allowed_root=root,
+                allow_absolute=True,
+                check_sensitive=True,
+            )
+        except PermissionError:
             continue
     return None
 
@@ -483,8 +488,7 @@ def execute_capability(code_name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         if target is None:
             return {"ok": False, "error": "Note path must be inside user home directory"}
         content = str(args.get("content") or args.get("text") or "")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8")
+        atomic_write_bytes(target, content.encode("utf-8"))
         return {"ok": True, "message": f"Saved file {target.name}"}
 
     if clean_code == "dev_git_status":
@@ -562,10 +566,22 @@ def _get_local_ips() -> List[str]:
 # ── HTTP/1.1 Keep-Alive Request Handler ──────────────────────────────────────
 class JarvisPcDaemonHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    timeout = 15.0
 
     def log_message(self, fmt: str, *args: Any) -> None:
-        sys.stdout.write(f"[JARVIS-V5.5] {self.address_string()} - {fmt % args}\n")
+        safe_msg = redact_secrets(fmt % args)
+        sys.stdout.write(f"[JARVIS-V5.5] {self.address_string()} - {safe_msg}\n")
         sys.stdout.flush()
+
+    def _client_ip(self) -> str:
+        try:
+            return str(self.client_address[0]) if self.client_address else "unknown"
+        except Exception:
+            return "unknown"
+
+    def _check_origin(self) -> bool:
+        origin = self.headers.get("Origin") if "Origin" in self.headers else None
+        return is_trusted_local_origin(origin)
 
     def _send_signed_json(self, status_code: int, payload: Dict[str, Any], use_e2ee: bool = False) -> None:
         plain = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
@@ -590,25 +606,36 @@ class JarvisPcDaemonHandler(BaseHTTPRequestHandler):
         self.wfile.write(wire_bytes)
 
     def _authenticate_request(self, raw_body: str, require_hmac: bool = True) -> Tuple[bool, int, str]:
+        client_ip = self._client_ip()
+        if _AUTH_RATE_LIMITER.is_locked(client_ip):
+            return False, 429, "Too many failed authentication attempts"
         if not _SHARED_SECRET:
             return True, 200, ""
         token = (self.headers.get("X-Bridge-Token") or "").strip()
-        if not hmac.compare_digest(token, _SHARED_SECRET):
-            return False, 401, "Unauthorized: invalid X-Bridge-Token"
+        if not constant_time_token_equals(token, _SHARED_SECRET):
+            locked = _AUTH_RATE_LIMITER.record_failure(client_ip)
+            return (False, 429, "Too many failed authentication attempts") if locked else (False, 401, "Unauthorized: invalid X-Bridge-Token")
         if not require_hmac:
+            _AUTH_RATE_LIMITER.record_success(client_ip)
             return True, 200, ""
         ts = (self.headers.get("X-Jarvis-Timestamp") or "").strip()
         nonce = (self.headers.get("X-Jarvis-Nonce") or "").strip()
         sig = (self.headers.get("X-Jarvis-Signature") or "").strip().lower()
         ok_nonce, nonce_err = verify_and_record_nonce(ts, nonce)
         if not ok_nonce:
-            return False, 401, f"Unauthorized: {nonce_err}"
+            locked = _AUTH_RATE_LIMITER.record_failure(client_ip)
+            return (False, 429, "Too many failed authentication attempts") if locked else (False, 401, f"Unauthorized: {nonce_err}")
         expected = compute_hmac(_SHARED_SECRET, ts, nonce, raw_body)
         if not hmac.compare_digest(sig, expected):
-            return False, 401, "Unauthorized: invalid HMAC-SHA256 signature"
+            locked = _AUTH_RATE_LIMITER.record_failure(client_ip)
+            return (False, 429, "Too many failed authentication attempts") if locked else (False, 401, "Unauthorized: invalid HMAC-SHA256 signature")
+        _AUTH_RATE_LIMITER.record_success(client_ip)
         return True, 200, ""
 
     def do_GET(self) -> None:
+        if not self._check_origin():
+            self._send_signed_json(403, {"ok": False, "error": "Untrusted Origin"})
+            return
         if self.path.rstrip("/") == "/health":
             ok, code, err = self._authenticate_request("", require_hmac=False)
             if not ok:
@@ -649,9 +676,15 @@ class JarvisPcDaemonHandler(BaseHTTPRequestHandler):
         self._send_signed_json(404, {"ok": False, "error": "Not found"})
 
     def do_POST(self) -> None:
-        length = int(self.headers.get("Content-Length") or "0")
-        if length > 4 * 1024 * 1024:
-            self._send_signed_json(413, {"ok": False, "error": "Payload too large"})
+        if not self._check_origin():
+            self._send_signed_json(403, {"ok": False, "error": "Untrusted Origin"})
+            return
+        length, len_err, len_code = parse_content_length_header(
+            self.headers.get("Content-Length"),
+            max_bytes=min(4 * 1024 * 1024, DEFAULT_MAX_HTTP_PAYLOAD_BYTES),
+        )
+        if len_err is not None or length is None:
+            self._send_signed_json(len_code, {"ok": False, "error": len_err or "Payload too large"})
             return
         raw_body = self.rfile.read(length).decode("utf-8", errors="replace") if length > 0 else ""
 
@@ -663,13 +696,16 @@ class JarvisPcDaemonHandler(BaseHTTPRequestHandler):
         client_used_e2ee = (self.headers.get("X-Jarvis-E2EE") or "").strip().lower() == E2EE_SCHEME_V1
         plain_str, dec_err = decrypt_e2ee_payload(raw_body, _SHARED_SECRET) if raw_body else ("{}", None)
         if dec_err or plain_str is None:
-            self._send_signed_json(400, {"ok": False, "error": dec_err or "Invalid payload"})
+            self._send_signed_json(400, {"ok": False, "error": redact_secrets(dec_err or "Invalid payload")})
             return
 
         try:
             body_obj = json.loads(plain_str)
         except Exception:
             self._send_signed_json(400, {"ok": False, "error": "Malformed JSON body"})
+            return
+        if not isinstance(body_obj, dict):
+            self._send_signed_json(400, {"ok": False, "error": "JSON body must be an object"})
             return
 
         route = self.path.rstrip("/")

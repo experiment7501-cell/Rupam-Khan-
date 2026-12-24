@@ -212,42 +212,26 @@ def _now_ms() -> int:
 
 def _atomic_write_json(path: Path, payload: Any, retries: int = 5) -> bool:
     """
-    Windows-safe atomic JSON write using `tempfile.mkstemp` + `os.replace` with
-    short retry backoff on transient `WinError 32` sharing violations.
+    Windows-safe atomic JSON write backed by `bridge_security.atomic_write_json`
+    (`mkstemp` + `flush` + `os.fsync` + close + bounded `PermissionError` retry).
     """
-    path.parent.mkdir(parents=True, exist_ok=True)
-    serialized = json.dumps(payload, indent=2, ensure_ascii=False)
-    for attempt in range(max(1, int(retries))):
-        tmp_path: Optional[str] = None
-        try:
-            fd, tmp_path = tempfile.mkstemp(
-                prefix=f"{path.stem}_",
-                suffix=".tmp",
-                dir=str(path.parent),
-            )
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write(serialized)
-            os.replace(tmp_path, str(path))
-            return True
-        except PermissionError as exc:
-            if tmp_path and os.path.exists(tmp_path):
-                try:
-                    os.unlink(tmp_path)
-                except OSError:
-                    pass
-            if attempt + 1 >= retries:
-                LOGGER.warning("Atomic write failed after %d retries (%s): %s", retries, path, exc)
-                return False
-            time.sleep(0.01 * (attempt + 1))
-        except Exception as exc:
-            if tmp_path and os.path.exists(tmp_path):
-                try:
-                    os.unlink(tmp_path)
-                except OSError:
-                    pass
-            LOGGER.warning("Atomic write failed (%s): %s", path, exc)
-            return False
-    return False
+    from bridge_security import atomic_write_json
+
+    try:
+        atomic_write_json(
+            path,
+            payload,
+            indent=2,
+            ensure_ascii=False,
+            max_retries=max(1, int(retries)),
+            retry_delay_sec=0.01,
+            sleep_fn=time.sleep,
+            replace_fn=os.replace,
+        )
+        return True
+    except Exception as exc:
+        LOGGER.warning("Atomic write failed (%s): %s", path, exc)
+        return False
 
 
 def _clamp_float(val: Any, lo: float, hi: float, default: float) -> float:
