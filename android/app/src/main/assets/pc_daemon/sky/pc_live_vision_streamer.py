@@ -23,6 +23,7 @@ Guarantees:
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 import hashlib
 import io
 import logging
@@ -30,10 +31,16 @@ import sys
 import threading
 import time
 from contextlib import contextmanager
-from typing import Any, Callable, Dict, Iterator, Optional, Tuple
+from typing import Any, Callable, Deque, Dict, Iterator, Optional, Tuple
+
+try:
+    from ..bridge_security import attach_secret_redaction_filter, redact_secrets
+except ImportError:  # pragma: no cover - direct cwd=pc_daemon launch
+    from bridge_security import attach_secret_redaction_filter, redact_secrets
 
 
 LOGGER = logging.getLogger("jarvis.pc_daemon.sky.live_vision")
+attach_secret_redaction_filter(LOGGER)
 
 MAX_FRAME_WIDTH = 768
 MAX_FRAME_LONG_EDGE = 768
@@ -43,6 +50,7 @@ AUTO_PAUSE_CHAT_SEC = 15.0
 ADAPTIVE_DIFF_THRESHOLD = 0.025
 ACTIVE_BURST_FPS = 2.0
 STATIC_ACTIVE_FPS = 1.0
+MAX_VISION_EVENTS = 32
 
 
 def map_frame_coord_to_display(
@@ -109,7 +117,7 @@ def detect_locked_or_uac_desktop() -> Tuple[bool, str]:
             user32.CloseDesktop(hdesk)
         return False, ""
     except Exception as exc:
-        LOGGER.debug("Secure desktop probe failed: %s", exc)
+        LOGGER.debug("Secure desktop probe failed: %s", redact_secrets(exc))
         return False, ""
 
 
@@ -159,7 +167,7 @@ class LazyMssDesktopCaptureBackend:
             frame_hash = hashlib.sha256(data).hexdigest()[:16]
             return data, frame_hash
         except Exception as exc:
-            LOGGER.debug("Live vision capture skipped: %s", exc)
+            LOGGER.debug("Live vision capture skipped: %s", redact_secrets(exc))
             return None
 
 
@@ -199,6 +207,9 @@ class PcLiveVisionStreamer:
         self._last_sent_mono: float = -999.0
         self._task: Optional[asyncio.Task[None]] = None
         self._stop_flag: bool = False
+        self._stop_event: threading.Event = threading.Event()
+        self._running: bool = False
+        self._events: Deque[str] = deque(maxlen=MAX_VISION_EVENTS)
 
         self._automation_lease_id: int = 0
         self._automation_lease_reason: str = ""
@@ -209,6 +220,36 @@ class PcLiveVisionStreamer:
         self._privacy_blanks: int = 0
         self._backpressure_drops: int = 0
         self._current_fps: float = 0.0
+
+    def bind_stop_event(self, stop_event: threading.Event) -> None:
+        with self._lock:
+            self._stop_event = stop_event
+
+    def start(self, loop: Optional[asyncio.AbstractEventLoop] = None) -> None:
+        """Idempotent lifecycle start launching the background frame supervisor loop."""
+        with self._lock:
+            self._running = True
+        self.start_loop(loop=loop)
+
+    async def stop(self, timeout_sec: float = 1.5) -> None:
+        """Idempotent async shutdown signalling stop_event and awaiting loop task teardown."""
+        with self._lock:
+            self._running = False
+            self._stop_flag = True
+            self._enabled = False
+            self._task_active_until = 0.0
+            self._current_fps = 0.0
+            self._automation_lease_id = 0
+            self._automation_lease_reason = ""
+            self._last_frame_bytes = None
+            t = self._task
+            self._task = None
+        if t is not None and not t.done():
+            t.cancel()
+            try:
+                await asyncio.wait_for(asyncio.gather(t, return_exceptions=True), timeout=max(0.2, float(timeout_sec)))
+            except asyncio.TimeoutError:
+                LOGGER.warning("Timed out stopping live vision streamer loop.")
 
     def set_send_frame_callback(self, cb: Optional[Callable[[bytes, str], Any]]) -> None:
         with self._lock:
@@ -276,6 +317,7 @@ class PcLiveVisionStreamer:
             self._current_fps = self.active_fps
             if force_first_frame or not was_enabled:
                 self._force_first_frame = True
+            self._events.append("activated")
 
     def request_keyframe(self) -> None:
         """Forces 1 immediate cropped keyframe on the next tick (zero static blindness)."""
@@ -288,6 +330,8 @@ class PcLiveVisionStreamer:
             self._force_first_frame = False
             self._task_active_until = 0.0
             self._current_fps = 0.0
+            self._last_frame_bytes = None
+            self._events.append("paused")
 
     def stop_immediately(self) -> None:
         """0ms hard stop on `Esc x 2`, voice stop, or tunnel disconnect."""
@@ -298,6 +342,8 @@ class PcLiveVisionStreamer:
             self._current_fps = 0.0
             self._automation_lease_id = 0
             self._automation_lease_reason = ""
+            self._last_frame_bytes = None
+            self._events.append("stopped")
             t = self._task
             self._task = None
         if t is not None and not t.done():
@@ -309,14 +355,15 @@ class PcLiveVisionStreamer:
             if sec_blocked:
                 return True, str(sec_reason or "SECURE_DESKTOP_BLOCKED")
         except Exception as exc:
-            LOGGER.debug("Secure desktop check error: %s", exc)
+            LOGGER.debug("Secure desktop check error: %s", redact_secrets(exc))
         cb = self._privacy_check_fn
         if cb is None:
             return False, ""
         try:
             blocked, reason = cb()
             return bool(blocked), str(reason or "")
-        except Exception:
+        except Exception as exc:
+            LOGGER.warning("Privacy firewall check error (fail-closed): %s", redact_secrets(exc))
             # Fail-closed when privacy firewall raises unexpectedly
             return True, "PRIVACY_CHECK_ERROR"
 
@@ -336,24 +383,26 @@ class PcLiveVisionStreamer:
                 self._backpressure_drops += 1
                 return "backpressure_dropped"
             min_interval = 1.0 / max(0.2, self._current_fps or self.active_fps)
-            if (now - self._last_sent_mono) < min_interval:
+            if 0.0 <= (now - self._last_sent_mono) < min_interval:
                 return "throttled"
             self._in_flight = True
 
         try:
             # 0ms privacy + Win+L/UAC secure desktop check BEFORE capturing or encoding a single pixel
-            blocked, _ = self._check_privacy_blocked()
+            blocked, _ = await asyncio.to_thread(self._check_privacy_blocked)
             if blocked:
                 with self._lock:
                     self._privacy_blanks += 1
                     self._current_fps = 0.0
+                    self._events.append("privacy_blanked")
                 return "privacy_blanked"
 
             crop_rect: Optional[Tuple[int, int, int, int]] = None
             if self._active_window_rect_fn is not None:
                 try:
-                    crop_rect = self._active_window_rect_fn()
-                except Exception:
+                    crop_rect = await asyncio.to_thread(self._active_window_rect_fn)
+                except Exception as exc:
+                    LOGGER.debug("Active window rect probe failed: %s", redact_secrets(exc))
                     crop_rect = None
 
             def _do_capture() -> Optional[Tuple[bytes, str]]:
@@ -366,6 +415,9 @@ class PcLiveVisionStreamer:
                 return self.capture_backend.capture_jpeg(MAX_FRAME_WIDTH, JPEG_QUALITY)
 
             captured = await asyncio.to_thread(_do_capture)
+            with self._lock:
+                if self._stop_flag or self._stop_event.is_set() or not self._enabled:
+                    return "idle_zero_fps"
             if captured is None:
                 return "no_frame"
             jpeg_bytes, frame_hash = captured
@@ -397,6 +449,7 @@ class PcLiveVisionStreamer:
                     await res
             with self._lock:
                 self._frames_sent += 1
+                self._events.append("sent")
             return "sent"
         finally:
             with self._lock:
@@ -407,19 +460,40 @@ class PcLiveVisionStreamer:
             if self._task is not None and not self._task.done():
                 return
             self._stop_flag = False
-            target_loop = loop or asyncio.get_running_loop()
-            self._task = target_loop.create_task(self._run_loop())
+            try:
+                target_loop = loop or asyncio.get_running_loop()
+            except RuntimeError:
+                return
+            if target_loop.is_closed():
+                return
+            task = target_loop.create_task(self._run_loop())
+            self._task = task
+
+            def _on_done(done_task: asyncio.Task[None]) -> None:
+                with self._lock:
+                    if self._task is done_task:
+                        self._task = None
+                if done_task.cancelled():
+                    return
+                try:
+                    exc = done_task.exception()
+                except asyncio.CancelledError:
+                    return
+                if exc is not None:
+                    LOGGER.warning("Live vision streamer loop failed: %s", redact_secrets(exc))
+
+            task.add_done_callback(_on_done)
 
     async def _run_loop(self) -> None:
         try:
             while True:
                 with self._lock:
-                    if self._stop_flag:
+                    if self._stop_flag or self._stop_event.is_set():
                         break
                 await self.tick_once()
                 await asyncio.sleep(0.25)
         except asyncio.CancelledError:
-            pass
+            raise
         finally:
             with self._lock:
                 self._current_fps = 0.0
@@ -434,5 +508,7 @@ class PcLiveVisionStreamer:
                 "pc_live_vision_backpressure_drops": int(self._backpressure_drops),
                 "pc_live_vision_last_diff_ratio": float(self._last_diff_ratio),
                 "pc_live_vision_active_lease_id": int(self._automation_lease_id),
+                "running": self._running,
+                "historyCount": len(self._events),
             }
 

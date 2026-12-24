@@ -13,12 +13,27 @@ while strictly blocking sensitive secrets BEFORE any byte leaves the machine:
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass
 import hashlib
+import logging
 import math
 import re
+import threading
 import time
-from typing import Dict, Optional, Tuple
+from typing import Callable, Deque, Dict, Optional, Tuple
+
+try:
+    from bridge_security import attach_secret_redaction_filter, redact_secrets
+except ImportError:  # pragma: no cover - imported as package pc_daemon.smart_clipboard
+    from .bridge_security import attach_secret_redaction_filter, redact_secrets
+
+
+LOGGER = logging.getLogger("jarvis.pc_daemon.smart_clipboard")
+attach_secret_redaction_filter(LOGGER)
+
+MAX_SCAN_CHARS = 65536
+MAX_CLIPBOARD_HISTORY = 32
 
 
 OTP_RE = re.compile(
@@ -78,9 +93,12 @@ def shannon_entropy(text: str) -> float:
 def classify_secret_clipboard(text: str) -> Tuple[bool, str]:
     """
     Returns `(is_blocked, reason)`. Any sensitive payload returns `(True, reason)` with zero leak.
+    Rejects oversized payloads before running regexes to prevent ReDoS/CPU spikes.
     """
     if not text or not text.strip():
         return (True, "empty_clipboard")
+    if len(text) > MAX_SCAN_CHARS:
+        return (True, "payload_too_large")
     clean = text.strip()
 
     if API_KEY_OR_SECRET_RE.search(clean):
@@ -136,36 +154,91 @@ class ClipboardSyncOutcome:
 
 
 class SmartClipboardGuard:
-    """Deduplicating bidirectional E2EE clipboard filter that never transmits secrets."""
+    """Thread-safe deduplicating bidirectional E2EE clipboard filter that never transmits secrets."""
 
     def __init__(self, max_chars: int = 8192) -> None:
-        self.max_chars = max(256, int(max_chars))
+        self._lock = threading.RLock()
+        self.max_chars = max(256, min(MAX_SCAN_CHARS, int(max_chars)))
         self._last_hash: str = ""
         self._blocked_count: int = 0
         self._synced_count: int = 0
+        self._running: bool = False
+        self._stop_event: threading.Event = threading.Event()
+        self._history: Deque[Dict[str, object]] = deque(maxlen=MAX_CLIPBOARD_HISTORY)
+
+    def bind_stop_event(self, stop_event: threading.Event) -> None:
+        with self._lock:
+            self._stop_event = stop_event
+
+    def start(self) -> None:
+        """Idempotent lifecycle start."""
+        with self._lock:
+            self._running = True
+
+    def stop(self) -> None:
+        """Idempotent lifecycle stop clearing last hash without retaining clipboard text."""
+        with self._lock:
+            self._running = False
+            self._last_hash = ""
+
+    def _record_meta_locked(self, outcome: ClipboardSyncOutcome) -> None:
+        # Store strictly metadata — NEVER raw clipboard text!
+        self._history.append(
+            {
+                "allowed": outcome.allowed,
+                "reason": outcome.reason,
+                "contentHash": outcome.content_hash,
+                "source": outcome.source,
+                "timestampMs": outcome.timestamp_ms,
+            }
+        )
 
     def prepare_outbound(self, raw_text: str, source: str = "pc") -> ClipboardSyncOutcome:
         now_ms = int(time.time() * 1000)
         blocked, reason = classify_secret_clipboard(raw_text)
-        if blocked:
-            self._blocked_count += 1
-            return ClipboardSyncOutcome(False, reason, "", "", now_ms, source)
+        with self._lock:
+            if blocked:
+                self._blocked_count += 1
+                out = ClipboardSyncOutcome(False, reason, "", "", now_ms, source)
+                self._record_meta_locked(out)
+                return out
 
-        clipped = raw_text[: self.max_chars]
-        digest = hashlib.sha256(clipped.encode("utf-8")).hexdigest()[:16]
-        if digest == self._last_hash:
-            return ClipboardSyncOutcome(False, "duplicate_unchanged", digest, "", now_ms, source)
+            clipped = raw_text[: self.max_chars]
+            digest = hashlib.sha256(clipped.encode("utf-8")).hexdigest()[:16]
+            if digest == self._last_hash:
+                out = ClipboardSyncOutcome(False, "duplicate_unchanged", digest, "", now_ms, source)
+                self._record_meta_locked(out)
+                return out
 
-        self._last_hash = digest
-        self._synced_count += 1
-        return ClipboardSyncOutcome(True, "clean", digest, clipped, now_ms, source)
+            self._last_hash = digest
+            self._synced_count += 1
+            out = ClipboardSyncOutcome(True, "clean", digest, clipped, now_ms, source)
+            self._record_meta_locked(out)
+            return out
 
     def accept_inbound(self, raw_text: str, source: str = "android") -> ClipboardSyncOutcome:
         """Applies identical secret hard-blocker on inbound payloads from Android."""
         return self.prepare_outbound(raw_text, source=source)
 
-    def stats(self) -> Dict[str, int]:
-        return {
-            "syncedCount": self._synced_count,
-            "blockedCount": self._blocked_count,
-        }
+    def filter_outbound_with_reader(
+        self,
+        reader_fn: Callable[[], str],
+        *,
+        source: str = "pc",
+    ) -> ClipboardSyncOutcome:
+        """Reads clipboard text via `reader_fn` and runs the secret hard-blocker safely."""
+        try:
+            raw = str(reader_fn() or "")
+        except Exception as exc:
+            LOGGER.debug("Outbound clipboard read skipped: %s", redact_secrets(exc))
+            return ClipboardSyncOutcome(False, "read_error", "", "", int(time.time() * 1000), source)
+        return self.prepare_outbound(raw, source=source)
+
+    def stats(self) -> Dict[str, object]:
+        with self._lock:
+            return {
+                "syncedCount": self._synced_count,
+                "blockedCount": self._blocked_count,
+                "running": self._running,
+                "historyCount": len(self._history),
+            }
