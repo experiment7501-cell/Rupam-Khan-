@@ -248,6 +248,36 @@ def is_follow_up_dismiss_phrase(text: str) -> bool:
     return any(norm == p or f" {p} " in f" {norm} " for p in _DISMISS_PHRASES)
 
 
+DEFAULT_VAD_PREFIX_PADDING_MS = 300
+DEFAULT_VAD_SILENCE_DURATION_MS = 850
+RESUMPTION_HANDLE_MAX_AGE_SEC = 55.0 * 60.0  # Expire detached handles before 1h server eviction
+
+
+_GEMINI_VERSION_RE = re.compile(r"^gemini-(\d+)(?:\.(\d+))?(-[a-z0-9._-]+)?$")
+
+
+def _parse_gemini_version(model_id: str) -> Tuple[int, int, str]:
+    clean = str(model_id or "").removeprefix("models/").strip().lower()
+    m = _GEMINI_VERSION_RE.match(clean)
+    if not m:
+        return (0, 0, "")
+    major = int(m.group(1))
+    minor = int(m.group(2) or 0)
+    suffix = m.group(3) or ""
+    return (major, minor, suffix)
+
+
+def is_affective_dialog_supported_model(model_id: str) -> bool:
+    """enableAffectiveDialog is supported ONLY on 2.5 flash Live models (sending even false causes 1007 on others)."""
+    major, minor, suffix = _parse_gemini_version(model_id)
+    return major == 2 and minor == 5 and suffix.startswith("-flash")
+
+
+def is_gemini_25_model(model_id: str) -> bool:
+    major, minor, _ = _parse_gemini_version(model_id)
+    return major == 2 and minor == 5
+
+
 def build_exact_gemini_live_setup_payload(
     model_id: str,
     system_instruction: str,
@@ -258,15 +288,23 @@ def build_exact_gemini_live_setup_payload(
     thinking_level: str = "",
 ) -> Dict[str, Any]:
     """
-    Builds exact Gemini Live `BidiGenerateContent` `setup` JSON with zero `1007` errors:
-    `triggerTokens: 24000` is a direct sibling of `slidingWindow: { targetTokens: 12000 }`.
-    Supports `enableAffectiveDialog` (v1alpha) and `thinkingConfig.thinkingLevel` ("MINIMAL").
+    Builds exact model-safe Gemini Live `BidiGenerateContent` `setup` JSON with ZERO `1007` errors:
+    - `triggerTokens: 24000` is a direct sibling of `slidingWindow: { targetTokens: 12000 }`.
+    - `enableAffectiveDialog` lives inside `generationConfig` and is emitted ONLY on 2.5 flash Live models.
+    - `thinkingConfig` is omitted by default (and never sends `thinkingLevel` to 2.5 models or `XHIGH`/`thinkingBudget` to 3.x/4.x/live-1).
+    - `sessionResumption: {}` is emitted on initial connect so resumption handles are issued.
+    - Conservative server VAD: `START_SENSITIVITY_LOW`, `END_SENSITIVITY_LOW`, `prefixPaddingMs: 300`, `silenceDurationMs: 850`.
     """
     gen_cfg: Dict[str, Any] = {
         "responseModalities": ["AUDIO"],
     }
-    if str(thinking_level or "").strip():
-        gen_cfg["thinkingConfig"] = {"thinkingLevel": str(thinking_level).strip().upper()}
+    if enable_affective_dialog and is_affective_dialog_supported_model(model_id):
+        gen_cfg["enableAffectiveDialog"] = True
+
+    tl = str(thinking_level or "").strip().upper()
+    if tl and tl != "XHIGH" and not is_gemini_25_model(model_id):
+        gen_cfg["thinkingConfig"] = {"thinkingLevel": tl}
+
     setup: Dict[str, Any] = {
         "model": model_id if model_id.startswith("models/") else f"models/{model_id}",
         "generationConfig": gen_cfg,
@@ -276,17 +314,15 @@ def build_exact_gemini_live_setup_payload(
             "activityHandling": "START_OF_ACTIVITY_INTERRUPTS",
             "automaticActivityDetection": {
                 "startOfSpeechSensitivity": "START_SENSITIVITY_LOW",
-                "endOfSpeechSensitivity": "END_SENSITIVITY_HIGH",
-                "prefixPaddingMs": 150,
-                "silenceDurationMs": 380,
+                "endOfSpeechSensitivity": "END_SENSITIVITY_LOW",
+                "prefixPaddingMs": DEFAULT_VAD_PREFIX_PADDING_MS,
+                "silenceDurationMs": DEFAULT_VAD_SILENCE_DURATION_MS,
             },
         },
         "systemInstruction": {
             "parts": [{"text": system_instruction}],
         },
     }
-    if enable_affective_dialog:
-        setup["enableAffectiveDialog"] = True
     if enable_context_compression:
         setup["contextWindowCompression"] = {
             "triggerTokens": 24000,
@@ -294,8 +330,8 @@ def build_exact_gemini_live_setup_payload(
                 "targetTokens": 12000,
             },
         }
-    if session_resumption_handle:
-        setup["sessionResumption"] = {"handle": session_resumption_handle.strip()}
+    clean_handle = str(session_resumption_handle or "").strip()
+    setup["sessionResumption"] = {"handle": clean_handle} if clean_handle else {}
     if tools:
         setup["tools"] = [{"functionDeclarations": list(tools)}]
     return {"setup": setup}
@@ -481,6 +517,10 @@ class PcLiveVoiceEngine:
         self._last_whisper_signature: str = ""
         self._context_compression_active: bool = True
         self._session_resumption_handle: str = ""
+        self._session_resumption_handle_at: float = 0.0
+        self._session_generation: int = 0
+        self._active_tool_tasks: Dict[str, Tuple[int, asyncio.Task[Any]]] = {}
+        self._cancelled_tool_call_ids: Deque[str] = deque(maxlen=128)
 
         # Unicode-safe streaming transcript buffers (atomic clear prevents duplicate turn commits)
         self._user_transcript_buffer: str = ""
@@ -1096,6 +1136,34 @@ class PcLiveVoiceEngine:
         except Exception as exc:
             return {"ok": False, "error": redact_api_key_in_text(str(exc)), "tool": tool_name}
 
+    def _get_valid_resumption_handle(self) -> Optional[str]:
+        with self._lock:
+            handle = self._session_resumption_handle
+            ts = self._session_resumption_handle_at
+            if not handle:
+                return None
+            if ts > 0.0 and (float(self._clock_fn()) - ts) >= RESUMPTION_HANDLE_MAX_AGE_SEC:
+                self._session_resumption_handle = ""
+                self._session_resumption_handle_at = 0.0
+                return None
+            return handle
+
+    def _cancel_tool_calls(self, call_ids: Optional[List[str]] = None) -> int:
+        cancelled_count = 0
+        with self._lock:
+            targets = list(self._active_tool_tasks.keys()) if call_ids is None else list(call_ids)
+            for cid in targets:
+                if not cid:
+                    continue
+                self._cancelled_tool_call_ids.append(cid)
+                entry = self._active_tool_tasks.pop(cid, None)
+                if entry is not None:
+                    _, task = entry
+                    if not task.done():
+                        task.cancel()
+                        cancelled_count += 1
+        return cancelled_count
+
     async def _handle_live_server_message(
         self,
         msg: Dict[str, Any],
@@ -1104,12 +1172,22 @@ class PcLiveVoiceEngine:
         if not isinstance(msg, dict):
             return
         res_upd = msg.get("sessionResumptionUpdate")
-        if isinstance(res_upd, dict) and res_upd.get("newHandle"):
-            with self._lock:
-                self._session_resumption_handle = str(res_upd["newHandle"]).strip()
+        if isinstance(res_upd, dict):
+            new_handle = str(res_upd.get("newHandle") or "").strip()
+            if res_upd.get("resumable") is True and new_handle:
+                with self._lock:
+                    self._session_resumption_handle = new_handle
+                    self._session_resumption_handle_at = float(self._clock_fn())
         if "goAway" in msg:
             LOGGER.info("PC Live Voice received goAway; preparing clean shutdown.")
             return
+
+        tool_cancel = msg.get("toolCallCancellation")
+        if isinstance(tool_cancel, dict):
+            ids = [str(x).strip() for x in (tool_cancel.get("ids") or ()) if str(x).strip()]
+            self._cancel_tool_calls(ids)
+            return
+
         server_content = msg.get("serverContent")
         if isinstance(server_content, dict):
             if server_content.get("interrupted"):
@@ -1132,13 +1210,19 @@ class PcLiveVoiceEngine:
                             self.enqueue_model_pcm_24k(pcm)
                         except Exception:
                             pass
-            if server_content.get("turnComplete"):
+            interaction_status = str(server_content.get("interactionStatus") or "").strip().upper()
+            is_generation_complete = bool(server_content.get("generationComplete", False))
+            is_turn_complete = bool(server_content.get("turnComplete", False))
+            if is_turn_complete and interaction_status != "IN_PROGRESS":
                 self.commit_user_turn_to_continuity()
                 self.commit_model_turn_to_continuity()
                 self.on_turn_complete()
+            elif is_generation_complete and interaction_status != "IN_PROGRESS":
+                self.commit_model_turn_to_continuity()
 
         tool_call = msg.get("toolCall")
         if isinstance(tool_call, dict):
+            gen_snapshot = self._session_generation
             responses: List[Dict[str, Any]] = []
             for fc in tool_call.get("functionCalls") or ():
                 if not isinstance(fc, dict):
@@ -1146,13 +1230,35 @@ class PcLiveVoiceEngine:
                 call_id = str(fc.get("id") or "")
                 fn_name = str(fc.get("name") or "").strip()
                 fn_args = fc.get("args") if isinstance(fc.get("args"), dict) else {}
-                result = await self.execute_tool_call_safe(fn_name, fn_args)
+                with self._lock:
+                    if call_id and call_id in self._cancelled_tool_call_ids:
+                        continue
+                task = asyncio.create_task(self.execute_tool_call_safe(fn_name, fn_args))
+                if call_id:
+                    with self._lock:
+                        self._active_tool_tasks[call_id] = (gen_snapshot, task)
+                try:
+                    result = await task
+                except asyncio.CancelledError:
+                    # Cancelled by toolCallCancellation or session close: NEVER send toolResponse.
+                    continue
+                finally:
+                    if call_id:
+                        with self._lock:
+                            cur = self._active_tool_tasks.get(call_id)
+                            if cur is not None and cur[1] is task:
+                                self._active_tool_tasks.pop(call_id, None)
+                with self._lock:
+                    stale_gen = gen_snapshot != self._session_generation
+                    was_cancelled = bool(call_id and call_id in self._cancelled_tool_call_ids)
+                if stale_gen or was_cancelled:
+                    continue
                 responses.append({
                     "id": call_id,
                     "name": fn_name,
                     "response": {"result": result},
                 })
-            if responses:
+            if responses and gen_snapshot == self._session_generation:
                 await send_json_coro({"toolResponse": {"functionResponses": responses}})
 
     async def connect_and_run_live_session(
@@ -1167,8 +1273,8 @@ class PcLiveVoiceEngine:
         Real guarded Gemini Live outbound WebSocket runner:
         - Lazy-imports `websockets` (returns `PC_VOICE_DEPS_MISSING` on headless CI without deps).
         - Requires DPAPI/KeySync API key (returns `PC_VOICE_NO_API_KEY` if absent).
-        - Tries `v1alpha` with `enableAffectiveDialog=True` first, then falls back cleanly to `v1beta`.
-        - Uses `thinkingConfig.thinkingLevel = "MINIMAL"` and strictly redacts `?key=...` from all logs/errors.
+        - Emits `enableAffectiveDialog` ONLY on 2.5 flash Live models and omits `thinkingConfig` by default.
+        - Strictly redacts `?key=...` from all logs/errors.
         """
         api_key = self._get_active_api_key()
         if not api_key:
@@ -1187,23 +1293,28 @@ class PcLiveVoiceEngine:
             return {"ok": False, "error": "PC_VOICE_NO_LIVE_MODEL", "message": "No live_affective Gemini model discovered."}
 
         sys_instr = self.build_active_system_instruction(base_instruction=system_instruction)
+        supports_affective = is_affective_dialog_supported_model(model_id)
         attempts = (
-            (LIVE_API_VERSION_AFFECTIVE, True),
-            (LIVE_API_VERSION_COMPAT, False),
+            ((LIVE_API_VERSION_AFFECTIVE, True), (LIVE_API_VERSION_COMPAT, False))
+            if supports_affective
+            else ((LIVE_API_VERSION_COMPAT, False),)
         )
         last_error = "CONNECTION_FAILED"
         loop = asyncio.get_running_loop()
 
         for api_version, use_affective in attempts:
+            with self._lock:
+                self._session_generation += 1
+                self._cancelled_tool_call_ids.clear()
             ws_url = build_gemini_live_ws_url(api_key=api_key, api_version=api_version)
             setup_payload = build_exact_gemini_live_setup_payload(
                 model_id=model_id,
                 system_instruction=sys_instr,
                 tools=tools,
-                session_resumption_handle=self._session_resumption_handle or None,
+                session_resumption_handle=self._get_valid_resumption_handle(),
                 enable_context_compression=True,
                 enable_affective_dialog=use_affective,
-                thinking_level="MINIMAL",
+                thinking_level="",
             )
             prev_send_fn = self._ws_send_fn
             try:
@@ -1259,6 +1370,7 @@ class PcLiveVoiceEngine:
                     last_error,
                 )
             finally:
+                self._cancel_tool_calls(None)
                 self._ws_send_fn = prev_send_fn
                 self.stop_to_idle(reason="ws_session_closed")
 

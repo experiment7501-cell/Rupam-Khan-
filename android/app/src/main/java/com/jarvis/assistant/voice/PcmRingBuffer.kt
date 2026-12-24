@@ -243,13 +243,22 @@ class PcmRingBuffer(
 class MonotonicFrameDrainTracker(
     private val sampleRateHz: Int = NativeAudioEngine.PLAYBACK_SAMPLE_RATE,
     private val bytesPerFrame: Int = 2,
-    private val drainCeilingMarginMs: Long = DEFAULT_DRAIN_CEILING_MARGIN_MS
+    private val drainCeilingMarginMs: Long = DEFAULT_DRAIN_CEILING_MARGIN_MS,
+    channelCount: Int = 1
 ) {
+    private val effectiveBytesPerFrame: Int = if (channelCount > 1 && bytesPerFrame == 2) {
+        channelCount * 2
+    } else {
+        bytesPerFrame.coerceAtLeast(2)
+    }
     private var utteranceWrittenFrames: Long = 0L
     private var utteranceBaseHeadFrames: Long = 0L
     private var lastRawUnsignedHead: Long = 0L
     private var wrapAccumulatedFrames: Long = 0L
     private var utteranceStartedAtMs: Long = 0L
+
+    @Synchronized
+    fun currentWrittenFrames(): Long = utteranceWrittenFrames
 
     @Synchronized
     fun resetForNewUtterance(currentRawHeadPosition: Int, nowMs: Long = System.currentTimeMillis()) {
@@ -267,7 +276,7 @@ class MonotonicFrameDrainTracker(
         if (utteranceStartedAtMs == 0L) {
             utteranceStartedAtMs = nowMs
         }
-        utteranceWrittenFrames += (bytesWritten / bytesPerFrame).toLong()
+        utteranceWrittenFrames += (bytesWritten / effectiveBytesPerFrame).toLong()
     }
 
     @Synchronized
@@ -314,6 +323,6 @@ class MonotonicFrameDrainTracker(
     }
 
     companion object {
-        const val DEFAULT_DRAIN_CEILING_MARGIN_MS = 180L
+        const val DEFAULT_DRAIN_CEILING_MARGIN_MS = 250L
     }
 }

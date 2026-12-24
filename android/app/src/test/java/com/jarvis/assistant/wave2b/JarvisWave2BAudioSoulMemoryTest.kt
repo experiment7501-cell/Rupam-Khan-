@@ -90,18 +90,28 @@ class JarvisWave2BAudioSoulMemoryTest {
         // Even if a stale "hmm" leaked in while AI was silent, Turn 2 start (false -> true) MUST clear it.
         detector.setActivePartialTranscript("hmm")
 
-        // Turn 2: AI starts speaking again and user immediately interrupts with real speech.
-        val turn2Eval = detector.onCaptureFrame(
-            rms = 0.38f,
-            spectralFlatness = 0.12f,
-            frameDurationMs = 20L,
-            aiSpeaking = true,
-            isHeadsetConnected = true,
-            inPostSpeechEchoLockout = false,
-            nowMs = 3_000L
-        )
-        assertEquals("", detector.currentActivePartialTranscript())
-        assertEquals(AdaptiveBargeInAction.TRIGGER_BARGE_IN, turn2Eval.action)
+        // Turn 2: AI starts speaking again -> stale partial transcript cleared immediately,
+        // and sustained real headset speech (>= 180ms) triggers barge-in cleanly.
+        var triggered = false
+        for (i in 0 until 10) {
+            val eval = detector.onCaptureFrame(
+                rms = 0.38f,
+                spectralFlatness = 0.12f,
+                frameDurationMs = 20L,
+                aiSpeaking = true,
+                isHeadsetConnected = true,
+                inPostSpeechEchoLockout = false,
+                nowMs = 3_000L + i * 20L
+            )
+            if (i == 0) {
+                assertEquals("", detector.currentActivePartialTranscript())
+            }
+            if (eval.action == AdaptiveBargeInAction.TRIGGER_BARGE_IN) {
+                triggered = true
+                break
+            }
+        }
+        assertTrue(triggered)
     }
 
     @Test

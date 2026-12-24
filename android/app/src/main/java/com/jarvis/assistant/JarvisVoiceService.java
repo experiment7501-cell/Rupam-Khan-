@@ -96,6 +96,7 @@ public class JarvisVoiceService extends Service {
     private static final java.util.concurrent.atomic.AtomicLong standbySessionCounter = new java.util.concurrent.atomic.AtomicLong(0L);
     private static volatile long minValidStandbySessionToken = 0L;
     public static final String EXTRA_SESSION_TOKEN = "standbySessionToken";
+    public static final String EXTRA_FORCE_STOP = "forceStop";
 
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
@@ -113,6 +114,26 @@ public class JarvisVoiceService extends Service {
 
     public static boolean isServiceRunning() {
         return isRunning;
+    }
+
+    public static long currentStandbySessionToken() {
+        return standbySessionCounter.get();
+    }
+
+    /**
+     * Pure rule: ignore ONLY stale internal ACTION_STOP intents carrying a positive token
+     * older than the current active session token. Explicit user stops (forceStop=true or
+     * missing token <= 0L) always stop immediately.
+     */
+    public static boolean shouldIgnoreStopIntent(long intentSessionToken, boolean forceStop) {
+        if (forceStop) return false;
+        long activeMin = minValidStandbySessionToken;
+        return intentSessionToken > 0L && intentSessionToken < activeMin;
+    }
+
+    public static void resetSessionTokensForTesting() {
+        standbySessionCounter.set(0L);
+        minValidStandbySessionToken = 0L;
     }
 
     public static void setKeepAliveRequested(boolean requested) {
@@ -139,6 +160,7 @@ public class JarvisVoiceService extends Service {
 
     public static long beginStandbySession() {
         long token = standbySessionCounter.incrementAndGet();
+        minValidStandbySessionToken = token;
         keepAliveRequested = true;
         return token;
     }
@@ -147,6 +169,7 @@ public class JarvisVoiceService extends Service {
         long token = standbySessionCounter.get();
         if (token <= 0L) {
             token = standbySessionCounter.incrementAndGet();
+            minValidStandbySessionToken = token;
         }
         Intent intent = new Intent(ctx, JarvisVoiceService.class);
         intent.setAction(ACTION_START);
@@ -181,9 +204,47 @@ public class JarvisVoiceService extends Service {
     }
 
     /**
-     * Synchronously cancels any pending standby start, clears stream listeners, stops the capture thread,
-     * and waits for {@link AudioRecord#release()} to finish so {@link com.jarvis.assistant.voice.NativeAudioEngine}
-     * can acquire the microphone immediately without hardware contention.
+     * Cancels any pending standby start, stops capture cooperatively (worker's own finally block
+     * calls {@link AudioRecord#release()} — never released from an external thread), and invokes
+     * {@code onReleased} off the main thread once the worker exits.
+     */
+    public static void releaseMicForLiveHandoverAsync(@Nullable Runnable onReleased) {
+        keepAliveRequested = false;
+        pendingNativeListen = false;
+        minValidStandbySessionToken = standbySessionCounter.incrementAndGet();
+        audioStreamListener = null;
+        JarvisVoiceService svc = activeServiceInstance;
+        if (svc == null) {
+            if (onReleased != null) onReleased.run();
+            return;
+        }
+        svc.nativeListenActive = false;
+        svc.assistantSpeaking = false;
+        Thread workerToAwait = svc.requestStopCaptureNoBlock();
+        Thread releaser = new Thread(() -> {
+            if (workerToAwait != null) {
+                try {
+                    workerToAwait.join(1_200L);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            if (workerToAwait == null || !workerToAwait.isAlive()) {
+                synchronized (svc.audioRecordReleaseLock) {
+                    // Fence confirming worker finally block finished AudioRecord.release().
+                }
+            }
+            if (onReleased != null) {
+                onReleased.run();
+            }
+        }, "jarvis-mic-handover-wait");
+        releaser.setDaemon(true);
+        releaser.start();
+    }
+
+    /**
+     * Cancels any pending standby start and releases the wake-word mic safely without blocking
+     * the Android Main thread (zero Main-thread ANR on {@code Thread.join()}).
      */
     public static void releaseMicSynchronouslyForLiveHandover() {
         keepAliveRequested = false;
@@ -194,9 +255,14 @@ public class JarvisVoiceService extends Service {
         if (svc != null) {
             svc.nativeListenActive = false;
             svc.assistantSpeaking = false;
-            svc.stopPersistentAudioStream();
-            synchronized (svc.audioRecordReleaseLock) {
-                // Fence ensuring AudioRecord.release() has finished cleanly.
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                // Never block Main thread waiting on AudioRecord.read(); worker releases in finally.
+                svc.requestStopCaptureNoBlock();
+            } else {
+                svc.stopPersistentAudioStream();
+                synchronized (svc.audioRecordReleaseLock) {
+                    // Fence ensuring worker finally block completed AudioRecord.release().
+                }
             }
         }
     }
@@ -275,6 +341,11 @@ public class JarvisVoiceService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+            long intentToken = intent.getLongExtra(EXTRA_SESSION_TOKEN, -1L);
+            boolean forceStop = intent.getBooleanExtra(EXTRA_FORCE_STOP, false);
+            if (shouldIgnoreStopIntent(intentToken, forceStop)) {
+                return isRunning ? START_STICKY : START_NOT_STICKY;
+            }
             keepAliveRequested = false;
             minValidStandbySessionToken = standbySessionCounter.incrementAndGet();
             stopHandsFreeService();
@@ -420,7 +491,8 @@ public class JarvisVoiceService extends Service {
         }
     }
 
-    private void stopPersistentAudioStream() {
+    @Nullable
+    private Thread requestStopCaptureNoBlock() {
         Thread threadToJoin;
         synchronized (captureLock) {
             captureThreadRunning = false;
@@ -442,7 +514,12 @@ public class JarvisVoiceService extends Service {
                 audioCaptureThread = null;
             }
         }
-        if (threadToJoin != null && threadToJoin != Thread.currentThread()) {
+        return (threadToJoin != null && threadToJoin != Thread.currentThread()) ? threadToJoin : null;
+    }
+
+    private void stopPersistentAudioStream() {
+        Thread threadToJoin = requestStopCaptureNoBlock();
+        if (threadToJoin != null && Looper.myLooper() != Looper.getMainLooper()) {
             try {
                 threadToJoin.join(700L);
             } catch (InterruptedException ignored) {

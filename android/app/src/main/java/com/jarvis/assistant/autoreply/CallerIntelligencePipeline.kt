@@ -1013,9 +1013,12 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             lang: String,
             senderName: String,
             config: UserPersonalizationConfig,
-            matchedContactName: String? = null
+            matchedContactName: String? = null,
+            skipIntro: Boolean = false,
+            alreadyInformedAway: Boolean = false
         ): String {
             val cleaned = rawReply.replace(Regex("\\s+"), " ").trim()
+            val suppressAwayIntro = skipIntro || alreadyInformedAway
             val senderIdentity = AutoReplyHyperContextEngine.resolveRespectfulSenderIdentity(
                 rawName = senderName,
                 matchedContactName = matchedContactName
@@ -1034,15 +1037,37 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 if (cleaned.isNotEmpty() && hasBengaliScript && !hasWrongIndicScript) {
                     return cleaned
                 }
+                if (suppressAwayIntro) {
+                    if (cleaned.isNotEmpty() && !hasWrongIndicScript) return cleaned
+                    return "${banglaLead}বুঝেছি, নোট করে রাখলাম — আপনার মেসেজটা পৌঁছে দেব।"
+                }
                 val banglaUser = if (config.userHonorific.equals("Ma'am", ignoreCase = true) ||
                     config.userHonorific.equals("Madam", ignoreCase = true)
                 ) "ম্যাম" else "স্যার"
                 return "${banglaLead}আমি ${config.assistantName} বলছি — আপনার মেসেজটা দেখেছি। $banglaUser এখন ফোন থেকে একটু দূরে আছেন, ফ্রি হলেই নিজে রিপ্লাই দেবেন।"
             }
 
-            val hasNonRomanIndic = cleaned.any { it in '\u0900'..'\u0DFF' }
-            if (cleaned.isNotEmpty() && !hasNonRomanIndic) {
+            // Ignore Devanagari danda punctuation (। / ॥) so valid Roman/Hinglish/Benglish replies are never wiped out.
+            val hasNonRomanIndicLetters = cleaned.any {
+                it in '\u0900'..'\u0DFF' && it != '\u0964' && it != '\u0965'
+            }
+            if (cleaned.isNotEmpty() && !hasNonRomanIndicLetters) {
                 return cleaned.replace(Regex("^[,\\s]+"), "").replace(Regex("\\s{2,}"), " ").trim()
+            }
+            if (suppressAwayIntro) {
+                val strippedPunct = cleaned
+                    .replace('\u0964', '.')
+                    .replace('\u0965', '.')
+                    .replace(Regex("\\s{2,}"), " ")
+                    .trim()
+                if (strippedPunct.isNotEmpty() && strippedPunct.none { it in '\u0900'..'\u0DFF' }) {
+                    return strippedPunct
+                }
+                return when (lang) {
+                    "benglish" -> "${romanLead}Bujhechi, note kore rakhlam — free holei dekhe deben."
+                    "english" -> "${romanLead}Got it, noted — I'll pass this along."
+                    else -> "${romanLead}Samajh gaya, note kar liya hai — free hote hi dekh lenge."
+                }
             }
             val isFemaleUser = config.userHonorific.equals("Ma'am", ignoreCase = true) ||
                 config.userHonorific.equals("Madam", ignoreCase = true) ||
@@ -1424,6 +1449,11 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
             val rawReply = parsed.optString("reply_text", parsed.optString("replyText", "")).trim()
             val reason = parsed.optString("reason", parsed.optString("skipReason", "")).trim()
 
+            val llmAlreadyInformedAway = AutoReplyHyperContextEngine.hasRecentAwayNoticeFromJarvis(
+                previousJarvisReplies = previousJarvisReplies,
+                threadTurns = threadTurns,
+                assistantName = config.assistantName
+            )
             val safeReply = if (!shouldReplyFlag || rawDecision.equals("IGNORE", ignoreCase = true) || rawReply.isEmpty()) {
                 ""
             } else {
@@ -1432,7 +1462,9 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                     lang = lang,
                     senderName = senderName,
                     config = config,
-                    matchedContactName = hyperContext.contactProfile.matchedContactName
+                    matchedContactName = hyperContext.contactProfile.matchedContactName,
+                    skipIntro = hyperContext.threadArc.shouldSkipAssistantIntro,
+                    alreadyInformedAway = llmAlreadyInformedAway
                 )
             }
 
@@ -2152,7 +2184,20 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 hyperContext = hyperContext,
                 previousJarvisReplies = previousJarvisReplies
             )
-            val candidateLocalReply = enforceScriptMatchedChatReply(localReplyRaw, fallbackLang, senderName, config)
+            val localAlreadyInformedAway = AutoReplyHyperContextEngine.hasRecentAwayNoticeFromJarvis(
+                previousJarvisReplies = previousJarvisReplies,
+                threadTurns = threadTurns,
+                assistantName = config.assistantName
+            )
+            val candidateLocalReply = enforceScriptMatchedChatReply(
+                rawReply = localReplyRaw,
+                lang = fallbackLang,
+                senderName = senderName,
+                config = config,
+                matchedContactName = hyperContext.contactProfile.matchedContactName,
+                skipIntro = hyperContext.threadArc.shouldSkipAssistantIntro,
+                alreadyInformedAway = localAlreadyInformedAway
+            )
             val safeLocalReply = if (AutoReplyGuardrailEngine.containsSensitiveLeak(
                     candidateReply = candidateLocalReply,
                     recalledMemories = hyperContext.scheduleAndDirectives.recalledMemories,

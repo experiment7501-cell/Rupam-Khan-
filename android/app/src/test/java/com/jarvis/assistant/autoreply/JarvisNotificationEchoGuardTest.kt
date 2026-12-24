@@ -449,7 +449,7 @@ class JarvisNotificationEchoGuardTest {
             guides = emptyList(),
             isLiveVoice = true
         )
-        assertTrue(promptBlank.contains("using \"Sir\""))
+        assertTrue(promptBlank.contains("as \"Sir\""))
         assertTrue(promptBlank.contains("CLEAN SLATE"))
         assertTrue(promptBlank.contains("set_user_name"))
         assertFalse(promptBlank.contains("using \"User\""))

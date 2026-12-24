@@ -33,6 +33,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withTimeoutOrNull
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.util.Log
@@ -44,6 +46,7 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 
 data class IncomingChatNotification(
     val key: String,
@@ -266,17 +269,34 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         val notification = notificationSbn.notification ?: return
         val sbnKey = notificationSbn.key ?: return
 
+        // FAST BINDER-THREAD PRE-FILTER: Drop ongoing/foreground alerts and bare group summaries
+        // (FLAG_GROUP_SUMMARY without a valid RemoteInput reply action). Replyable grouped summaries
+        // pass into the off-Binder canonical convKey + monotonic timestamp + ref-counted Mutex dedup path.
+        if (isOngoingOrProgressSystemNotification(notification)) return
+
         val now = System.currentTimeMillis()
+        // NON-BLOCKING BINDER HANDOFF: Never run DB, ContextEngine, or MessagingStyle parsing on Binder thread.
+        val job = scope.launch {
+            handleNotificationPostedOffBinder(notificationSbn, pkg, notification, sbnKey, now)
+        }
+        pendingNotificationJobs.add(job)
+        job.invokeOnCompletion { pendingNotificationJobs.remove(job) }
+    }
+
+    private suspend fun handleNotificationPostedOffBinder(
+        notificationSbn: StatusBarNotification,
+        pkg: String,
+        notification: Notification,
+        sbnKey: String,
+        now: Long
+    ) {
         val configRepo = UserConfigRepository.getInstance(applicationContext)
         val cfg = configRepo.currentConfig
 
-        // HARD SYSTEM & PROGRESS GATE: Strictly reject ongoing, foreground-service, group-summary,
-        // and progress notifications (e.g. "Story uploading... 68%..88%") before any registry/AI work.
-        if (isOngoingOrProgressSystemNotification(notification)) return
-
+        // STRICT BUCKET ISOLATION: Only whitelisted messaging/communication apps enter registry or auto-reply.
+        if (!cfg.whitelistedPackages.contains(pkg)) return
         indexSbnIntoRegistryIfEligible(notificationSbn, cfg, now)
 
-        if (!cfg.whitelistedPackages.contains(pkg)) return
         val extras = notification.extras
         val remoteInputHistory = extractRemoteInputHistory(extras)
 
@@ -307,11 +327,12 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         // Check ongoing/upload progress banners without discarding missing-RemoteInput messages silently
         if (isBlockedSystemOrProgressNotification(notification, senderName, messageText, hasDirectReply = true)) return
 
-        val convKey = if (extracted.isGroupConversation) {
-            "$pkg|g|${extracted.conversationTitle.ifBlank { senderName }}"
-        } else {
-            "$pkg|$senderName"
-        }
+        val convKey = buildCanonicalConversationKey(
+            packageName = pkg,
+            senderName = senderName,
+            conversationTitle = extracted.conversationTitle,
+            isGroupConversation = extracted.isGroupConversation
+        )
 
         // Stale MessagingStyle epoch watermark: drop re-posted history arrays older than the last processed message
         if (extracted.latestMessageEpochMs > 0L && isStaleThreadWatermark(convKey, extracted.latestMessageEpochMs)) {
@@ -589,9 +610,23 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 acquire(25_000L)
             }
         }.getOrNull()
+        val entry = acquireConversationLockRef(burst.convKey)
+        var locked = false
         try {
+            locked = withTimeoutOrNull(CONVERSATION_LOCK_TIMEOUT_MS) {
+                entry.mutex.lock()
+                true
+            } ?: false
+            if (!locked) {
+                Log.w("JarvisNLS", "Timed out waiting for conversation mutex on ${burst.convKey}; skipping duplicate burst")
+                return
+            }
             processCoalescedConversationBurst(burst)
         } finally {
+            if (locked) {
+                runCatching { entry.mutex.unlock() }
+            }
+            releaseConversationLockRef(burst.convKey, entry)
             runCatching {
                 if (wakeLock != null && wakeLock.isHeld) {
                     wakeLock.release()
@@ -1112,8 +1147,9 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         }
 
         val previousReplies = getRecentRepliesForContact(burst.convKey)
+        val alreadySentAwayIntro = hasRecentFullAwayIntro(burst.convKey, now)
 
-        val analysis = CallerIntelligencePipeline.analyzeAndGenerateSmartChatReply(
+        val rawAnalysis = CallerIntelligencePipeline.analyzeAndGenerateSmartChatReply(
             config = cfg,
             appPackage = burst.packageName,
             appLabel = burst.appLabel,
@@ -1128,6 +1164,21 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             sensorContext = sensorSnapshot,
             urgencyAssessment = urgencyAssessment
         )
+        val analysis = if (alreadySentAwayIntro &&
+            !rawAnalysis.shouldSkip &&
+            rawAnalysis.replyText.isNotBlank() &&
+            looksLikeFullAwayIntroReply(rawAnalysis.replyText)
+        ) {
+            val briefAck = when (rawAnalysis.detectedLanguage) {
+                "bangla" -> "নোট করে রাখলাম, ফ্রি হলেই দেখে নেবেন।"
+                "benglish" -> "Note kore rakhlam, free holei dekhe deben."
+                "english" -> "Noted — I'll pass this along."
+                else -> "Note kar liya hai, free hote hi dekh lenge."
+            }
+            rawAnalysis.copy(replyText = briefAck)
+        } else {
+            rawAnalysis
+        }
 
         if (analysis.shouldSkip || analysis.decision == "IGNORE" || analysis.replyText.isBlank()) {
             val skippedEvent = baseEvent.copy(
@@ -1299,6 +1350,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             )
             AutoReplyGuardrailEngine.persistState(applicationContext)
             recordSentReplyHistory(burst.convKey, cfg.assistantName, analysis.replyText, applicationContext)
+            recordFullAwayIntroSent(burst.convKey, analysis.replyText, System.currentTimeMillis())
             recordSentFingerprint(burstFingerprint, applicationContext, now)
             prunePendingDraftsForSentMessage(
                 fingerprint = burstFingerprint,
@@ -1399,9 +1451,10 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             val key = sbn?.key ?: continue
             liveKeys.add(key)
             val n = sbn.notification ?: continue
-            if ((n.flags and Notification.FLAG_GROUP_SUMMARY) == 0 || hasRemoteInputReplyAction(n)) {
-                indexSbnIntoRegistryIfEligible(sbn, cfg, now)
-            }
+            // Skip ongoing/foreground alerts and bare group summaries (no RemoteInput); replyable
+            // grouped summaries pass through Wave 5A canonical convKey + timestamp + Mutex dedup.
+            if (isOngoingOrProgressSystemNotification(n)) continue
+            indexSbnIntoRegistryIfEligible(sbn, cfg, now)
         }
         for ((key, entry) in activeNotificationRegistry.entries) {
             if (entry.isActive && !liveKeys.contains(key)) {
@@ -1423,6 +1476,15 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         val sbnKey = sbn.key ?: return
         val notification = sbn.notification ?: return
         if (pkg == packageName || pkg == applicationContext.packageName) return
+        // STRICT BUCKET ISOLATION: Only whitelisted messaging/communication apps may populate notification/message buckets.
+        if (!cfg.whitelistedPackages.contains(pkg)) return
+        if (isOngoingOrProgressSystemNotification(notification)) return
+        if (notification.category == Notification.CATEGORY_PROMO ||
+            notification.category == Notification.CATEGORY_TRANSPORT ||
+            notification.category == Notification.CATEGORY_RECOMMENDATION
+        ) {
+            return
+        }
         if (isSystemOrServiceNotification(applicationContext, pkg, notification)) return
 
         val extras = notification.extras
@@ -1439,7 +1501,12 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             senderName = chatExtracted.senderName
             messageText = chatExtracted.latestMessage
             conversationTitle = chatExtracted.conversationTitle
-            val convKey = "$pkg|$senderName"
+            val convKey = buildCanonicalConversationKey(
+                packageName = pkg,
+                senderName = senderName,
+                conversationTitle = conversationTitle,
+                isGroupConversation = chatExtracted.isGroupConversation
+            )
             if (isRemoteInputEchoUpdate(
                     remoteInputHistory = remoteInputHistory,
                     latestMessage = messageText,
@@ -1829,7 +1896,12 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         }
 
         if (peerName.isEmpty() || selfText.isEmpty()) return
-        val convKey = "$pkg|$peerName"
+        val convKey = buildCanonicalConversationKey(
+            packageName = pkg,
+            senderName = peerName,
+            conversationTitle = "",
+            isGroupConversation = false
+        )
         if (isRemoteInputEchoUpdate(
                 remoteInputHistory = remoteInputHistory,
                 latestMessage = selfText,
@@ -1896,34 +1968,8 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             (lowerTitle == "messages" && lowerText.contains("new messages"))
     }
 
-    private fun isAutomatedBotOrOtpNotification(sender: String, message: String): Boolean {
-        val sTrim = sender.trim()
-        if (AutoReplyHyperContextEngine.isBotOrOfficialSystemAccount(sTrim)) {
-            return true
-        }
-        val sLower = sTrim.lowercase(Locale.ROOT)
-        val mLower = message.trim().lowercase(Locale.ROOT)
-        val combined = "$sLower $mLower"
-
-        if (Regex("^[a-z]{2}-[a-z0-9]+$", RegexOption.IGNORE_CASE).matches(sTrim)) {
-            return true
-        }
-        if (sLower.contains("noreply") ||
-            sLower.contains("no-reply") ||
-            sLower.contains("donotreply") ||
-            sLower.contains("do-not-reply")
-        ) {
-            return true
-        }
-        val hasOtpCode = Regex("\\b\\d{4,8}\\b").containsMatchIn(mLower)
-        val hasOtpKeyword = Regex("\\b(otp|one[\\s-]*time[\\s-]*password|verification code|security code|passcode|login code|auth code|cvv)\\b")
-            .containsMatchIn(mLower) || mLower.contains("do not share")
-        if (hasOtpCode && hasOtpKeyword) {
-            return true
-        }
-        return Regex("\\b(debited|credited|upi ref|utr|available bal|avbl bal|emi due|bill generated|unsubscribe|flat \\d+%|coupon|cashback|recharge now|plan expired|track your order|out for delivery|booking confirmed)\\b")
-            .containsMatchIn(combined)
-    }
+    private fun isAutomatedBotOrOtpNotification(sender: String, message: String): Boolean =
+        isAutomatedOrTransactionalNotification(sender = sender, message = message)
 
     data class ResolvedRemoteReplyAction(
         val actionIntent: PendingIntent,
@@ -1935,6 +1981,149 @@ class JarvisNotificationListenerService : NotificationListenerService() {
     companion object {
         const val SENT_REPLY_ECHO_TTL_MS: Long = 120_000L // 2 minutes
         const val POST_REPLY_COOLDOWN_MS: Long = 5_000L   // 5 seconds per sbn.key
+        const val AWAY_INTRO_COOLDOWN_MS: Long = 20L * 60_000L // 20 minutes per sender away-intro window
+        const val CONVERSATION_LOCK_TIMEOUT_MS: Long = 30_000L
+
+        private val pendingNotificationJobs = java.util.concurrent.ConcurrentHashMap.newKeySet<Job>()
+
+        @JvmStatic
+        @androidx.annotation.VisibleForTesting
+        fun drainPendingNotificationWorkForTest(timeoutMs: Long = 5_000L) {
+            val deadline = System.currentTimeMillis() + timeoutMs.coerceAtLeast(100L)
+            while (System.currentTimeMillis() < deadline) {
+                val active = pendingNotificationJobs.toList().filter { it.isActive }
+                if (active.isEmpty()) return
+                kotlinx.coroutines.runBlocking {
+                    kotlinx.coroutines.withTimeoutOrNull(500L) {
+                        active.forEach { it.join() }
+                    }
+                }
+            }
+        }
+
+        private val SMS_SHORTCODE_SENDER_REGEX = Regex("^[A-Za-z]{2}-[A-Za-z0-9]{2,12}(?:-[A-Za-z])?$")
+        private val NO_REPLY_SENDER_REGEX = Regex("(?:no[\\s._-]*reply|do[\\s._-]*not[\\s._-]*reply)", RegexOption.IGNORE_CASE)
+        private val OTP_CODE_REGEX = Regex("\\b\\d{4,8}\\b")
+        private val OTP_KEYWORD_REGEX = Regex(
+            "\\b(?:otp|one[\\s-]*time[\\s-]*password|verification code|security code|passcode|login code|auth code|cvv)\\b",
+            RegexOption.IGNORE_CASE
+        )
+        private val STRICT_AUTOMATED_TEMPLATE_REGEX = Regex(
+            "(?:\\b(?:upi\\s*ref|utr\\s*(?:no)?|avbl?\\s*bal(?:ance)?|available\\s*bal(?:ance)?|emi\\s*due|bill\\s*generated|unsubscribe|flat\\s*\\d+%|recharge\\s*now|plan\\s*expired|your\\s+order\\s+is\\s+out\\s+for\\s+delivery|booking\\s+confirmed|a/c\\s*(?:no\\.?\\s*)?[x*]{2,}\\d+|acct\\s*[x*]{2,}\\d+|credited\\s+to\\s+your\\s+a/c|debited\\s+from\\s+your\\s+a/c|track\\s+your\\s+order\\s+at|click\\s+here\\s+to\\s+track)\\b)",
+            RegexOption.IGNORE_CASE
+        )
+
+        /**
+         * General automated/transactional notification guard:
+         * - Blocks SMS shortcodes (`AD-HDFCBK`, `VM-IRCTC`), `noreply` senders, OTP messages,
+         *   and unmistakable automated banking/delivery/promo templates.
+         * - Preserves normal 1-on-1 human chats mentioning `"₹500"`, `"Flipkart link"`, or casual spending.
+         */
+        @JvmStatic
+        fun isAutomatedOrTransactionalNotification(
+            sender: String,
+            message: String
+        ): Boolean {
+            val sTrim = sender.trim()
+            if (AutoReplyHyperContextEngine.isBotOrOfficialSystemAccount(sTrim)) {
+                return true
+            }
+            if (SMS_SHORTCODE_SENDER_REGEX.matches(sTrim) || NO_REPLY_SENDER_REGEX.containsMatchIn(sTrim)) {
+                return true
+            }
+            val mLower = message.trim().lowercase(Locale.ROOT)
+            val hasOtpCode = OTP_CODE_REGEX.containsMatchIn(mLower)
+            val hasOtpKeyword = OTP_KEYWORD_REGEX.containsMatchIn(mLower) || mLower.contains("do not share")
+            if (hasOtpCode && hasOtpKeyword) {
+                return true
+            }
+            return STRICT_AUTOMATED_TEMPLATE_REGEX.containsMatchIn(mLower)
+        }
+
+        internal class RefCountedConversationLock(
+            val mutex: Mutex = Mutex(),
+            val refCount: AtomicInteger = AtomicInteger(0)
+        )
+
+        private val conversationLocks = ConcurrentHashMap<String, RefCountedConversationLock>()
+        private val lastFullAwayIntroSentAtByConvKey = ConcurrentHashMap<String, Long>()
+        private val UNREAD_BADGE_SUFFIX_REGEX = Regex("\\s*\\(\\d+\\s+(?:new\\s+)?messages?\\)$", RegexOption.IGNORE_CASE)
+
+        @JvmStatic
+        fun buildCanonicalConversationKey(
+            packageName: String,
+            senderName: String,
+            conversationTitle: String = "",
+            isGroupConversation: Boolean = false
+        ): String {
+            val cleanPkg = packageName.trim().lowercase(Locale.ROOT)
+            val rawTarget = if (isGroupConversation) {
+                conversationTitle.ifBlank { senderName }
+            } else {
+                senderName
+            }
+            val cleanTarget = rawTarget
+                .replace(UNREAD_BADGE_SUFFIX_REGEX, "")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+                .lowercase(Locale.ROOT)
+            return if (isGroupConversation) "$cleanPkg|g|$cleanTarget" else "$cleanPkg|$cleanTarget"
+        }
+
+        internal fun acquireConversationLockRef(convKey: String): RefCountedConversationLock {
+            while (true) {
+                val entry = conversationLocks.computeIfAbsent(convKey) { RefCountedConversationLock() }
+                val prev = entry.refCount.get()
+                if (prev >= 0 && entry.refCount.compareAndSet(prev, prev + 1)) {
+                    // Verify entry wasn't evicted between computeIfAbsent and CAS
+                    if (conversationLocks[convKey] === entry) {
+                        return entry
+                    }
+                    entry.refCount.decrementAndGet()
+                }
+            }
+        }
+
+        internal fun releaseConversationLockRef(convKey: String, entry: RefCountedConversationLock) {
+            entry.refCount.decrementAndGet()
+            // SAFE EVICTION: ONLY evict atomically inside computeIfPresent when refCount == 0 && !mutex.isLocked
+            conversationLocks.computeIfPresent(convKey) { _, cur ->
+                if (cur === entry && cur.refCount.get() == 0 && !cur.mutex.isLocked) null else cur
+            }
+        }
+
+        @JvmStatic
+        internal fun conversationLockCountForTesting(): Int = conversationLocks.size
+
+        @JvmStatic
+        fun hasRecentFullAwayIntro(convKey: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+            val sentAt = lastFullAwayIntroSentAtByConvKey[convKey] ?: return false
+            val elapsed = nowMs - sentAt
+            return elapsed in 0L until AWAY_INTRO_COOLDOWN_MS
+        }
+
+        @JvmStatic
+        fun looksLikeFullAwayIntroReply(replyText: String): Boolean {
+            val lower = replyText.lowercase(Locale.ROOT)
+            return lower.contains("bolchi") ||
+                lower.contains("bol raha hoon") ||
+                lower.contains("this is jarvis") ||
+                lower.contains("বলছি") ||
+                lower.contains("phone theke") ||
+                lower.contains("phone se") ||
+                lower.contains("away from the phone")
+        }
+
+        @JvmStatic
+        fun recordFullAwayIntroSent(convKey: String, replyText: String, nowMs: Long = System.currentTimeMillis()) {
+            if (looksLikeFullAwayIntroReply(replyText)) {
+                lastFullAwayIntroSentAtByConvKey[convKey] = nowMs
+                if (lastFullAwayIntroSentAtByConvKey.size > 200) {
+                    val cutoff = nowMs - AWAY_INTRO_COOLDOWN_MS
+                    lastFullAwayIntroSentAtByConvKey.entries.removeIf { it.value < cutoff }
+                }
+            }
+        }
 
         private val BUILTIN_SELF_LABELS: Set<String> = setOf(
             "you",
@@ -2219,7 +2408,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 return true
             }
             if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0 &&
-                findRemoteInputActionCompat(notification) == null
+                !hasRemoteInputReplyAction(notification)
             ) {
                 return true
             }
@@ -3095,6 +3284,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             sentReplyEchoCache.clear()
             postReplyCooldownBySbnKey.clear()
             recentSignatures.clear()
+            lastFullAwayIntroSentAtByConvKey.clear()
             synchronized(pendingBursts) {
                 pendingBursts.values.forEach { it.job?.cancel() }
                 pendingBursts.clear()

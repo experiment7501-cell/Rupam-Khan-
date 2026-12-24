@@ -13,16 +13,19 @@ import java.util.Locale
  */
 object HumanSpokenErrorFormatter {
 
+    private const val WB_START = "(?<![\\p{L}\\p{N}_])"
+    private const val WB_END = "(?![\\p{L}\\p{N}_])"
+
     private val AFFIRMATIVE_PATTERNS = listOf(
-        Regex("^(?:yes|yeah|yep|yup|sure|ok|okay|confirm|confirmed|approve|approved|proceed|do\\s+it|go\\s+ahead|yes\\s+do\\s+it|send\\s+it|delete\\s+it)(?:\\b|[.!?,\\s]*$)", RegexOption.IGNORE_CASE),
-        Regex("^(?:haan|han|ha|ji|ji\\s+haan|haan\\s+ji|haan\\s+kar\\s+do|kar\\s+do|kar\\s+de|karo|bhej\\s+do|bhej\\s+de|pakka|theek\\s+hai|chalo|bilkul|aage\\s+badho)(?:\\b|[.!?,\\s]*$)", RegexOption.IGNORE_CASE),
-        Regex("^(?:hya|hyan|hae|haan\\s+kore\\s+dao|kore\\s+dao|pathiye\\s+dao|thik\\s+ache|egolo|korun)(?:\\b|[.!?,\\s]*$)", RegexOption.IGNORE_CASE)
+        Regex("${WB_START}(?:yes|yeah|yep|yup|sure|ok|okay|confirm|confirmed|approve|approved|proceed|do\\s+it|go\\s+ahead|send\\s+it|delete\\s+it)${WB_END}", RegexOption.IGNORE_CASE),
+        Regex("${WB_START}(?:haan|han|ha|ji|kar\\s+do|kar\\s+de|karo|bhej\\s+do|bhej\\s+de|pakka|theek\\s+hai|thik\\s+hai|chalo|bilkul|aage\\s+badho|हां|हाँ|ठीक\\s+है|कर\\s+दो|भेज\\s+दो)${WB_END}", RegexOption.IGNORE_CASE),
+        Regex("${WB_START}(?:hya|hyan|hae|kore\\s+dao|pathiye\\s+dao|thik\\s+ache|egolo|korun|হ্যাঁ|করে\\s+দাও|পাঠিয়ে\\s+দাও|ঠিক\\s+আছে)${WB_END}", RegexOption.IGNORE_CASE)
     )
 
     private val NEGATIVE_PATTERNS = listOf(
-        Regex("^(?:no|nope|cancel|stop|abort|don'?t|do\\s+not|never\\s+mind|skip|wait|hold\\s+on|leave\\s+it)(?:\\b|[.!?,\\s]*$)", RegexOption.IGNORE_CASE),
-        Regex("^(?:nahi|nahin|na|mat\\s+karo|mat\\s+bhejo|ruko|ruk\\s+ja|band\\s+karo|rehne\\s+do|chhod\\s+do|skip\\s+karo)(?:\\b|[.!?,\\s]*$)", RegexOption.IGNORE_CASE),
-        Regex("^(?:naa|koro\\s+na|pathiyo\\s+na|thamo|bondho\\s+koro|bad\\s+dao)(?:\\b|[.!?,\\s]*$)", RegexOption.IGNORE_CASE)
+        Regex("${WB_START}(?:no|not|nope|never|cancel|stop|abort|don'?t|won'?t|skip|wait|hold\\s+on|leave\\s+it|never\\s+mind)${WB_END}", RegexOption.IGNORE_CASE),
+        Regex("${WB_START}(?:mat|nahi|nahin|naa|na|ruko|ruk\\s+ja|band|band\\s+karo|rehne\\s+do|chhodo|chhod\\s+do|skip\\s+karo|मत|नहीं|रुको|रुक\\s+जाओ|बंद|बंद\\s+करो|रहने\\s+दो|छोड़ो)${WB_END}", RegexOption.IGNORE_CASE),
+        Regex("${WB_START}(?:korona|koro\\s+na|koris\\s+na|pathio\\s+na|pathiyo\\s+na|lagbe\\s+na|bad\\s+dao|thamo|bondho\\s+koro|না|করো\\s+না|করিস\\s+না|পাঠিও\\s+না|লাগবে\\s+না|বাদ\\s+দাও|থামো|বন্ধ\\s+করো)${WB_END}", RegexOption.IGNORE_CASE)
     )
 
     private val FIRST_CHOICE_REGEX = Regex("\\b(?:1|one|first|pehla|pehle|pahla|ek|prothom|1st)\\b", RegexOption.IGNORE_CASE)
@@ -34,15 +37,20 @@ object HumanSpokenErrorFormatter {
         RegexOption.IGNORE_CASE
     )
 
+    /**
+     * Negation ALWAYS overrides confirmation (Law 6).
+     * Uses strict Unicode word boundaries so substrings inside normal words
+     * (`"note"`, `"notify"`, `"format"`, `"broadband"`) never falsely trigger rejection.
+     */
     fun isAffirmativeVoiceConfirmation(utterance: String): Boolean {
-        val clean = utterance.trim().replace(Regex("[,.!?]+$"), "").trim()
+        val clean = utterance.trim().replace(Regex("[,.!?।]+$"), "").trim()
         if (clean.isEmpty()) return false
         if (isNegativeVoiceConfirmation(clean)) return false
         return AFFIRMATIVE_PATTERNS.any { it.containsMatchIn(clean) }
     }
 
     fun isNegativeVoiceConfirmation(utterance: String): Boolean {
-        val clean = utterance.trim().replace(Regex("[,.!?]+$"), "").trim()
+        val clean = utterance.trim().replace(Regex("[,.!?।]+$"), "").trim()
         if (clean.isEmpty()) return false
         return NEGATIVE_PATTERNS.any { it.containsMatchIn(clean) }
     }

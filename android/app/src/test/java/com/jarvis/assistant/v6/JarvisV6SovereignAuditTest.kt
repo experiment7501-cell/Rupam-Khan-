@@ -266,7 +266,7 @@ class JarvisV6SovereignAuditTest {
             isWingmanActive = false,
             register = AssistantLanguage.BENGLISH
         )
-        assertEquals("Haan bolo?", quickOpener)
+        assertEquals("Hyan bolun?", quickOpener)
     }
 
     @Test

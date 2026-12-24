@@ -138,6 +138,12 @@ class GeminiLiveClient(
     internal var latestResumptionHandle: String? = null
         private set
 
+    @Volatile
+    private var latestResumptionHandleAtMs: Long = 0L
+
+    private val activeToolJobs = ConcurrentHashMap<String, Pair<Long, Job>>()
+    private val cancelledToolCallIds = ConcurrentHashMap.newKeySet<String>()
+
     private val wasResumingWithHandleOnCurrentSocket = AtomicBoolean(false)
 
     // Wave 4.5: Poisoned-session & silent-turn auto-heal circuit breaker (max 2 / 60s)
@@ -254,13 +260,38 @@ class GeminiLiveClient(
         }
     }
 
+    private fun cancelInFlightToolCalls(ids: Collection<String>? = null) {
+        val targets = ids?.toList() ?: activeToolJobs.keys.toList()
+        for (id in targets) {
+            if (id.isBlank()) continue
+            if (cancelledToolCallIds.size > 256) cancelledToolCallIds.clear()
+            cancelledToolCallIds.add(id)
+            activeToolJobs.remove(id)?.second?.cancel()
+        }
+    }
+
+    private fun getValidResumptionHandle(): String? {
+        val handle = latestResumptionHandle?.trim().orEmpty()
+        if (handle.isEmpty()) return null
+        val savedAt = latestResumptionHandleAtMs
+        if (savedAt > 0L && (clockMs() - savedAt) >= RESUMPTION_HANDLE_MAX_AGE_MS) {
+            latestResumptionHandle = null
+            latestResumptionHandleAtMs = 0L
+            return null
+        }
+        return handle
+    }
+
     private fun clearReplayTrackingState() {
         synchronized(replayQueueLock) {
             trackedReplayQueue.clear()
         }
         nextClientMessageIndex.set(1L)
         latestResumptionHandle = null
+        latestResumptionHandleAtMs = 0L
         wasResumingWithHandleOnCurrentSocket.set(false)
+        cancelInFlightToolCalls(null)
+        cancelledToolCallIds.clear()
     }
 
     private fun enqueueTrackedStructuredFrame(payloadJson: String): Boolean {
@@ -790,7 +821,7 @@ class GeminiLiveClient(
                     val handleToUse = if (strippedOptionalSetupFields.contains(OPT_FIELD_SESSION_RESUMPTION)) {
                         null
                     } else {
-                        latestResumptionHandle
+                        getValidResumptionHandle()
                     }
                     val cleanShortModel = selectedModel.removePrefix("models/").trim().lowercase(Locale.ROOT)
                     val setupPayload = buildSetupPayload(
@@ -806,7 +837,7 @@ class GeminiLiveClient(
                         enableSessionResumption = !strippedOptionalSetupFields.contains(OPT_FIELD_SESSION_RESUMPTION),
                         sessionResumptionHandle = handleToUse,
                         enableContextWindowCompression = !strippedOptionalSetupFields.contains(OPT_FIELD_CONTEXT_COMPRESSION),
-                        enableMinimalThinking = !strippedOptionalSetupFields.contains(OPT_FIELD_THINKING_CONFIG),
+                        enableMinimalThinking = false,
                         prefixPaddingMs = if (strippedOptionalSetupFields.contains(OPT_FIELD_PREFIX_PADDING)) null else DEFAULT_PREFIX_PADDING_MS,
                         silenceDurationMs = if (strippedOptionalSetupFields.contains(OPT_FIELD_SILENCE_DURATION)) null else DEFAULT_SILENCE_DURATION_MS,
                         includeEndOfSpeechSensitivity = !strippedOptionalSetupFields.contains(OPT_FIELD_END_SENSITIVITY)
@@ -835,6 +866,7 @@ class GeminiLiveClient(
 
                 override fun onClosed(ws: WebSocket, code: Int, reason: String) {
                     if (intentionallyClosed.get() || gen != socketGeneration.get()) return
+                    cancelInFlightToolCalls(null)
                     val wasSetup = setupComplete.getAndSet(false)
 
                     val lowerReason = reason.lowercase(Locale.ROOT)
@@ -915,6 +947,7 @@ class GeminiLiveClient(
 
                 override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
                     if (intentionallyClosed.get() || gen != socketGeneration.get()) return
+                    cancelInFlightToolCalls(null)
                     val wasSetup = setupComplete.getAndSet(false)
 
                     val httpCode = response?.code ?: 0
@@ -1430,6 +1463,7 @@ class GeminiLiveClient(
             val newHandle = resumptionUpdate.optString("newHandle", "").trim()
             if (resumable && newHandle.isNotEmpty()) {
                 latestResumptionHandle = newHandle
+                latestResumptionHandleAtMs = clockMs()
             }
             if (resumptionUpdate.has("lastConsumedClientMessageIndex")) {
                 val consumedIdx = resumptionUpdate.optLong("lastConsumedClientMessageIndex", -1L)
@@ -1437,6 +1471,21 @@ class GeminiLiveClient(
                     pruneReplayQueueUpTo(consumedIdx)
                 }
             }
+        }
+
+        msg.optJSONObject("toolCallCancellation")?.let { cancelObj ->
+            val idsArr = cancelObj.optJSONArray("ids")
+            val cancelIds = mutableListOf<String>()
+            if (idsArr != null) {
+                for (i in 0 until idsArr.length()) {
+                    val cid = idsArr.optString(i, "").trim()
+                    if (cid.isNotEmpty()) cancelIds.add(cid)
+                }
+            }
+            if (cancelIds.isNotEmpty()) {
+                cancelInFlightToolCalls(cancelIds)
+            }
+            return
         }
 
         msg.optJSONObject("goAway")?.let { goAway ->
@@ -1602,7 +1651,10 @@ class GeminiLiveClient(
                 }
             }
 
-            if (serverContent.optBoolean("turnComplete", false)) {
+            val interactionStatus = serverContent.optString("interactionStatus", "").trim().uppercase(Locale.ROOT)
+            val isGenerationComplete = serverContent.optBoolean("generationComplete", false)
+            val isTurnComplete = serverContent.optBoolean("turnComplete", false)
+            if (isTurnComplete && interactionStatus != "IN_PROGRESS") {
                 silentTurnWatchdogJob?.cancel()
                 val wasPoisonedNoAudio = currentTurnPoisoned.getAndSet(false) && !currentTurnHasAudio.get()
                 currentTurnHasAudio.set(false)
@@ -1614,6 +1666,9 @@ class GeminiLiveClient(
                 if (wasPoisonedNoAudio) {
                     triggerPoisonedSessionRecovery("POISONED_CTRL_TOKEN_NO_AUDIO", isSilentTurn = false)
                 }
+            } else if (isGenerationComplete && interactionStatus != "IN_PROGRESS") {
+                silentTurnWatchdogJob?.cancel()
+                callbacks.onAssistantTranscript("", true)
             }
         }
 
@@ -1623,14 +1678,17 @@ class GeminiLiveClient(
             currentlyInSpeakingState.set(false)
             silentTurnWatchdogJob?.cancel()
             callbacks.onStateChanged(LiveConnectionState.THINKING, "Running device action...")
-            scope.launch {
-                val responses = JSONArray()
-                try {
-                    for (i in 0 until fnCalls.length()) {
-                        val callObj = fnCalls.optJSONObject(i) ?: continue
-                        val callId = callObj.optString("id", "call_$i")
-                        val fnName = callObj.optString("name", "")
-                        val args = callObj.optJSONObject("args") ?: JSONObject()
+            val genSnapshot = socketGeneration.get()
+            for (i in 0 until fnCalls.length()) {
+                val callObj = fnCalls.optJSONObject(i) ?: continue
+                val callId = callObj.optString("id", "call_$i").trim()
+                val fnName = callObj.optString("name", "")
+                val args = callObj.optJSONObject("args") ?: JSONObject()
+                if (callId.isNotEmpty() && cancelledToolCallIds.contains(callId)) continue
+                val job = scope.launch {
+                    var cancelledOrStale = false
+                    var responseEntry: JSONObject? = null
+                    try {
                         val resultObj = try {
                             withTimeoutOrNull(TOOL_RESPONSE_MAX_TIMEOUT_MS) {
                                 callbacks.onToolCall(fnName, args)
@@ -1638,8 +1696,18 @@ class GeminiLiveClient(
                                 .put("ok", false)
                                 .put("status", "TIMEOUT")
                                 .put("message", "Abhi response slow tha, ek baar phir se bol dijiye.")
+                        } catch (ce: kotlinx.coroutines.CancellationException) {
+                            cancelledOrStale = true
+                            throw ce
                         } catch (e: Exception) {
                             JSONObject().put("ok", false).put("error", e.message ?: "Tool failed")
+                        }
+                        if (genSnapshot != socketGeneration.get() ||
+                            intentionallyClosed.get() ||
+                            (callId.isNotEmpty() && cancelledToolCallIds.contains(callId))
+                        ) {
+                            cancelledOrStale = true
+                            return@launch
                         }
                         val rawResultObj = if (resultObj.length() > 0) {
                             resultObj
@@ -1651,35 +1719,37 @@ class GeminiLiveClient(
                         }
                         val safeResultObj = com.jarvis.assistant.automation.GroundedToolResult
                             .wrapToolJsonIfNeeded(fnName, rawResultObj)
-                        responses.put(
-                            JSONObject().apply {
-                                put("id", callId)
-                                put("name", fnName)
-                                put("response", safeResultObj)
+                        responseEntry = JSONObject().apply {
+                            put("id", callId)
+                            put("name", fnName)
+                            put("response", safeResultObj)
+                        }
+                    } finally {
+                        if (callId.isNotEmpty()) {
+                            activeToolJobs.computeIfPresent(callId) { _, cur ->
+                                if (cur.first == genSnapshot) null else cur
                             }
-                        )
-                    }
-                } finally {
-                    if (responses.length() == 0) {
-                        val fallbackCall = fnCalls.optJSONObject(0)
-                        responses.put(
-                            JSONObject().apply {
-                                put("id", fallbackCall?.optString("id", "call_0") ?: "call_0")
-                                put("name", fallbackCall?.optString("name", "") ?: "")
-                                put("response", JSONObject().put("ok", false).put("status", "ABORTED"))
+                        }
+                        val entry = responseEntry
+                        val stillValid = !cancelledOrStale &&
+                            entry != null &&
+                            !intentionallyClosed.get() &&
+                            genSnapshot == socketGeneration.get() &&
+                            (callId.isEmpty() || !cancelledToolCallIds.contains(callId))
+                        if (stillValid) {
+                            val toolResponsePayload = JSONObject().apply {
+                                put(
+                                    "toolResponse",
+                                    JSONObject().put("functionResponses", JSONArray().put(entry))
+                                )
                             }
-                        )
+                            enqueueTrackedStructuredFrame(toolResponsePayload.toString())
+                            armSilentTurnWatchdog()
+                        }
                     }
-                    val toolResponsePayload = JSONObject().apply {
-                        put(
-                            "toolResponse",
-                            JSONObject().put("functionResponses", responses)
-                        )
-                    }
-                    if (!intentionallyClosed.get()) {
-                        enqueueTrackedStructuredFrame(toolResponsePayload.toString())
-                        armSilentTurnWatchdog()
-                    }
+                }
+                if (callId.isNotEmpty()) {
+                    activeToolJobs[callId] = genSnapshot to job
                 }
             }
         }
@@ -1801,11 +1871,23 @@ class GeminiLiveClient(
         const val OPT_FIELD_END_SENSITIVITY = "endOfSpeechSensitivity"
         const val OPT_FIELD_AFFECTIVE = "enableAffectiveDialog"
         const val MAX_REPLAY_QUEUE_SIZE = 16
-        const val DEFAULT_PREFIX_PADDING_MS = 150
-        const val DEFAULT_SILENCE_DURATION_MS = 380
+        const val RESUMPTION_HANDLE_MAX_AGE_MS = 55L * 60_000L
+        const val DEFAULT_PREFIX_PADDING_MS = 300
+        const val DEFAULT_SILENCE_DURATION_MS = 850
         const val CONTEXT_COMPRESSION_TRIGGER_TOKENS = 24_000
         const val CONTEXT_COMPRESSION_TARGET_TOKENS = 12_000
         const val QUICK_RESUME_GAP_MS = 3L * 60_000L
+
+        /** enableAffectiveDialog is supported ONLY on gemini-2.5-flash-* Live models. */
+        fun isAffectiveDialogSupportedModel(modelId: String): Boolean {
+            val clean = modelId.removePrefix("models/").trim().lowercase(Locale.ROOT)
+            return clean.startsWith("gemini-2.5-flash")
+        }
+
+        fun isGemini25Model(modelId: String): Boolean {
+            val clean = modelId.removePrefix("models/").trim().lowercase(Locale.ROOT)
+            return clean.startsWith("gemini-2.5")
+        }
 
         fun detectUnsupportedOptionalField(reasonText: String): String? {
             val lower = reasonText.lowercase()
@@ -1857,7 +1939,7 @@ class GeminiLiveClient(
             enableSessionResumption: Boolean = true,
             sessionResumptionHandle: String? = null,
             enableContextWindowCompression: Boolean = true,
-            enableMinimalThinking: Boolean = true,
+            enableMinimalThinking: Boolean = false,
             prefixPaddingMs: Int? = DEFAULT_PREFIX_PADDING_MS,
             silenceDurationMs: Int? = DEFAULT_SILENCE_DURATION_MS,
             includeEndOfSpeechSensitivity: Boolean = true
@@ -1886,7 +1968,7 @@ class GeminiLiveClient(
                 }
                 if (includeEndOfSpeechSensitivity) {
                     put("startOfSpeechSensitivity", "START_SENSITIVITY_LOW")
-                    put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
+                    put("endOfSpeechSensitivity", "END_SENSITIVITY_LOW")
                 }
             }
 
@@ -1900,10 +1982,12 @@ class GeminiLiveClient(
                             JSONObject().apply {
                                 put("responseModalities", JSONArray().put("AUDIO"))
                                 put("temperature", safeTemp)
-                                if (enableAffectiveDialog) {
+                                if (enableAffectiveDialog && isAffectiveDialogSupportedModel(normalizedModelId)) {
                                     put("enableAffectiveDialog", true)
                                 }
-                                if (enableMinimalThinking) {
+                                // Model-safe thinkingConfig: omitted by default across Live models;
+                                // never send thinkingLevel to gemini-2.5-* models.
+                                if (enableMinimalThinking && !isGemini25Model(normalizedModelId)) {
                                     put("thinkingConfig", JSONObject().put("thinkingLevel", "MINIMAL"))
                                 }
                                 put(
@@ -2022,6 +2106,7 @@ class GeminiLiveClient(
 
         /**
          * Gap-aware spontaneous opener selector for `setupComplete`:
+         * - Respectful `aap/apni` tone across Hinglish, Benglish, and English (zero `tu/tum/tomar`).
          * - `< 3 min` gap -> ultra-brief natural pickup (zero re-introduction)
          * - `>= 3 min` gap -> fresh natural opener matching active 3-language register
          * - Wingman active -> calm, dignified brief cue
@@ -2034,22 +2119,22 @@ class GeminiLiveClient(
             if (isWingmanActive) {
                 return when (register) {
                     com.jarvis.assistant.data.AssistantLanguage.HINGLISH -> "Haan, sun raha hoon."
-                    com.jarvis.assistant.data.AssistantLanguage.BENGLISH -> "Haan, shunchi."
+                    com.jarvis.assistant.data.AssistantLanguage.BENGLISH -> "Hyan, shunchi."
                     com.jarvis.assistant.data.AssistantLanguage.ENGLISH -> "Listening."
                 }
             }
             val quickPickup = gapSinceLastSessionMs in 1L until QUICK_RESUME_GAP_MS
             return if (quickPickup) {
                 when (register) {
-                    com.jarvis.assistant.data.AssistantLanguage.HINGLISH -> "Haan bol?"
-                    com.jarvis.assistant.data.AssistantLanguage.BENGLISH -> "Haan bolo?"
-                    com.jarvis.assistant.data.AssistantLanguage.ENGLISH -> "Yeah, go ahead?"
+                    com.jarvis.assistant.data.AssistantLanguage.HINGLISH -> "Haan bataiye?"
+                    com.jarvis.assistant.data.AssistantLanguage.BENGLISH -> "Hyan bolun?"
+                    com.jarvis.assistant.data.AssistantLanguage.ENGLISH -> "Go ahead?"
                 }
             } else {
                 when (register) {
-                    com.jarvis.assistant.data.AssistantLanguage.HINGLISH -> "Haan sun, kya scene chal raha hai?"
-                    com.jarvis.assistant.data.AssistantLanguage.BENGLISH -> "Haan shono, ki khobor?"
-                    com.jarvis.assistant.data.AssistantLanguage.ENGLISH -> "Hey, what's on your mind?"
+                    com.jarvis.assistant.data.AssistantLanguage.HINGLISH -> "Haan bataiye, kya karna hai?"
+                    com.jarvis.assistant.data.AssistantLanguage.BENGLISH -> "Hyan bolun, ki korte hobe?"
+                    com.jarvis.assistant.data.AssistantLanguage.ENGLISH -> "What do you need?"
                 }
             }
         }

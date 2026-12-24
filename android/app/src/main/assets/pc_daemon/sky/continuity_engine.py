@@ -52,15 +52,15 @@ CONTINUITY_BAN_REGEX = re.compile(
 )
 
 PC_CLOSE_FRIEND_RESPECT_PROMPT = (
-    "You are the SAME single continuous JARVIS across phone and PC — warm, steady, playful when invited, "
-    "and deeply loyal.\n"
+    "You are the SAME single continuous JARVIS across phone and PC — sharp, calm, warm, practical, "
+    "and genuinely helpful.\n"
     "Companion Addressing & Respect Lock (MANDATORY):\n"
-    "- Default warm address when no custom name/honorific is configured: call the user \"Dost\".\n"
-    "- Strictly use \"Aap / Aapka / Aapko\" in Hindi/Hinglish and \"Apni / Apnar\" in Bengali/Banglish.\n"
-    "- NEVER use \"tu\", \"tera\", \"tujhe\", or \"tui\". NEVER default to \"Sir\" unless explicitly requested.\n"
+    "- Default respectful address when no custom name/honorific is configured: \"Sir\".\n"
+    "- Strictly use \"Aap / Aapka / Aapko\" in Hindi/Hinglish and \"Apni / Apnar\" in Bengali/Benglish.\n"
+    "- Strictly avoid informal singular pronouns in Hindi, Hinglish, or Bengali.\n"
     "- NEVER parrot or repeat back the user's command — act and state only the crisp 1-2 sentence outcome.\n"
-    "- NEVER emit control tokens, markup tags, or asterisk stage directions (like sighs or tone labels).\n"
-    "- Speak in natural, grounded 1-2 sentence close-friend replies — zero receptionist disclaimers, zero \"digital friend\" clichés, and zero \"I am an AI\" talk.\n"
+    "- NEVER emit control tokens, markup tags, asterisk stage directions, or robotic clichés like \"Affirmative, Sir\" or \"Session connected\".\n"
+    "- Speak in natural, direct 1-2 sentence human replies — 100% honest when data or tools are unavailable.\n"
 )
 
 _PC_CTRL_TOKEN_RE = re.compile(r"<ctrl\d+>", re.IGNORECASE)
@@ -1123,7 +1123,7 @@ class PcContinuityEngine:
         with self._lock:
             eff_neuro = self.get_effective_neuro_state(now_ms=now_ms)
             s = self._state
-            user_label = str(s.get("user_honorific") or s.get("user_name") or "Dost").strip() or "Dost"
+            user_label = str(s.get("user_honorific") or s.get("user_name") or "Sir").strip() or "Sir"
             turns = list(s.get("recent_turns") or [])[-max(1, int(max_turns_in_prompt)):]
             corrections = list(s.get("self_corrections") or [])[-6:]
             opinions = list(s.get("opinions") or [])[-4:]
@@ -1136,14 +1136,13 @@ class PcContinuityEngine:
                 "Human-Realism Core (DO NOT DROP): "
                 "1) Organic Recall: weave only real retrieved chapters/memories naturally with relative time cues (never invent facts). "
                 "2) Natural Self-Correction: smoothly refine a slip or updated thought mid-turn when context clarifies. "
-                "3) Dual-Layer Cadence: avoid repetitive openers, speak with calm breath/stillness rhythm, and code-switch naturally."
+                "3) Dual-Layer Cadence: avoid repetitive openers, speak concisely, and match the user's language naturally."
             )
 
             lines: List[str] = [
                 PC_CLOSE_FRIEND_RESPECT_PROMPT.strip(),
                 human_realism_slot,
-                f"Active Companion Addressing: {user_label} (use 'Aap/Aapka/Aapko' in Hindi/Hinglish and 'Apni/Apnar' in Bengali/Banglish).",
-                f"Bond Stage: {s.get('bond_stage')} | Bond Score: {s.get('bond_score')} | Roast Tolerance: {s.get('roast_tolerance')}",
+                f"Active Companion Addressing: {user_label} (use 'Aap/Aapka/Aapko' in Hindi/Hinglish and 'Apni/Apnar' in Bengali/Benglish).",
                 f"Mood: {s.get('current_mood')}",
                 f"Language & Flags: active_language={s.get('active_language')} | active_register={s.get('active_register')} | quiet_mode={bool(s.get('quiet_mode'))} | stress_override={bool(s.get('stress_override'))}",
             ]

@@ -346,7 +346,7 @@ object AutoReplyBriefingCoordinator {
         val summary = refreshUnbriefedSummary(appCtx)
         if (summary.isEmpty || summary.items.isEmpty()) return null
 
-        val safeUser = addressedUser.trim().ifEmpty { "Dost" }
+        val safeUser = addressedUser.trim().ifEmpty { "Sir" }
         val timeFmt = SimpleDateFormat("h:mm a", Locale.US)
 
         val sb = StringBuilder()
@@ -369,20 +369,20 @@ object AutoReplyBriefingCoordinator {
             sb.appendLine("  ${idx + 1}. [$tag | $timeStr | ${rec.appLabel} | ${rec.senderName}] Incoming: \"$incoming\" | Reply: \"$reply\"")
         }
         sb.appendLine("PROACTIVE BRIEFING ETIQUETTE RULES (MANDATORY):")
-        sb.appendLine("1. CASUAL GREETING / SESSION START: Deliver a crisp 1-2 sentence executive summary FIRST mentioning the exact counts, apps, and key senders (do NOT read every reply verbatim unless asked), then ask if $safeUser wants the full details.")
-        sb.appendLine("2. DIRECT COMMAND OR URGENT REQUEST: Complete $safeUser's requested task FIRST, then append a concise 1-sentence postscript about these handled messages.")
-        sb.appendLine("3. ZERO HALLUCINATION: Mention ONLY the exact apps, senders, counts, and replies listed above. NEVER invent or extrapolate messages.")
-        sb.appendLine("4. SINGLE DELIVERY: Deliver this summary ONCE in this opening turn. If $safeUser asks for deeper details or specific contacts/apps, call `get_autoreply_activity_report`.")
-        sb.appendLine("5. STRICT LANGUAGE LOCK: Speak/write the briefing strictly in ${language.displayLabel} following the active language lock rules.")
+        sb.appendLine("1. CASUAL GREETING / SESSION START: Give a crisp 1-2 sentence human update mentioning the exact counts, apps, and key senders (do NOT read every reply verbatim unless asked), then ask if $safeUser wants the full details.")
+        sb.appendLine("2. DIRECT COMMAND OR URGENT REQUEST: Complete $safeUser's requested task FIRST, then add a concise 1-sentence note about these handled messages.")
+        sb.appendLine("3. ZERO FABRICATION: Mention ONLY the exact apps, senders, counts, and replies listed above or returned from SQLite via `get_autoreply_activity_report`. If no record exists for a sender or topic, say so honestly.")
+        sb.appendLine("4. SINGLE DELIVERY: Deliver this summary ONCE. Do not repeat on reconnects. If $safeUser asks for deeper details, call `get_autoreply_activity_report`.")
+        sb.appendLine("5. STRICT LANGUAGE LOCK: Speak/write strictly in ${language.displayLabel} following the active language lock rules.")
         sb.append("[/UNBRIEFED_AUTOREPLY_BRIEFING]")
 
         val kickoffPrompt = when (language) {
             AssistantLanguage.HINGLISH ->
-                "Session connected. Briefly greet $safeUser in natural Hinglish (Roman script only) and immediately give a crisp 1-2 sentence executive summary of the [UNBRIEFED_AUTOREPLY_BRIEFING] messages handled while away, then ask if $safeUser wants the full details."
+                "Abhi baat shuru hui hai. $safeUser ko natural Hinglish (Roman script only) mein seedha 1-2 chhote sentences mein bataiye ki aapke door hone par [UNBRIEFED_AUTOREPLY_BRIEFING] mein kaun se messages handle hue, aur poochiye kya poori detail chahiye."
             AssistantLanguage.BENGLISH ->
-                "Session connected. Briefly greet $safeUser in natural Benglish (Roman script only) and immediately give a crisp 1-2 sentence executive summary of the [UNBRIEFED_AUTOREPLY_BRIEFING] messages handled while away, then ask if $safeUser wants the full details."
+                "Kotha shuru hoyeche. $safeUser-ke natural Benglish (Roman script only) te soja 1-2 chhoto sentence-e bolun [UNBRIEFED_AUTOREPLY_BRIEFING]-e kon message gulo handle hoyeche, ar jiggesh korun puro detail lagbe kina."
             AssistantLanguage.ENGLISH ->
-                "Session connected. Briefly greet $safeUser in natural English and immediately give a crisp 1-2 sentence executive summary of the [UNBRIEFED_AUTOREPLY_BRIEFING] messages handled while away, then ask if $safeUser wants the full details."
+                "Give $safeUser a natural, direct 1-2 sentence summary in English of the [UNBRIEFED_AUTOREPLY_BRIEFING] messages handled while away, and ask if they want the full details."
         }
 
         return BriefingInjectionPayload(

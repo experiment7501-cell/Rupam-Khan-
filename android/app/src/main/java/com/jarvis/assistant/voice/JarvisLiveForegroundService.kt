@@ -58,6 +58,12 @@ class JarvisLiveForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                val intentToken = intent.getLongExtra(EXTRA_SESSION_TOKEN, -1L)
+                val forceStop = intent.getBooleanExtra(EXTRA_FORCE_STOP, false)
+                if (shouldIgnoreStopIntent(intentToken, forceStop)) {
+                    return if (running) START_STICKY else START_NOT_STICKY
+                }
+                minValidSessionToken = sessionTokenCounter.incrementAndGet()
                 onControlAction?.invoke(ACTION_STOP)
                 if (com.jarvis.assistant.JarvisScreenShareService.isRunning()) {
                     val stopScreenIntent = Intent(this, com.jarvis.assistant.JarvisScreenShareService::class.java).apply {
@@ -222,6 +228,7 @@ class JarvisLiveForegroundService : Service() {
 
         val stopIntent = Intent(this, JarvisLiveForegroundService::class.java).apply {
             action = ACTION_STOP
+            putExtra(EXTRA_FORCE_STOP, true)
         }
         val stopPending = PendingIntent.getService(this, 102, stopIntent, immutableFlag)
 
@@ -297,7 +304,36 @@ class JarvisLiveForegroundService : Service() {
         const val EXTRA_WITH_CAMERA = "withCamera"
         const val EXTRA_WITH_SCREEN_PROJECTION = "withScreenProjection"
         const val EXTRA_PLAYBACK_ONLY = "playbackOnly"
+        const val EXTRA_SESSION_TOKEN = "liveSessionToken"
+        const val EXTRA_FORCE_STOP = "forceStop"
         const val MAX_WAKELOCK_TIMEOUT_MS = 20L * 60L * 1000L
+
+        private val sessionTokenCounter = java.util.concurrent.atomic.AtomicLong(0L)
+
+        @Volatile
+        private var minValidSessionToken: Long = 0L
+
+        @JvmStatic
+        fun currentSessionToken(): Long = sessionTokenCounter.get()
+
+        @JvmStatic
+        fun beginSessionToken(): Long {
+            val token = sessionTokenCounter.incrementAndGet()
+            minValidSessionToken = token
+            return token
+        }
+
+        @JvmStatic
+        fun shouldIgnoreStopIntent(intentSessionToken: Long, forceStop: Boolean): Boolean {
+            if (forceStop) return false
+            return intentSessionToken > 0L && intentSessionToken < minValidSessionToken
+        }
+
+        @JvmStatic
+        fun resetSessionTokensForTesting() {
+            sessionTokenCounter.set(0L)
+            minValidSessionToken = 0L
+        }
 
         @Volatile
         var running: Boolean = false
@@ -328,12 +364,14 @@ class JarvisLiveForegroundService : Service() {
             withScreenProjection: Boolean = false,
             playbackOnly: Boolean = false
         ): Boolean {
+            val token = beginSessionToken()
             val intent = Intent(context.applicationContext, JarvisLiveForegroundService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_STATUS_TEXT, statusText)
                 putExtra(EXTRA_WITH_CAMERA, withCamera && !playbackOnly)
                 putExtra(EXTRA_WITH_SCREEN_PROJECTION, withScreenProjection && !playbackOnly)
                 putExtra(EXTRA_PLAYBACK_ONLY, playbackOnly)
+                putExtra(EXTRA_SESSION_TOKEN, token)
             }
             return try {
                 ContextCompat.startForegroundService(context.applicationContext, intent)
@@ -363,12 +401,16 @@ class JarvisLiveForegroundService : Service() {
             start(context, statusText = statusText, withCamera = withCamera, withScreenProjection = false)
         }
 
-        fun stop(context: Context) {
+        fun stop(context: Context, forceStop: Boolean = true, sessionToken: Long = currentSessionToken()) {
             liveVoiceSessionActive = false
             mediaCoexistListening = false
             if (!running) return
             val intent = Intent(context.applicationContext, JarvisLiveForegroundService::class.java).apply {
                 action = ACTION_STOP
+                putExtra(EXTRA_FORCE_STOP, forceStop)
+                if (sessionToken > 0L) {
+                    putExtra(EXTRA_SESSION_TOKEN, sessionToken)
+                }
             }
             runCatching { context.applicationContext.startService(intent) }
         }

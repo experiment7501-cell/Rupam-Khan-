@@ -874,10 +874,28 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                             liveBriefingKickoffSent.compareAndSet(false, true)
                         ) {
                             liveClient.sendUserTextTurn(kickoff)
+                            // One-shot consumed semantics: mark delivered briefing IDs & watermark immediately on dispatch
+                            val deliveredIds = pendingLiveBriefingIds.getAndSet(emptyList())
+                            val wm = pendingBriefingWatermarkTs.getAndSet(0L)
+                            val curDay = activeDayKeyRef.get()
+                            pendingLiveKickoffPrompt.set(null)
+                            if (!_liveState.value.isIncognitoLive && (deliveredIds.isNotEmpty() || (wm > 0L && !curDay.isNullOrBlank()))) {
+                                viewModelScope.launch(Dispatchers.IO) {
+                                    if (deliveredIds.isNotEmpty()) {
+                                        AutoReplyBriefingCoordinator.markBatchBriefedByVoiceOrChat(appContext, deliveredIds)
+                                    }
+                                    if (wm > 0L && !curDay.isNullOrBlank()) {
+                                        vault.updateHubBriefedAutoReplyWatermark(curDay, wm)
+                                    }
+                                }
+                            }
                         }
                     } else {
                         // Silent auto-recovery after mid-call WebSocket reconnect or Direct-Intent Bypass: never repeat greeting
                         pendingReturnGreetingTurn.set(false)
+                        pendingLiveKickoffPrompt.set(null)
+                        pendingLiveBriefingIds.set(emptyList())
+                        pendingBriefingWatermarkTs.set(0L)
                         liveBriefingKickoffSent.set(true)
                     }
                 }
@@ -1010,6 +1028,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     )
                     val trimmedCandidate = mergedUserCaption.trim()
                     if (trimmedCandidate.isNotEmpty()) {
+                        audioEngine.bargeInDetector.setActivePartialTranscript(trimmedCandidate)
                         pendingUncommittedUserLine.set(trimmedCandidate)
                         val lateAnchored = liveTranscriptBubbleOrderer.onUserTranscript(trimmedCandidate)
                         if (lateAnchored != null && !_liveState.value.isIncognitoLive) {
@@ -1151,28 +1170,9 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                             Regex("(?i)\\b(show\\s+me|dikhao|highlight\\s+karo|kahan\\s+hai|pc|laptop|pe|par|where\\s+is)\\b"),
                             ""
                         ).trim().take(36).ifBlank { "Here" }
-                        val sp = com.jarvis.assistant.sky.SkyVisualSpotlightPayload(
-                            spotlightId = "sp_fp_${System.currentTimeMillis()}",
-                            left = 160,
-                            top = 320,
-                            right = 420,
-                            bottom = 440,
-                            label = label,
-                            arrowDir = "down",
-                            ttlMs = 6_000L,
-                            mode = com.jarvis.assistant.sky.SpotlightMode.GUIDE_ME,
-                            taskEpoch = com.jarvis.assistant.automation.TaskEpochCoordinator.currentEpoch(),
-                            coordsArePhysical = true
+                        liveClient.sendSystemStatusUpdate(
+                            "[VISUAL_SPOTLIGHT_UNAVAILABLE] PC screen par '$label' highlight karne ke liye exact element coordinates nahi mili. Pehle screen inspect kijiye ya exact bounds dijiye."
                         )
-                        viewModelScope.launch(Dispatchers.IO) {
-                            val env = sp.toJson()
-                                .put("type", "rpc_request")
-                                .put("method", "sky_visual_spotlight")
-                            val ok = com.jarvis.assistant.pcautomation.ZeroTouchPcTunnel.getInstance(appContext).sendPushEnvelope(env)
-                            liveClient.sendSystemStatusUpdate(
-                                if (ok) "[VISUAL_SPOTLIGHT_SHOWN] Highlighting '$label' on Windows PC." else "[VISUAL_SPOTLIGHT_PENDING] PC tunnel offline."
-                            )
-                        }
                     } else if (zeroTouchTunnelSnapshot.value.isConnected &&
                         com.jarvis.assistant.youtube.YouTubeSmartResolver.parsePcYouTubeCommand(text) != null
                     ) {
@@ -1602,15 +1602,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         liveClient.isWingmanActiveProvider = {
             com.jarvis.assistant.hyperawareness.SocialContextShield.isActive(System.currentTimeMillis())
         }
-        liveClient.onGapAwareSessionOpenerCallback = { opener, gapMs ->
-            if (gapMs >= com.jarvis.assistant.voice.GeminiLiveClient.MIN_GAP_FOR_SESSION_OPENER_MS &&
-                opener.isNotBlank() &&
-                !com.jarvis.assistant.voice.SilentHoldMuteController.snapshot.value.isPaused
-            ) {
-                liveClient.sendSystemStatusUpdate(
-                    "Session resumed after ${gapMs / 1000L}s gap. Natural opener cue: \"$opener\""
-                )
-            }
+        liveClient.onGapAwareSessionOpenerCallback = { _, _ ->
+            // Mid-conversation reconnects stay silent — never announce "Session resumed after Xs gap" or replay briefings.
         }
         // Phase 4 Hyper-Awareness <100ms instant Silent Hold & Hardware Shield initialization
         ConversationalHyperAwarenessEngine.setImmediateCallbacks(
@@ -1722,6 +1715,25 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         audioEngine.onTurnBoundaryResetCallback = {
             audioEngine.bargeInDetector.clearActivePartialTranscript()
         }
+        com.jarvis.assistant.voice.ProactiveFollowUpMicController.setWakeWordArbiterHooks(
+            onReleaseWakeWord = {
+                stopBackgroundVoiceStandby(keepAlive = false, awaitAudioRelease = false, forceStop = false)
+            },
+            onRearmWakeWord = {
+                if (settingsStore.current.allTimeBgVoice &&
+                    !_liveState.value.isActive &&
+                    !voiceSessionRequested.get()
+                ) {
+                    startBackgroundVoiceStandby()
+                }
+            },
+            onReleaseWakeWordAsync = { onReleased ->
+                bgVoiceStandbyRequested = false
+                JarvisVoiceService.setAudioStreamListener(null)
+                JarvisVoiceService.setKeepAliveRequested(false)
+                JarvisVoiceService.releaseMicForLiveHandoverAsync { onReleased() }
+            }
+        )
         viewModelScope.launch {
             audioEngine.audioLevelFlow.collect { level ->
                 _combinedAudioLevel.value = level
@@ -2507,7 +2519,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
         interruptedByNetworkDrop.set(false)
         stopAnySpokenReply()
-        stopBackgroundVoiceStandby(keepAlive = false, awaitAudioRelease = true)
+        stopBackgroundVoiceStandby(keepAlive = false, awaitAudioRelease = false, forceStop = false)
         assistantTurnBuffer.clear()
         pendingUncommittedUserLine.set("")
         liveTranscriptBubbleOrderer.reset()
@@ -2852,6 +2864,9 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 liveBriefingKickoffSent.set(true)
             }
 
+            com.jarvis.assistant.voice.ProactiveFollowUpMicController.releaseWakeWordAndAwait()
+            if (!voiceSessionRequested.get()) return@launch
+
             val audioStarted = audioEngine.start { pcmChunk ->
                 if (com.jarvis.assistant.voice.SilentHoldMuteController.shouldBlockAudioUplink()) {
                     return@start
@@ -3020,7 +3035,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             )
         }
         if (settingsStore.current.allTimeBgVoice) {
-            startBackgroundVoiceStandby()
+            com.jarvis.assistant.voice.ProactiveFollowUpMicController.scheduleWakeWordRearmAfterPlayback()
         }
     }
 
@@ -3051,7 +3066,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         } else {
             pendingEnableAllTimeBgVoice = false
             settingsStore.update { it.copy(allTimeBgVoice = false) }
-            stopBackgroundVoiceStandby(keepAlive = false, awaitAudioRelease = false)
+            stopBackgroundVoiceStandby(keepAlive = false, awaitAudioRelease = false, forceStop = true)
             showToast("All-Time Background Voice disabled.")
         }
     }
@@ -3126,11 +3141,13 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
     private fun stopBackgroundVoiceStandby(
         keepAlive: Boolean = false,
-        awaitAudioRelease: Boolean = false
+        awaitAudioRelease: Boolean = false,
+        forceStop: Boolean = false
     ) {
         val wasActiveOrRequested = bgVoiceStandbyRequested ||
             JarvisVoiceService.isServiceRunning() ||
             JarvisVoiceService.isKeepAliveRequested()
+        val tokenAtStop = JarvisVoiceService.currentStandbySessionToken()
         bgVoiceStandbyRequested = false
         JarvisVoiceService.setAudioStreamListener(null)
         if (!keepAlive) {
@@ -3142,6 +3159,10 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         if (wasActiveOrRequested || JarvisVoiceService.isServiceRunning()) {
             val stopIntent = Intent(appContext, JarvisVoiceService::class.java).apply {
                 action = JarvisVoiceService.ACTION_STOP
+                putExtra(JarvisVoiceService.EXTRA_FORCE_STOP, forceStop)
+                if (tokenAtStop > 0L) {
+                    putExtra(JarvisVoiceService.EXTRA_SESSION_TOKEN, tokenAtStop)
+                }
             }
             runCatching { appContext.startService(stopIntent) }
         }
@@ -3859,7 +3880,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     includeWebSearchDeclarationAlways = false,
                     queryHint = effectivePrompt,
                     isLiveVoice = false,
-                    compactRouting = true
+                    compactRouting = true,
+                    sessionRouterKey = targetSessionId
                 )
                 val toolLogs = mutableListOf<ToolLogEntry>()
                 pendingPcScreenshotForChat.set(null)
@@ -4250,6 +4272,9 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         _chatErrorState.value = null
         _pendingImageBase64.value = null
         _pendingAttachment.value = null
+        _activeSessionId.value?.let { prevSessionId ->
+            AssistantPersonality.resetChatToolRouterSession(prevSessionId)
+        }
         _activeSessionId.value = null
         _activeSessionMessages.value = emptyList()
         _activeSessionSegments.value = emptyList()

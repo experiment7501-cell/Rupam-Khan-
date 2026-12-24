@@ -368,7 +368,7 @@ class JarvisV7AuditBatches1To5RegressionTest {
         )
         assertTrue(soulSection.contains("[REAL_HUMAN_SOUL"))
         assertTrue(soulSection.contains("ANTI-YES-MAN"))
-        assertTrue(soulSection.contains("Dost"))
+        assertTrue(soulSection.contains("Sir"))
         assertTrue(soulSection.length <= 2_400)
 
         // Lean budgeted context keeps token count well under cap

@@ -95,11 +95,9 @@ class JarvisWave1SmartGuardsAndLiveTest {
             "resume_tok_abc123",
             enabledPayload.getJSONObject("sessionResumption").getString("handle")
         )
-        assertEquals(
-            "MINIMAL",
-            enabledPayload.getJSONObject("generationConfig")
-                .getJSONObject("thinkingConfig")
-                .getString("thinkingLevel")
+        assertFalse(
+            "Wave 5A omits thinkingConfig by default on Live models to prevent 1007 errors",
+            enabledPayload.getJSONObject("generationConfig").has("thinkingConfig")
         )
         assertTrue(
             enabledPayload.getJSONObject("proactivity").getBoolean("proactiveAudio")

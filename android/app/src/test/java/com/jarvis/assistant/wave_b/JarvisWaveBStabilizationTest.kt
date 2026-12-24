@@ -119,10 +119,10 @@ class JarvisWaveBStabilizationTest {
     }
 
     @Test
-    fun bargeIn_triggersUnder30ms_andIgnoresSteadyFanNoise() {
+    fun bargeIn_triggersAfterSustainedSpeech_andIgnoresSteadyFanNoise() {
         assertTrue(
-            "BARGE_IN_MIN_SUSTAINED_SPEECH_MS must be < 30ms",
-            AdaptiveBargeInDetector.BARGE_IN_MIN_SUSTAINED_SPEECH_MS < 30L
+            "BARGE_IN_MIN_SUSTAINED_SPEECH_MS must be in 180..220ms (Wave 5A echo/click guard)",
+            AdaptiveBargeInDetector.BARGE_IN_MIN_SUSTAINED_SPEECH_MS in 180L..220L
         )
         val detector = AdaptiveBargeInDetector()
         repeat(10) { idx ->
@@ -137,7 +137,6 @@ class JarvisWaveBStabilizationTest {
             )
             assertFalse(fanEval.action == AdaptiveBargeInAction.TRIGGER_BARGE_IN)
         }
-        // Loudspeaker (MODE_NORMAL) requires 55–75ms sustained speech to avoid self-cutoffs (<30ms stays CONTINUE_MONITORING)
         val speakerTransientEval = detector.onCaptureFrame(
             rms = 0.18f,
             spectralFlatness = 0.20f,
@@ -149,18 +148,25 @@ class JarvisWaveBStabilizationTest {
         )
         assertEquals(AdaptiveBargeInAction.CONTINUE_MONITORING, speakerTransientEval.action)
 
-        // Headset/earbuds keep instant <30ms barge-in onset
+        // Headset/earbuds require sustained speech (>= 180ms) before triggering barge-in
         detector.resetUtterance()
-        val headsetSpeechEval = detector.onCaptureFrame(
-            rms = 0.18f,
-            spectralFlatness = 0.20f,
-            frameDurationMs = 20L,
-            aiSpeaking = true,
-            isHeadsetConnected = true,
-            inPostSpeechEchoLockout = false,
-            nowMs = 2_100L
-        )
-        assertEquals(AdaptiveBargeInAction.TRIGGER_BARGE_IN, headsetSpeechEval.action)
+        var triggered = false
+        for (i in 0 until 10) {
+            val eval = detector.onCaptureFrame(
+                rms = 0.18f,
+                spectralFlatness = 0.20f,
+                frameDurationMs = 20L,
+                aiSpeaking = true,
+                isHeadsetConnected = true,
+                inPostSpeechEchoLockout = false,
+                nowMs = 2_100L + i * 20L
+            )
+            if (eval.action == AdaptiveBargeInAction.TRIGGER_BARGE_IN) {
+                triggered = true
+                break
+            }
+        }
+        assertTrue(triggered)
     }
 
     @Test

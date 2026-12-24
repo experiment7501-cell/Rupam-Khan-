@@ -2317,14 +2317,26 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
         importance: Int = 3
     ): MemoryItem {
         val cleanFact = fact.trim()
+        val scrubbed = com.jarvis.assistant.hyperawareness.Turn1UserMemoryExtractor.scrubSensitiveContent(cleanFact)
+        if (scrubbed == null) {
+            return MemoryItem(
+                id = "",
+                category = category,
+                fact = "",
+                confidence = 0f,
+                importance = 1,
+                createdAtMs = 0L,
+                updatedAtMs = 0L
+            )
+        }
         val now = System.currentTimeMillis()
         val existing = _memories.value.firstOrNull {
-            (id != null && it.id == id) || it.fact.equals(cleanFact, ignoreCase = true)
+            (id != null && it.id == id) || it.fact.equals(scrubbed, ignoreCase = true)
         }
         val item = MemoryItem(
             id = existing?.id ?: id ?: "mem_${UUID.randomUUID().toString().take(8)}",
             category = category,
-            fact = cleanFact,
+            fact = scrubbed,
             confidence = confidence.coerceIn(0.1f, 1.0f),
             importance = importance.coerceIn(1, 5),
             createdAtMs = existing?.createdAtMs ?: now,
@@ -2354,7 +2366,11 @@ class JarvisVaultDatabase private constructor(private val appContext: Context) :
     fun deleteMemoryByQuery(query: String): Int {
         val q = query.trim().lowercase()
         if (q.isEmpty()) return 0
-        val toDelete = _memories.value.filter { it.fact.lowercase().contains(q) }
+        val boundaryRegex = Regex("(?<![\\p{L}\\p{N}_])${Regex.escape(q)}(?![\\p{L}\\p{N}_])", RegexOption.IGNORE_CASE)
+        val toDelete = _memories.value.filter { mem ->
+            val factLower = mem.fact.trim().lowercase()
+            factLower == q || boundaryRegex.containsMatchIn(mem.fact)
+        }
         toDelete.forEach { writableDatabase.delete("memories", "id = ?", arrayOf(it.id)) }
         _memories.value = queryMemories()
         return toDelete.size

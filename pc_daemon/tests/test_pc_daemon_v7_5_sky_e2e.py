@@ -780,11 +780,12 @@ class TestJarvisV75SkyWave1AndContinuity(unittest.TestCase):
         self.assertTrue(ok_persist)
         self.assertGreaterEqual(attempts["n"], 3)
 
-        # 4g. Warm "Dost" + Aap/Apni respect projection & custom name override
+        # 4g. Unified respectful "Sir" + Aap/Apni projection & custom name override (no fake Bond Stage/Roast Tolerance)
         prompt_default = reloaded.build_pc_continuity_prompt_context(user_text="Status bataiye")
-        self.assertIn("Dost", prompt_default)
-        self.assertIn("CLOSE_FRIEND", prompt_default)
-        self.assertIn("82", prompt_default)
+        self.assertIn("Sir", prompt_default)
+        self.assertNotIn("Bond Stage:", prompt_default)
+        self.assertNotIn("Roast Tolerance:", prompt_default)
+        self.assertNotIn("[redacted_disrespect]", prompt_default)
         self.assertIn("Keep Hinglish replies", prompt_default)
         self.assertIn("[phone]", prompt_default)
         self.assertIn("[pc]", prompt_default)
@@ -902,10 +903,11 @@ class TestJarvisV75SkyWave1AndContinuity(unittest.TestCase):
                 self.assertTrue(mod_resp["ok"])
                 prompt_resp = await client.send_signed_envelope(cfg["token"], cfg["deviceId"], "rpc_request", {"method": "sky/continuity_prompt", "userText": "Kemon aachen?"})
                 self.assertTrue(prompt_resp["ok"])
-                self.assertIn("BEST_FRIEND", prompt_resp["prompt"])
-                self.assertIn("91", prompt_resp["prompt"])
+                self.assertIn("Sir", prompt_resp["prompt"])
+                self.assertNotIn("Bond Stage:", prompt_resp["prompt"])
+                self.assertNotIn("Roast Tolerance:", prompt_resp["prompt"])
+                self.assertNotIn("[redacted_disrespect]", prompt_resp["prompt"])
                 self.assertIn("Keep Apni respect", prompt_resp["prompt"])
-                self.assertIn("Dost", prompt_resp["prompt"])
 
                 # 4. Verify v6/status preserves locked versions AND returns all 15 heartbeat fields
                 st_resp = await client.send_signed_envelope(cfg["token"], cfg["deviceId"], "rpc_request", {"method": "v6/status"})
@@ -3466,9 +3468,9 @@ class TestJarvisV75SkyWave6FinalE2E(unittest.TestCase):
         self.assertEqual(rt["activityHandling"], "START_OF_ACTIVITY_INTERRUPTS")
         vad = rt["automaticActivityDetection"]
         self.assertEqual(vad["startOfSpeechSensitivity"], "START_SENSITIVITY_LOW")
-        self.assertEqual(vad["endOfSpeechSensitivity"], "END_SENSITIVITY_HIGH")
-        self.assertEqual(vad["prefixPaddingMs"], 150)
-        self.assertEqual(vad["silenceDurationMs"], 380)
+        self.assertEqual(vad["endOfSpeechSensitivity"], "END_SENSITIVITY_LOW")
+        self.assertEqual(vad["prefixPaddingMs"], 300)
+        self.assertEqual(vad["silenceDurationMs"], 850)
 
         self.assertEqual(SLICE_BYTES_24K_20MS, 960)
         self.assertEqual(PREROLL_16K_300MS_BYTES, 9600)

@@ -1146,12 +1146,32 @@ class NativeToolExecutor(
                 base
             }
 
-            "get_jarvis_self_status" -> JarvisSelfAwareness.buildStatusJson(
-                appContext = appContext,
-                settingsStore = settingsStore,
-                vault = vault,
-                deviceController = deviceController
-            )
+            "get_jarvis_self_status" -> {
+                val statusJson = JarvisSelfAwareness.buildStatusJson(
+                    appContext = appContext,
+                    settingsStore = settingsStore,
+                    vault = vault,
+                    deviceController = deviceController
+                )
+                val timelineArr = JSONArray()
+                runCatching {
+                    val page = com.jarvis.assistant.memory.UnifiedTimelineRepository
+                        .getInstance(appContext)
+                        .loadPage(limit = 10)
+                    page.items.forEach { ev ->
+                        timelineArr.put(
+                            JSONObject()
+                                .put("surface", ev.surface)
+                                .put("role", ev.role)
+                                .put("content", ev.content.take(240))
+                                .put("timestamp_ms", ev.createdAtMs)
+                        )
+                    }
+                }
+                statusJson.put("recent_unified_timeline", timelineArr)
+                statusJson.put("unified_timeline_count", timelineArr.length())
+                statusJson
+            }
 
             "manage_reminder" -> handleReminderTool(args, lowerName)
 

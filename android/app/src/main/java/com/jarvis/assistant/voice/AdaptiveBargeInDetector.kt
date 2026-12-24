@@ -207,9 +207,9 @@ class AdaptiveBargeInDetector {
     }
 
     companion object {
-        const val BARGE_IN_MIN_SUSTAINED_SPEECH_MS = 20L
-        /** Loudspeaker (MODE_NORMAL) sustained-speech threshold (55–75ms) to prevent self-cutoffs. */
-        const val SPEAKERPHONE_BARGE_IN_MIN_SUSTAINED_SPEECH_MS = 65L
+        const val BARGE_IN_MIN_SUSTAINED_SPEECH_MS = 180L
+        /** Loudspeaker sustained-speech threshold (200ms) to prevent echo/click self-cutoffs. */
+        const val SPEAKERPHONE_BARGE_IN_MIN_SUSTAINED_SPEECH_MS = 200L
         const val MAX_BARGE_IN_FLUSH_BUDGET_MS = 120L
         const val SHORT_BACKCHANNEL_MAX_MS = 240L
         const val MIN_TONAL_SPEECH_CONFIDENCE = 0.24f
