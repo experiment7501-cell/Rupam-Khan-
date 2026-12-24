@@ -82,16 +82,15 @@ def _try_libreoffice_pdf(src: Path, out_dir: Path) -> Optional[Path]:
     soffice = shutil.which("soffice") or shutil.which("libreoffice")
     if not soffice:
         return None
+    from bridge_security import run_subprocess_safe
+
     try:
-        proc = subprocess.run(
+        rc, _, _ = run_subprocess_safe(
             [soffice, "--headless", "--convert-to", "pdf", "--outdir", str(out_dir), str(src)],
-            capture_output=True,
-            text=True,
-            timeout=30,
-            shell=False,
+            timeout_sec=30.0,
         )
         expected = out_dir / f"{src.stem}.pdf"
-        if proc.returncode == 0 and expected.exists():
+        if rc == 0 and expected.exists():
             return expected
     except Exception:
         return None

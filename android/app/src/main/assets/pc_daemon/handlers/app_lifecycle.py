@@ -53,8 +53,10 @@ def handle_app_launch_by_name(ctx: ExecutionContext, args: Dict[str, Any]) -> Ex
         )
     launched_pid = 0
     if not ctx.dry_run_os_effects:
+        from bridge_security import detached_gui_popen_kwargs
+
         try:
-            proc = subprocess.Popen(argv, shell=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            proc = subprocess.Popen(argv, **detached_gui_popen_kwargs())
             launched_pid = proc.pid
         except OSError as exc:
             return ExecutionResult(ok=False, message=f"Could not launch '{alias}': {exc}", error="LAUNCH_FAILED")

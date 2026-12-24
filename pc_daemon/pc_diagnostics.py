@@ -22,29 +22,14 @@ import threading
 import time
 from typing import Any, Deque, Dict, List, Optional, Tuple
 
+from bridge_security import SecretRedactingLogFilter, attach_secret_redaction_filter, redact_secrets
 
 MAX_DIAGNOSTIC_RING = 50
 NON_FATAL_DEDUP_WINDOW_SEC = 10.0
 
-_SECRET_PATTERNS: Tuple[Tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"AIza[0-9A-Za-z_\-]{12,}"), "AIza***REDACTED***"),
-    (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9\-._~+/]+=*"), r"\1***REDACTED***"),
-    (
-        re.compile(r"""(?i)((?:api[_-]?key|token|secret|password|auth[_-]?token|pairing[_-]?token)\s*[:=]\s*["']?)[^\s"',;}]+"""),
-        r"\1***REDACTED***",
-    ),
-)
-
 _LOCK = threading.RLock()
 _RING: Deque[Dict[str, Any]] = deque(maxlen=MAX_DIAGNOSTIC_RING)
 _DEDUP_TIMESTAMPS: Dict[str, float] = {}
-
-
-def redact_secrets(raw: str) -> str:
-    text = str(raw or "")
-    for pattern, repl in _SECRET_PATTERNS:
-        text = pattern.sub(repl, text)
-    return text
 
 
 def log_non_fatal(

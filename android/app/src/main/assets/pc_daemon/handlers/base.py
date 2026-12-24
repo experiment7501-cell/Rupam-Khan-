@@ -32,6 +32,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from bridge_security import (
+    atomic_write_json,
+    is_sensitive_os_path,
+    run_subprocess_safe,
+    validate_safe_path,
+    windows_no_window_flags,
+)
+
 try:
     import psutil  # type: ignore
 except ImportError:  # pragma: no cover
@@ -152,11 +160,7 @@ def is_secret_or_otp_context(text: str) -> bool:
 
 
 def is_sensitive_path(path_str: str) -> bool:
-    lowered = path_str.replace("/", "\\").lower()
-    for frag in SENSITIVE_PATH_FRAGMENTS:
-        if frag.replace("/", "\\") in lowered:
-            return True
-    return False
+    return is_sensitive_os_path(path_str)
 
 
 @contextlib.contextmanager
@@ -296,10 +300,7 @@ class ExecutionContext:
             return False, err
         self.learned_macros[clean_id] = valid_steps
         try:
-            self.learned_macros_path.parent.mkdir(parents=True, exist_ok=True)
-            tmp_path = self.learned_macros_path.with_suffix(".json.tmp")
-            tmp_path.write_text(_json.dumps(self.learned_macros, ensure_ascii=False, indent=2), encoding="utf-8")
-            _os.replace(tmp_path, self.learned_macros_path)
+            atomic_write_json(self.learned_macros_path, self.learned_macros, indent=2, ensure_ascii=False)
             return True, None
         except Exception as exc:
             return False, f"MACRO_PERSIST_FAILED:{exc}"
@@ -308,23 +309,16 @@ class ExecutionContext:
         raw = (raw_path or "").strip()
         if not raw:
             return self.workspace_root
-        if ".." in Path(raw).parts:
-            raise PermissionError("Path traversal ('..') is blocked by JARVIS safety policy.")
-        candidate = Path(raw)
-        if not candidate.is_absolute():
-            candidate = self.workspace_root / candidate
-        resolved = candidate.resolve()
-        if is_sensitive_path(str(resolved)):
-            raise PermissionError(f"Access to sensitive path is blocked: {resolved.name}")
-        try:
-            resolved.relative_to(self.workspace_root)
-        except ValueError as exc:
-            raise PermissionError(
-                f"Path escapes confined workspace root ({self.workspace_root}): {resolved}"
-            ) from exc
-        if must_exist and not resolved.exists():
-            raise FileNotFoundError(f"Path not found: {resolved}")
-        return resolved
+        # Allow explicit absolute paths ONLY if they resolve inside `self.workspace_root`
+        # (matches existing unit tests while still blocking traversal, UNC, ADS, device prefixes,
+        # reserved names, and sensitive OS paths lexically on both Linux & Windows!).
+        return validate_safe_path(
+            raw,
+            allowed_root=self.workspace_root,
+            allow_absolute=True,
+            must_exist=must_exist,
+            check_sensitive=True,
+        )
 
     def run_safe_command(
         self,
@@ -332,31 +326,17 @@ class ExecutionContext:
         cwd: Optional[Path] = None,
         timeout_sec: float = 15.0,
     ) -> Tuple[int, str, str]:
-        """Executes a process strictly with `shell=False` and tracks child PID for kill-switch."""
-        if not argv:
-            raise ValueError("Command argv cannot be empty.")
-        clean_argv = [str(part) for part in argv]
-        work_dir = str((cwd or self.workspace_root).resolve())
-        proc = subprocess.Popen(
-            clean_argv,
+        """Executes a process strictly with `shell=False`, child-tree kill, and non-hanging pipe teardown."""
+        work_dir = (cwd or self.workspace_root).resolve(strict=False)
+        ks = self.kill_switch
+        rc, out, err = run_subprocess_safe(
+            argv,
             cwd=work_dir,
-            shell=False,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
+            timeout_sec=timeout_sec,
+            register_pid_cb=(ks.register_child_pid if ks is not None else None),
+            unregister_pid_cb=(ks.unregister_child_pid if ks is not None else None),
         )
-        if self.kill_switch is not None:
-            self.kill_switch.register_child_pid(proc.pid)
-        try:
-            stdout, stderr = proc.communicate(timeout=timeout_sec)
-            return int(proc.returncode or 0), stdout or "", stderr or ""
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            stdout, stderr = proc.communicate()
-            return -1, stdout or "", (stderr or "") + "\nTimed out."
-        finally:
-            if self.kill_switch is not None:
-                self.kill_switch.unregister_child_pid(proc.pid)
+        return rc, out, err
 
     def send_hotkey_os(self, keys: Sequence[str]) -> Dict[str, Any]:
         normalized = [k.strip().lower() for k in keys if k.strip()]
@@ -446,6 +426,7 @@ class ExecutionContext:
     def write_clipboard_os(self, text: str) -> None:
         self.clipboard_buffer = text
         if sys.platform == "win32" and not self.dry_run_os_effects:
+            proc = None
             try:
                 proc = subprocess.Popen(
                     ["clip.exe"],
@@ -453,9 +434,18 @@ class ExecutionContext:
                     stdin=subprocess.PIPE,
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
+                    creationflags=windows_no_window_flags(),
                 )
                 proc.communicate(input=text.encode("utf-8"), timeout=3.0)
-            except Exception:
+            except subprocess.TimeoutExpired:
+                if proc is not None:
+                    proc.kill()
+                    try:
+                        proc.communicate(timeout=1.0)
+                    except (subprocess.TimeoutExpired, OSError):
+                        if proc.stdin is not None:
+                            proc.stdin.close()
+            except OSError:
                 pass
 
     def open_url_os(self, url: str) -> str:

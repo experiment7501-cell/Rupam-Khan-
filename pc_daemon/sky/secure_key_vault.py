@@ -275,14 +275,10 @@ class SecureKeyVault:
             persisted_dpapi = False
             if self._cipher.is_dpapi_available():
                 try:
+                    from bridge_security import atomic_write_bytes
+
                     blob = self._cipher.protect(clean_key.encode("utf-8"))
-                    self.vault_path.parent.mkdir(parents=True, exist_ok=True)
-                    tmp_path = self.vault_path.with_suffix(".dpapi.tmp")
-                    with open(tmp_path, "wb") as fh:
-                        fh.write(blob)
-                        fh.flush()
-                        os.fsync(fh.fileno())
-                    os.replace(tmp_path, self.vault_path)
+                    atomic_write_bytes(self.vault_path, blob)
                     persisted_dpapi = True
                 except Exception as exc:
                     LOGGER.error("DPAPI save failed (%s); refusing plaintext disk write.", exc)

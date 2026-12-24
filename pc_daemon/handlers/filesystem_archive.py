@@ -13,6 +13,8 @@ import zipfile
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Tuple
 
+from bridge_security import validate_zip_member
+
 from .base import (
     TIER_A_AUTO,
     TIER_B_VOICE_CONFIRM,
@@ -152,8 +154,8 @@ def handle_fs_unzip_archive(ctx: ExecutionContext, args: Dict[str, Any]) -> Exec
     extracted = 0
     with zipfile.ZipFile(archive, "r") as zf:
         for member in zf.infolist():
-            member_target = (dst_dir / member.filename).resolve()
-            member_target.relative_to(dst_dir.resolve())  # Zip-Slip protection
+            validate_zip_member(member, dst_dir)  # CVE-2026-3087 + symlink/ADS/reserved-name protection
+        for member in zf.infolist():
             zf.extract(member, dst_dir)
             extracted += 1
     return ExecutionResult(ok=True, message=f"Extracted {extracted} entry(ies) from '{archive.name}'.", data={"destination": str(dst_dir), "extractedCount": extracted})

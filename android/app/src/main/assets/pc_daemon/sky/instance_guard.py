@@ -79,14 +79,9 @@ class InstanceGuard:
         return default if val is None else bool(val)
 
     def _write_metadata_atomic(self, payload: Dict[str, Any]) -> None:
-        self.pid_file.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.pid_file.with_suffix(".pid.json.tmp")
-        text = json.dumps(payload, indent=2, sort_keys=True)
-        with open(tmp, "w", encoding="utf-8") as fh:
-            fh.write(text)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp, self.pid_file)
+        from bridge_security import atomic_write_json
+
+        atomic_write_json(self.pid_file, payload, indent=2, ensure_ascii=False)
 
     def acquire(self, manual_enabled: Optional[bool] = None) -> bool:
         with self._lock:

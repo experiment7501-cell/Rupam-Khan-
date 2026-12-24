@@ -53,6 +53,24 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from audio_shield import PcAudioShieldVad
+from bridge_security import (
+    AuthFailureRateLimiter,
+    DEFAULT_MAX_CONCURRENT_WS_CLIENTS,
+    DEFAULT_MAX_WS_PAYLOAD_BYTES,
+    DEFAULT_OPEN_HANDSHAKE_TIMEOUT_SEC,
+    TRUSTED_WS_ORIGINS_ALLOWLIST,
+    attach_secret_redaction_filter,
+    atomic_write_bytes,
+    atomic_write_json,
+    constant_time_token_equals,
+    install_safe_shutdown_signals,
+    install_win10054_exception_handler,
+    is_trusted_local_origin,
+    redact_secrets,
+    validate_payload_size,
+    validate_safe_path,
+    windows_no_window_flags,
+)
 from context_sensor import PcContextSensor
 from display_mapper import MultiMonitorDisplayMapper
 from handlers import CAPABILITY_SPECS, ExecutionContext, dispatch_capability
@@ -162,6 +180,7 @@ MAX_ANTI_REPLAY_SKEW_SEC = 30
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 LOGGER = logging.getLogger("jarvis.pc_daemon")
+attach_secret_redaction_filter(LOGGER)
 
 
 # ==============================================================================
@@ -216,6 +235,7 @@ def configure_daemon_logging(data_dir: Path, verbose: bool = False) -> Path:
 
     root = logging.getLogger()
     root.setLevel(logging.DEBUG if verbose else logging.INFO)
+    attach_secret_redaction_filter(root)
 
     # Cleanly flush, close, and remove existing handlers before creating a new SafeUtf8RotatingFileHandler
     close_daemon_log_handlers(root)
@@ -237,11 +257,13 @@ def configure_daemon_logging(data_dir: Path, verbose: bool = False) -> Path:
         backupCount=3,
     )
     file_handler.setFormatter(formatter)
+    attach_secret_redaction_filter(file_handler)
     root.addHandler(file_handler)
 
     if sys.stderr is not None and getattr(sys.stderr, "name", "") != os.devnull:
         stream_handler = logging.StreamHandler(sys.stderr)
         stream_handler.setFormatter(formatter)
+        attach_secret_redaction_filter(stream_handler)
         root.addHandler(stream_handler)
 
     return log_path
@@ -312,12 +334,15 @@ def verify_signed_phone_ping(
     if obj.get("type") != "jarvis_phone_ping_v56":
         return None
     device_id = str(obj.get("deviceId") or "").strip()
-    if device_id != expected_device_id:
+    if not constant_time_token_equals(device_id, expected_device_id):
         return None
-    reply_port = int(obj.get("replyPort") or -1)
+    try:
+        reply_port = int(obj.get("replyPort") or -1)
+        ts = int(obj.get("ts") or 0)
+    except (TypeError, ValueError):
+        return None
     if not (1024 <= reply_port <= 65535):
         return None
-    ts = int(obj.get("ts") or 0)
     if abs(now - ts) > MAX_ANTI_REPLAY_SKEW_SEC:
         return None
     nonce = str(obj.get("nonce") or "").strip()
@@ -378,6 +403,8 @@ def compute_spki_pin_from_cert_pem(cert_pem: bytes) -> str:
         stderr=subprocess.PIPE,
         check=True,
         shell=False,
+        timeout=10.0,
+        creationflags=windows_no_window_flags(),
     )
     proc_der = subprocess.run(
         ["openssl", "pkey", "-pubin", "-outform", "DER"],
@@ -386,6 +413,8 @@ def compute_spki_pin_from_cert_pem(cert_pem: bytes) -> str:
         stderr=subprocess.PIPE,
         check=True,
         shell=False,
+        timeout=10.0,
+        creationflags=windows_no_window_flags(),
     )
     digest = hashlib.sha256(proc_der.stdout).digest()
     return "sha256/" + base64.b64encode(digest).decode("ascii")
@@ -426,12 +455,12 @@ def generate_ecdsa_p256_cert(cert_path: Path, key_path: Path, common_name: str =
             encryption_algorithm=serialization.NoEncryption(),
         )
         cert_bytes = cert.public_bytes(serialization.Encoding.PEM)
-        key_path.write_bytes(key_bytes)
-        cert_path.write_bytes(cert_bytes)
+        atomic_write_bytes(key_path, key_bytes, mode=0o600)
+        atomic_write_bytes(cert_path, cert_bytes)
         _restrict_file_permissions(key_path)
         return compute_spki_pin_from_cert_pem(cert_bytes)
 
-    # OpenSSL CLI fallback (strictly shell=False)
+    # OpenSSL CLI fallback (strictly shell=False, bounded timeout, hidden console on Windows)
     subprocess.run(
         [
             "openssl", "req", "-x509", "-newkey", "ec",
@@ -446,6 +475,8 @@ def generate_ecdsa_p256_cert(cert_path: Path, key_path: Path, common_name: str =
         stderr=subprocess.PIPE,
         check=True,
         shell=False,
+        timeout=15.0,
+        creationflags=windows_no_window_flags(),
     )
     _restrict_file_permissions(key_path)
     return compute_spki_pin_from_cert_pem(cert_path.read_bytes())
@@ -460,10 +491,12 @@ def _restrict_file_permissions(path: Path) -> None:
             if user:
                 subprocess.run(
                     ["icacls", str(path), "/inheritance:r", "/grant:r", f"{user}:(R,W)"],
+                    stdin=subprocess.DEVNULL,
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                     shell=False,
                     timeout=5.0,
+                    creationflags=windows_no_window_flags(),
                 )
     except Exception:
         pass
@@ -497,7 +530,7 @@ def ensure_pairing_state(data_dir: Path, wss_port: int = DEFAULT_WSS_PORT, reset
         "certPath": str(cert_path),
         "keyPath": str(key_path),
     }
-    config_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    atomic_write_json(config_path, cfg, indent=2, mode=0o600)
     _restrict_file_permissions(config_path)
     return cfg
 
@@ -540,9 +573,15 @@ def render_ascii_qr(payload: str) -> str:
 class StdlibWebSocketConn:
     """Clean RFC-6455 server WebSocket wrapper over an asyncio TLS 1.3 StreamReader/StreamWriter."""
 
-    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    def __init__(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        max_size: int = DEFAULT_MAX_WS_PAYLOAD_BYTES,
+    ) -> None:
         self.reader = reader
         self.writer = writer
+        self.max_size = int(max_size)
         self.closed = False
         self._send_lock = asyncio.Lock()
 
@@ -570,6 +609,9 @@ class StdlibWebSocketConn:
                 length = struct.unpack("!H", await self.reader.readexactly(2))[0]
             elif length == 127:
                 length = struct.unpack("!Q", await self.reader.readexactly(8))[0]
+            if not validate_payload_size(length, self.max_size):
+                await self.close(1009, "Message too big")
+                return None
             mask_key = await self.reader.readexactly(4) if masked else b""
             payload = bytearray(await self.reader.readexactly(length))
             if masked:
@@ -621,9 +663,10 @@ class StdlibWebSocketConn:
 async def perform_rfc6455_server_handshake(
     reader: asyncio.StreamReader,
     writer: asyncio.StreamWriter,
+    max_size: int = DEFAULT_MAX_WS_PAYLOAD_BYTES,
 ) -> Optional[StdlibWebSocketConn]:
     try:
-        raw_req = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=5.0)
+        raw_req = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=DEFAULT_OPEN_HANDSHAKE_TIMEOUT_SEC)
     except Exception:
         return None
     lines = raw_req.decode("utf-8", errors="ignore").split("\r\n")
@@ -632,6 +675,12 @@ async def perform_rfc6455_server_handshake(
         if ":" in line:
             k, v = line.split(":", 1)
             headers[k.strip().lower()] = v.strip()
+    origin_header = headers.get("origin") if "origin" in headers else None
+    if not is_trusted_local_origin(origin_header):
+        writer.write(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
+        await writer.drain()
+        writer.close()
+        return None
     ws_key = headers.get("sec-websocket-key")
     if not ws_key:
         writer.write(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n")
@@ -647,7 +696,7 @@ async def perform_rfc6455_server_handshake(
     ).encode("ascii")
     writer.write(resp)
     await writer.drain()
-    return StdlibWebSocketConn(reader, writer)
+    return StdlibWebSocketConn(reader, writer, max_size=max_size)
 
 
 # ==============================================================================
@@ -804,6 +853,9 @@ class JarvisPcDaemonServer:
         self._push_clients: Set[Any] = set()
         self._client_send_locks: Dict[Any, asyncio.Lock] = {}
         self._background_chain_tasks: Set[asyncio.Task[Any]] = set()
+        self._auth_rate_limiter = AuthFailureRateLimiter(max_failures=8, window_sec=60.0, lockout_sec=60.0)
+        self._max_ws_clients: int = DEFAULT_MAX_CONCURRENT_WS_CLIENTS
+        self._max_ws_payload_bytes: int = DEFAULT_MAX_WS_PAYLOAD_BYTES
         self._synced_skills: Dict[str, Dict[str, Any]] = {}
         self._processed_event_ids: Set[str] = set()
         self._ws_server: Any = None
@@ -1074,8 +1126,44 @@ class JarvisPcDaemonServer:
         ctx.load_cert_chain(certfile=self.config["certPath"], keyfile=self.config["keyPath"])
         return ctx
 
+    def _build_ws_http_response(self, status_code: int, reason: str, message: str) -> Any:
+        try:
+            from websockets.datastructures import Headers  # type: ignore
+            from websockets.http11 import Response  # type: ignore
+
+            body = message.encode("utf-8")
+            headers = Headers([("Content-Type", "text/plain; charset=utf-8"), ("Content-Length", str(len(body)))])
+            return Response(status_code, reason, headers, body)
+        except Exception:
+            return None
+
+    async def _ws_process_request(self, connection: Any, request: Any) -> Any:
+        # 1. CSWSH (CWE-1385): Allow absent Origin (native Android ZeroTouchPcTunnel / OkHttp),
+        # strictly validate any present Origin against exact localhost/127.0.0.1 allowlist.
+        raw_headers = getattr(request, "headers", None)
+        origin_val: Optional[str] = None
+        if raw_headers is not None:
+            try:
+                origin_val = raw_headers.get("Origin")
+            except Exception:
+                origin_val = None
+        if not is_trusted_local_origin(origin_val):
+            return self._build_ws_http_response(403, "Forbidden", "Untrusted Origin")
+
+        # 2. Per-IP auth-failure rate-limit lockout
+        remote = getattr(connection, "remote_address", None)
+        client_ip = str(remote[0]) if isinstance(remote, tuple) and remote else "unknown"
+        if self._auth_rate_limiter.is_locked(client_ip):
+            return self._build_ws_http_response(429, "Too Many Requests", "Rate limit exceeded")
+
+        # 3. Bounded concurrent session cap
+        if len(self._active_clients) >= self._max_ws_clients:
+            return self._build_ws_http_response(503, "Service Unavailable", "Too many active connections")
+        return None
+
     async def start(self) -> None:
         self._loop = asyncio.get_running_loop()
+        install_win10054_exception_handler(self._loop)
         self.floating_overlay.start()
         is_lazy_pynput = type(getattr(self.hotkey_hub, "backend", None)).__name__ == "LazyPynputHotkeyBackend"
         if self.install_os_hooks or not is_lazy_pynput:
@@ -1098,14 +1186,21 @@ class JarvisPcDaemonServer:
         tls_ctx = self.build_tls_context()
 
         if websockets is not None:
+            serve_kwargs: Dict[str, Any] = {
+                "ssl": tls_ctx,
+                "origins": TRUSTED_WS_ORIGINS_ALLOWLIST,
+                "process_request": self._ws_process_request,
+                "open_timeout": DEFAULT_OPEN_HANDSHAKE_TIMEOUT_SEC,
+                "ping_interval": 15,
+                "ping_timeout": 15,
+                "close_timeout": 10,
+                "max_size": self._max_ws_payload_bytes,
+            }
             self._ws_server = await websockets.serve(
                 self._handle_websockets_client,
                 self.host,
                 self.wss_port,
-                ssl=tls_ctx,
-                ping_interval=15,
-                ping_timeout=15,
-                max_size=4 * 1024 * 1024,
+                **serve_kwargs,
             )
             sock = self._ws_server.sockets[0]
             self.actual_wss_port = int(sock.getsockname()[1])
@@ -1882,7 +1977,19 @@ class JarvisPcDaemonServer:
         await self._serve_authenticated_session(ws)
 
     async def _handle_stdlib_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        conn = await perform_rfc6455_server_handshake(reader, writer)
+        peer = writer.get_extra_info("peername")
+        client_ip = str(peer[0]) if isinstance(peer, tuple) and peer else "unknown"
+        if self._auth_rate_limiter.is_locked(client_ip):
+            writer.write(b"HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n")
+            await writer.drain()
+            writer.close()
+            return
+        if len(self._active_clients) >= self._max_ws_clients:
+            writer.write(b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n")
+            await writer.drain()
+            writer.close()
+            return
+        conn = await perform_rfc6455_server_handshake(reader, writer, max_size=self._max_ws_payload_bytes)
         if conn is None:
             return
         await self._serve_authenticated_session(conn)
@@ -1892,21 +1999,36 @@ class JarvisPcDaemonServer:
         token = self.config["token"]
         authenticated = False
         supports_push = False
+        session_tasks: Set[asyncio.Task[Any]] = set()
+        remote = getattr(ws, "remote_address", None)
+        if remote is None and hasattr(ws, "writer"):
+            remote = ws.writer.get_extra_info("peername")
+        client_ip = str(remote[0]) if isinstance(remote, tuple) and remote else "unknown"
 
         try:
+            if self._auth_rate_limiter.is_locked(client_ip):
+                await ws.close(4003, "Rate limit exceeded")
+                return
+            if len(self._active_clients) >= self._max_ws_clients:
+                await ws.close(1013, "Server busy")
+                return
+
             # Step 1: Receive auth_hello
-            raw_hello = await asyncio.wait_for(ws.recv(), timeout=6.0)
+            raw_hello = await asyncio.wait_for(ws.recv(), timeout=DEFAULT_OPEN_HANDSHAKE_TIMEOUT_SEC)
             if not raw_hello:
                 return
             hello = json.loads(raw_hello)
-            if hello.get("type") != "auth_hello":
+            if not isinstance(hello, dict) or hello.get("type") != "auth_hello":
+                self._auth_rate_limiter.record_failure(client_ip)
                 await ws.close(4001, "Expected auth_hello")
                 return
-            if str(hello.get("deviceId") or "").strip() != device_id:
+            if not constant_time_token_equals(str(hello.get("deviceId") or "").strip(), device_id):
+                self._auth_rate_limiter.record_failure(client_ip)
                 await ws.close(4003, "Unknown deviceId")
                 return
             client_nonce = str(hello.get("clientNonce") or "").strip()
             if len(client_nonce) < 16:
+                self._auth_rate_limiter.record_failure(client_ip)
                 await ws.close(4001, "Invalid clientNonce")
                 return
             supports_push = bool(
@@ -1944,19 +2066,27 @@ class JarvisPcDaemonServer:
             )
 
             # Step 3: Verify client's mutual auth_response (<= 30s skew + non-replayed nonce)
-            raw_resp = await asyncio.wait_for(ws.recv(), timeout=6.0)
+            raw_resp = await asyncio.wait_for(ws.recv(), timeout=DEFAULT_OPEN_HANDSHAKE_TIMEOUT_SEC)
             if not raw_resp:
                 return
             resp = json.loads(raw_resp)
-            if resp.get("type") != "auth_response":
+            if not isinstance(resp, dict) or resp.get("type") != "auth_response":
+                self._auth_rate_limiter.record_failure(client_ip)
                 await ws.close(4001, "Expected auth_response")
                 return
-            client_ts = int(resp.get("ts") or 0)
+            try:
+                client_ts = int(resp.get("ts") or 0)
+            except (TypeError, ValueError):
+                self._auth_rate_limiter.record_failure(client_ip)
+                await ws.close(4003, "Invalid handshake timestamp")
+                return
             now_sec = int(time.time())
             if abs(now_sec - client_ts) > MAX_ANTI_REPLAY_SKEW_SEC:
+                self._auth_rate_limiter.record_failure(client_ip)
                 await ws.close(4003, "Handshake timestamp expired")
                 return
-            if str(resp.get("serverNonce") or "") != server_nonce or str(resp.get("clientNonce") or "") != client_nonce:
+            if not constant_time_token_equals(str(resp.get("serverNonce") or ""), server_nonce) or not constant_time_token_equals(str(resp.get("clientNonce") or ""), client_nonce):
+                self._auth_rate_limiter.record_failure(client_ip)
                 await ws.close(4003, "Nonce mismatch")
                 return
             provided_mac = str(resp.get("clientMac") or "").strip().lower()
@@ -1969,13 +2099,16 @@ class JarvisPcDaemonServer:
                 epoch_sec=client_ts,
             )
             if not hmac.compare_digest(expected_mac, provided_mac):
+                self._auth_rate_limiter.record_failure(client_ip)
                 await ws.close(4003, "Invalid client HMAC")
                 return
             if not self.replay_cache.consume(f"ws|client|{client_nonce}|{server_nonce}|{client_ts}", now_sec):
+                self._auth_rate_limiter.record_failure(client_ip)
                 await ws.close(4003, "Replayed handshake rejected")
                 return
 
             # Step 4: Send auth_ok + record connect-time One-Soul snapshot request
+            self._auth_rate_limiter.record_success(client_ip)
             authenticated = True
             self._active_clients.add(ws)
             if supports_push:
@@ -2012,7 +2145,6 @@ class JarvisPcDaemonServer:
             # Long-running Wave 3 chains and approval waits run as tracked background tasks
             # so `ws.recv()` stays free for same-socket `sky_approval_response` & `sky_cancel_active_chain`!
             self._client_send_locks.setdefault(ws, asyncio.Lock())
-            session_tasks: Set[asyncio.Task[Any]] = set()
 
             while True:
                 raw_msg = await ws.recv()
@@ -2059,7 +2191,7 @@ class JarvisPcDaemonServer:
                         except asyncio.CancelledError:
                             raise
                         except Exception as exc:
-                            LOGGER.debug("Deferred RPC (%s) failed: %s", _method, exc)
+                            LOGGER.debug("Deferred RPC (%s) failed: %s", _method, redact_secrets(exc))
 
                     task = asyncio.create_task(_run_verified_deferred())
                     session_tasks.add(task)
@@ -2077,8 +2209,10 @@ class JarvisPcDaemonServer:
                     await self._safe_send_json(ws, reply)
                 if supports_push and self.continuity_engine.outbox_depth() > 0:
                     await self._flush_continuity_outbox_to_clients(target_clients=[ws])
+        except asyncio.CancelledError:
+            raise
         except Exception as exc:
-            LOGGER.debug("WSS session ended: %s", exc)
+            LOGGER.debug("WSS session ended: %s", redact_secrets(exc))
         finally:
             if authenticated:
                 self._active_clients.discard(ws)
@@ -2087,10 +2221,10 @@ class JarvisPcDaemonServer:
                 self._client_send_locks.pop(ws, None)
                 if was_push:
                     self.approval_coordinator.on_tunnel_disconnected()
-            for task in list(locals().get("session_tasks", set())):
+            for task in list(session_tasks):
                 if not task.done():
                     task.cancel()
-            pending_session = list(locals().get("session_tasks", set()))
+            pending_session = list(session_tasks)
             if pending_session:
                 await asyncio.gather(*pending_session, return_exceptions=True)
             try:
@@ -2099,14 +2233,21 @@ class JarvisPcDaemonServer:
                 pass
 
     def _verify_and_parse_envelope(self, raw_msg: str) -> Any:
+        if not validate_payload_size(len(raw_msg.encode("utf-8", errors="ignore")), self._max_ws_payload_bytes):
+            return {"type": "rpc_response", "requestId": "", "ok": False, "error": "PAYLOAD_TOO_LARGE"}
         try:
             env = json.loads(raw_msg)
         except Exception:
             return {"type": "rpc_response", "requestId": "", "ok": False, "error": "MALFORMED_JSON"}
+        if not isinstance(env, dict):
+            return {"type": "rpc_response", "requestId": "", "ok": False, "error": "MALFORMED_ENVELOPE"}
 
         msg_type = str(env.get("type") or "")
         req_id = str(env.get("requestId") or "")
-        ts = int(env.get("ts") or 0)
+        try:
+            ts = int(env.get("ts") or 0)
+        except (TypeError, ValueError):
+            return {"type": "rpc_response", "requestId": req_id, "ok": False, "error": "INVALID_TIMESTAMP"}
         payload_str = str(env.get("payload") or "")
         provided_hmac = str(env.get("hmac") or "").strip().lower()
         now_sec = int(time.time())
@@ -2122,6 +2263,8 @@ class JarvisPcDaemonServer:
         try:
             payload = json.loads(payload_str) if payload_str else {}
         except Exception:
+            return {"type": "rpc_response", "requestId": req_id, "ok": False, "error": "INVALID_PAYLOAD_JSON"}
+        if not isinstance(payload, dict):
             return {"type": "rpc_response", "requestId": req_id, "ok": False, "error": "INVALID_PAYLOAD_JSON"}
 
         # Any authenticated signed envelope refreshes the Dead-Man's Switch heartbeat
@@ -2978,8 +3121,19 @@ class JarvisPcDaemonServer:
             self._sky_router_commands_dispatched += 1
             self._wave5_router_dispatches += 1
             raw_fp = str(payload.get("path") or "").strip()
+            try:
+                safe_fp = validate_safe_path(raw_fp, allow_absolute=True, check_sensitive=True)
+            except PermissionError as exc:
+                return {
+                    "type": "rpc_response",
+                    "requestId": req_id,
+                    "ok": False,
+                    "error": "PATH_BLOCKED",
+                    "message": str(exc),
+                    "skyWave5Heartbeat": self.get_wave5_heartbeat(),
+                }
             res = await self.handoff_engine.send_file_to_phone(
-                Path(raw_fp),
+                safe_fp,
                 handoff_id=str(payload.get("handoff_id") or "") or None,
             )
             out = dict(res)
@@ -3110,16 +3264,11 @@ class JarvisPcDaemonServer:
 
     def _save_one_soul_state_atomically(self) -> bool:
         try:
-            target_path = os.path.join(self.exec_ctx.workspace_root or os.getcwd(), ".jarvis_one_soul_state.json")
-            dirname = os.path.dirname(os.path.abspath(target_path)) or "."
-            os.makedirs(dirname, exist_ok=True)
-            fd, tmp_path = tempfile.mkstemp(prefix="one_soul_", suffix=".tmp", dir=dirname)
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(self.one_soul_state, f, indent=2)
-            os.replace(tmp_path, target_path)
+            target_path = Path(self.exec_ctx.workspace_root or os.getcwd()) / ".jarvis_one_soul_state.json"
+            atomic_write_json(target_path, self.one_soul_state, indent=2)
             return True
         except Exception as exc:
-            LOGGER.warning("Atomic One-Soul save failed: %s", exc)
+            LOGGER.warning("Atomic One-Soul save failed: %s", redact_secrets(exc))
             return False
 
     def _handle_one_soul_sync(self, req_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -3339,11 +3488,13 @@ def detect_default_gateways() -> List[str]:
         try:
             proc = subprocess.run(
                 ["route", "print", "0.0.0.0"],
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
                 text=True,
                 shell=False,
                 timeout=3.0,
+                creationflags=windows_no_window_flags(),
             )
             for line in proc.stdout.splitlines():
                 parts = line.split()
@@ -3442,12 +3593,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     server = JarvisPcDaemonServer(config=cfg, wss_port=args.port, udp_port=args.udp_port)
 
     async def _run_forever() -> None:
+        loop = asyncio.get_running_loop()
+        install_win10054_exception_handler(loop)
+        shutdown_event = asyncio.Event()
+        install_safe_shutdown_signals(loop, shutdown_event)
         await server.start()
         try:
-            while True:
-                await asyncio.sleep(3600)
+            await shutdown_event.wait()
         except asyncio.CancelledError:
-            pass
+            raise
         finally:
             await server.stop()
 

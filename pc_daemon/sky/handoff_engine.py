@@ -117,21 +117,9 @@ def validate_handoff_file_path(path: Path) -> Tuple[bool, str, str]:
 
 
 def _atomic_write_json(path: Path, data: Dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    fd, tmp_name = tempfile.mkstemp(prefix=".handoff_", suffix=".tmp", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(raw)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp_name, str(path))
-    except Exception:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
+    from bridge_security import atomic_write_json
+
+    atomic_write_json(path, data, indent=None, separators=(",", ":"), ensure_ascii=False)
 
 
 class PcOneSoulHandoffEngine:

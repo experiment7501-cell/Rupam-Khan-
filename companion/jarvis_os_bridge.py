@@ -31,6 +31,8 @@ import json
 import os
 import platform
 import re
+import secrets
+import shlex
 import shutil
 import socket
 import subprocess
@@ -43,10 +45,36 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from xml.sax.saxutils import escape as _xml_escape
 
+_PC_DAEMON_DIR = str(Path(__file__).resolve().parent.parent / "pc_daemon")
+if _PC_DAEMON_DIR not in sys.path:
+    sys.path.insert(0, _PC_DAEMON_DIR)
+
+from bridge_security import (
+    AuthFailureRateLimiter,
+    DEFAULT_MAX_HTTP_PAYLOAD_BYTES,
+    atomic_write_bytes,
+    atomic_write_json,
+    constant_time_token_equals,
+    detached_gui_popen_kwargs,
+    is_trusted_local_origin,
+    parse_content_length_header,
+    redact_secrets,
+    run_subprocess_safe,
+    validate_safe_path,
+    windows_no_window_flags,
+)
+
 OS_NAME = platform.system().lower()
 IS_WINDOWS = OS_NAME.startswith("win")
 IS_MAC = OS_NAME == "darwin"
 BRIDGE_VERSION = "4.4"
+_AUTH_RATE_LIMITER = AuthFailureRateLimiter(max_failures=8, window_sec=60.0, lockout_sec=60.0)
+_SAFE_CUSTOM_SCRIPT_EXECUTABLES = frozenset({
+    "git", "python", "python3", "pytest", "node", "npm", "npx", "pip", "pip3",
+    "whoami", "hostname", "ipconfig", "ifconfig", "ls", "cat", "date", "uname",
+    "systeminfo", "tasklist", "ps", "df", "du", "pwd", "echo", "find", "grep",
+    "rg", "head", "tail", "wc", "sort", "uniq",
+})
 
 
 def _get_bridge_data_dir() -> Path:
@@ -167,14 +195,11 @@ _SHORTCUT_CACHE_TTL_SEC: float = 60.0
 # ============================================================================
 
 def run_powershell(script: str, timeout: int = 12) -> subprocess.CompletedProcess:
-    """Runs PowerShell using -EncodedCommand (UTF-16LE base64) to eliminate quoting/injection issues."""
+    """Runs PowerShell using -EncodedCommand (UTF-16LE base64) with CREATE_NO_WINDOW and tree-kill timeout safety."""
     encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
-    return subprocess.run(
-        ["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-    )
+    argv = ["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]
+    rc, out, err = run_subprocess_safe(argv, timeout_sec=float(timeout))
+    return subprocess.CompletedProcess(args=argv, returncode=rc, stdout=out, stderr=err)
 
 
 def get_screen_size() -> tuple[int, int]:
@@ -719,7 +744,7 @@ def launch_pc_app(app_name: str) -> str:
                 return f"Launched {clean} on Windows."
             except Exception:
                 try:
-                    subprocess.Popen(["cmd", "/c", "start", "", target], shell=False)
+                    subprocess.Popen(["cmd", "/c", "start", "", target], **detached_gui_popen_kwargs())
                     return f"Launched {clean} on Windows."
                 except Exception:
                     pass
@@ -741,20 +766,27 @@ def launch_pc_app(app_name: str) -> str:
         if launched_uwp:
             return f"Launched Windows app: {launched_uwp}."
 
-        # Final executable lookup via PATH or ShellExecute
+        # Final executable lookup via PATH (reject arbitrary cmd.exe string launch & flag injection)
+        if clean.startswith(("-", "/")):
+            raise ValueError("Invalid app name.")
         binary = shutil.which(clean) or shutil.which(key)
         if binary:
-            subprocess.Popen([binary])
+            subprocess.Popen([binary], **detached_gui_popen_kwargs())
             return f"Launched {clean}."
-        subprocess.Popen(["cmd", "/c", "start", "", clean], shell=False)
-        return f"Requested Windows launch for {clean}."
+        raise FileNotFoundError(f"Application '{clean}' not found on Windows PATH or Start Menu shortcuts.")
 
     elif IS_MAC:
-        subprocess.Popen(["open", "-a", clean])
+        if clean.startswith("-"):
+            raise ValueError("Invalid app name.")
+        subprocess.Popen(["open", "-a", clean], **detached_gui_popen_kwargs())
         return f"Launched {clean} on macOS."
     else:
-        binary = shutil.which(key) or shutil.which(clean) or clean
-        subprocess.Popen([binary])
+        if clean.startswith("-"):
+            raise ValueError("Invalid app name.")
+        binary = shutil.which(key) or shutil.which(clean)
+        if not binary:
+            raise FileNotFoundError(f"Application '{clean}' not found on PATH.")
+        subprocess.Popen([binary], **detached_gui_popen_kwargs())
         return f"Launched {clean} on Linux."
 
 
@@ -763,6 +795,8 @@ def close_pc_app(app_name: str, force: bool = False) -> str:
     key = clean.lower()
     if not clean:
         raise ValueError("Missing appName")
+    if clean.startswith(("-", "/")):
+        raise ValueError("Invalid appName for termination.")
 
     # 1. Try graceful window close first when not forced
     if not force:
@@ -783,13 +817,15 @@ def close_pc_app(app_name: str, force: bool = False) -> str:
         exe = WINDOWS_PROCESS_MAP.get(key)
         if not exe:
             exe = clean if key.endswith(".exe") else f"{clean}.exe"
+        if not re.match(r"^[A-Za-z0-9._\- ]+\.exe$", exe, re.IGNORECASE):
+            raise ValueError("Invalid executable name for termination.")
         cmd = ["taskkill", "/IM", exe]
         if force:
             cmd.append("/F")
-        res = subprocess.run(cmd, capture_output=True, text=True)
-        if res.returncode != 0 and not force:
-            res = subprocess.run(["taskkill", "/IM", exe, "/F"], capture_output=True, text=True)
-        if res.returncode == 0:
+        rc, _, _ = run_subprocess_safe(cmd, timeout_sec=6.0)
+        if rc != 0 and not force:
+            rc, _, _ = run_subprocess_safe(["taskkill", "/IM", exe, "/F"], timeout_sec=6.0)
+        if rc == 0:
             return f"Closed {clean} ({exe})."
         # Fallback: match running process names via psutil if installed
         if psutil is not None:
@@ -807,7 +843,7 @@ def close_pc_app(app_name: str, force: bool = False) -> str:
         return f"No running process matched '{clean}' ({exe})."
     else:
         flag = "-9" if force else "-15"
-        subprocess.run(["pkill", flag, "-f", key], capture_output=True)
+        run_subprocess_safe(["pkill", flag, "-f", "--", key], timeout_sec=6.0)
         return f"Closed process matching '{clean}'."
 
 
@@ -2133,7 +2169,7 @@ def send_pc_telegram_message(params: dict) -> tuple[str, dict]:
 
 def resolve_user_path(raw_path: str) -> Path:
     clean = raw_path.strip() or "Desktop"
-    home = Path.home()
+    home = Path.home().resolve(strict=False)
     lower = clean.lower().strip("/\\")
     special = {
         "desktop": home / "Desktop",
@@ -2152,12 +2188,24 @@ def resolve_user_path(raw_path: str) -> Path:
     for prefix, base_dir in special.items():
         if lower.startswith(prefix + "/") or lower.startswith(prefix + "\\"):
             remainder = clean[len(prefix) + 1 :]
-            return (base_dir / remainder).resolve()
+            return validate_safe_path(
+                remainder,
+                allowed_root=base_dir,
+                allow_absolute=False,
+                check_sensitive=True,
+            )
     expanded = os.path.expanduser(os.path.expandvars(clean))
-    p = Path(expanded)
-    if not p.is_absolute():
-        p = home / p
-    return p.resolve()
+    return validate_safe_path(
+        expanded,
+        allowed_root=None,
+        allow_absolute=True,
+        check_sensitive=True,
+    ) if (os.path.isabs(expanded) or re.match(r"^[A-Za-z]:[\\/]", expanded)) else validate_safe_path(
+        expanded,
+        allowed_root=home,
+        allow_absolute=False,
+        check_sensitive=True,
+    )
 
 
 def perform_file_operation(params: dict) -> tuple[str, dict]:
@@ -2455,12 +2503,12 @@ def dispatch_bridge_action(action: str, params: dict) -> tuple[str, dict, str | 
                 names_preview = ", ".join(f"{x['name']} ({x['memoryMb']}MB)" for x in top_procs[:6])
                 return f"Top running PC processes: {names_preview}.", {"processes": top_procs}, None
             elif IS_WINDOWS:
-                res = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True, timeout=6)
-                lines = [ln.strip() for ln in (res.stdout or "").splitlines() if ln.strip()][:20]
+                _, out_txt, _ = run_subprocess_safe(["tasklist", "/FO", "CSV", "/NH"], timeout_sec=6.0)
+                lines = [ln.strip() for ln in (out_txt or "").splitlines() if ln.strip()][:20]
                 return f"Listed {len(lines)} running Windows processes.", {"raw": lines}, None
             else:
-                res = subprocess.run(["ps", "-eo", "pid,comm,%mem,%cpu", "--sort=-%mem"], capture_output=True, text=True, timeout=6)
-                lines = [ln.strip() for ln in (res.stdout or "").splitlines() if ln.strip()][:20]
+                _, out_txt, _ = run_subprocess_safe(["ps", "-eo", "pid,comm,%mem,%cpu", "--sort=-%mem"], timeout_sec=6.0)
+                lines = [ln.strip() for ln in (out_txt or "").splitlines() if ln.strip()][:20]
                 return f"Listed {len(lines)} running processes.", {"raw": lines}, None
         elif cmd == "kill_process":
             target_proc = str(params.get("target") or params.get("appName") or params.get("name") or val or "").strip()
@@ -2468,14 +2516,16 @@ def dispatch_bridge_action(action: str, params: dict) -> tuple[str, dict, str | 
                 raise ValueError("Provide a process name or PID to terminate.")
             if target_proc.isdigit():
                 pid_num = int(target_proc)
+                if pid_num <= 0 or pid_num == os.getpid():
+                    raise ValueError("Refused to terminate invalid or self PID.")
                 if psutil is not None:
                     psutil.Process(pid_num).kill()
                     return f"Terminated process PID {pid_num}.", {"pid": pid_num}, None
                 elif IS_WINDOWS:
-                    subprocess.run(["taskkill", "/PID", str(pid_num), "/F"], capture_output=True)
+                    run_subprocess_safe(["taskkill", "/PID", str(pid_num), "/F"], timeout_sec=5.0)
                     return f"Terminated Windows PID {pid_num}.", {"pid": pid_num}, None
                 else:
-                    subprocess.run(["kill", "-9", str(pid_num)], capture_output=True)
+                    run_subprocess_safe(["kill", "-9", str(pid_num)], timeout_sec=5.0)
                     return f"Terminated PID {pid_num}.", {"pid": pid_num}, None
             msg = close_pc_app(target_proc, force=True)
             return msg, {"target": target_proc}, None
@@ -2576,13 +2626,20 @@ def dispatch_bridge_action(action: str, params: dict) -> tuple[str, dict, str | 
         command = str(params.get("command", "")).strip()
         if not command:
             raise ValueError("Missing command")
-        completed = subprocess.run(
-            command, shell=True, capture_output=True, text=True, timeout=18
+        if any(tok in command for tok in ("\x00", "\n", "\r", ";", "&&", "||", "|", "`", "$(")):
+            raise PermissionError("Shell control operators are blocked; pass a single safe command.")
+        argv = shlex.split(command, posix=not IS_WINDOWS)
+        if not argv:
+            raise ValueError("Missing command executable")
+        returncode, stdout, stderr = run_subprocess_safe(
+            argv,
+            timeout_sec=18.0,
+            allowed_executables=_SAFE_CUSTOM_SCRIPT_EXECUTABLES,
         )
-        output = (completed.stdout or completed.stderr or "").strip()[:2000]
+        output = redact_secrets((stdout or stderr or "").strip())[:2000]
         return (
-            f"Command exited with code {completed.returncode}.",
-            {"output": output, "code": completed.returncode},
+            f"Command exited with code {returncode}.",
+            {"output": output, "code": returncode},
             None,
         )
 
@@ -2617,13 +2674,11 @@ def dispatch_bridge_action(action: str, params: dict) -> tuple[str, dict, str | 
         try:
             nvsmi = shutil.which("nvidia-smi")
             if nvsmi:
-                gpu_res = subprocess.run(
+                gpu_rc, gpu_out, _ = run_subprocess_safe(
                     [nvsmi, "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"],
-                    capture_output=True,
-                    text=True,
-                    timeout=1.2,
+                    timeout_sec=1.2,
                 )
-                first_line = (gpu_res.stdout or "").strip().splitlines()[0].strip() if (gpu_res.stdout or "").strip() else ""
+                first_line = (gpu_out or "").strip().splitlines()[0].strip() if (gpu_rc == 0 and (gpu_out or "").strip()) else ""
                 if first_line.replace(".", "", 1).isdigit():
                     info["gpuPercent"] = round(float(first_line), 1)
         except Exception:
@@ -2746,7 +2801,6 @@ def _save_bridge_reminders_unlocked(state: dict) -> None:
     global _REMINDER_STATE_CACHE
     try:
         fpath = _get_reminders_file()
-        tmp = fpath.with_suffix(".tmp")
         claimed = state.get("claimedInstanceIds") or []
         if len(claimed) > 400:
             claimed = claimed[-400:]
@@ -2760,8 +2814,7 @@ def _save_bridge_reminders_unlocked(state: dict) -> None:
             "claimedInstanceIds": claimed,
             "updatedAt": time.time(),
         }
-        tmp.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
-        os.replace(tmp, fpath)
+        atomic_write_json(fpath, payload, indent=None, separators=(",", ":"))
     except Exception:
         pass
 
@@ -3017,21 +3070,8 @@ _INSPECT_BLOCKED_SUBSTRINGS = (
     "service-account", "firebase-adminsdk",
 )
 
-_SECRET_REDACTION_PATTERNS = [
-    (re.compile(r"AIza[0-9A-Za-z_-]{20,}"), "[REDACTED_GOOGLE_KEY]"),
-    (re.compile(r"\bsk-[A-Za-z0-9_-]{16,}"), "[REDACTED_SECRET_KEY]"),
-    (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}"), "[REDACTED_GH_TOKEN]"),
-    (re.compile(r"\bya29\.[A-Za-z0-9._-]{16,}"), "[REDACTED_OAUTH_TOKEN]"),
-    (re.compile(r"\bBearer\s+[A-Za-z0-9._~+/=-]{16,}", re.IGNORECASE), "Bearer [REDACTED_TOKEN]"),
-    (re.compile(r"-----BEGIN [A-Z ]+PRIVATE KEY-----[\s\S]*?-----END [A-Z ]+PRIVATE KEY-----"), "[REDACTED_PRIVATE_KEY]"),
-]
-
-
 def _redact_inspect_secrets(text: str) -> str:
-    out = text
-    for pattern, replacement in _SECRET_REDACTION_PATTERNS:
-        out = pattern.sub(replacement, out)
-    return out
+    return redact_secrets(text)
 
 
 def _resolve_jarvis_project_root() -> str | None:
@@ -3571,6 +3611,7 @@ class FastJarvisHTTPServer(ThreadingHTTPServer):
         conn, addr = super().get_request()
         try:
             conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            conn.settimeout(15.0)
         except Exception:
             pass
         return conn, addr
@@ -3580,20 +3621,33 @@ class JarvisBridgeHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def log_message(self, format: str, *args):
-        # Keep console output clean and safe under windowless pythonw.exe
+        # Keep console output clean, secret-redacted, and safe under windowless pythonw.exe
         if sys.stdout is not None:
             try:
-                sys.stdout.write(f"[JARVIS Bridge] {self.command} {self.path} -> {args[1] if len(args) > 1 else ''}\n")
+                safe_path = redact_secrets(self.path)
+                sys.stdout.write(f"[JARVIS Bridge] {self.command} {safe_path} -> {args[1] if len(args) > 1 else ''}\n")
             except Exception:
                 pass
 
+    def _client_ip(self) -> str:
+        try:
+            return str(self.client_address[0]) if self.client_address else "unknown"
+        except Exception:
+            return "unknown"
+
+    def _check_origin(self) -> bool:
+        """CSWSH (CWE-1385): Allow absent Origin (native Android OkHttp), strictly validate present Origin."""
+        origin = self.headers.get("Origin") if "Origin" in self.headers else None
+        return is_trusted_local_origin(origin)
+
     def _send_cors(self):
-        origin = self.headers.get("Origin") or "*"
-        self.send_header("Access-Control-Allow-Origin", origin)
-        self.send_header("Vary", "Origin")
+        origin = self.headers.get("Origin") if "Origin" in self.headers else None
+        if origin is not None and is_trusted_local_origin(origin):
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Private-Network", "true")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Bridge-Token")
-        self.send_header("Access-Control-Allow-Private-Network", "true")
         self.send_header("Access-Control-Max-Age", "600")
 
     def _send_json(self, code: int, payload: dict):
@@ -3607,13 +3661,28 @@ class JarvisBridgeHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _check_auth(self) -> bool:
+    def _check_auth(self) -> tuple[bool, int, str]:
+        client_ip = self._client_ip()
+        if _AUTH_RATE_LIMITER.is_locked(client_ip):
+            return False, 429, "Too many failed authentication attempts"
         if not BRIDGE_TOKEN:
-            return True
+            # Fail closed on non-loopback binds if no token was configured
+            if HOST in ("0.0.0.0", "::", ""):
+                return False, 401, "Bridge token required for non-loopback access"
+            return True, 200, ""
         header = (self.headers.get("X-Bridge-Token") or "").strip()
-        return header == BRIDGE_TOKEN
+        if constant_time_token_equals(header, BRIDGE_TOKEN):
+            _AUTH_RATE_LIMITER.record_success(client_ip)
+            return True, 200, ""
+        locked = _AUTH_RATE_LIMITER.record_failure(client_ip)
+        if locked:
+            return False, 429, "Too many failed authentication attempts"
+        return False, 401, "Invalid X-Bridge-Token"
 
     def do_OPTIONS(self):
+        if not self._check_origin():
+            self._send_json(403, {"status": "error", "message": "Untrusted Origin"})
+            return
         self.send_response(204)
         self._send_cors()
         self.send_header("Connection", "keep-alive")
@@ -3621,9 +3690,13 @@ class JarvisBridgeHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
+        if not self._check_origin():
+            self._send_json(403, {"status": "error", "message": "Untrusted Origin"})
+            return
         if self.path.startswith("/health"):
-            if not self._check_auth():
-                self._send_json(401, {"status": "error", "message": "Invalid X-Bridge-Token"})
+            ok, code, err = self._check_auth()
+            if not ok:
+                self._send_json(code, {"status": "error", "message": err})
                 return
             lan_ips = get_local_lan_ips()
             lan_enabled = HOST in ("0.0.0.0", "::", "")
@@ -3643,6 +3716,10 @@ class JarvisBridgeHandler(BaseHTTPRequestHandler):
                 "capabilities": get_bridge_capabilities(),
             })
         elif self.path.startswith("/mcp"):
+            ok, code, err = self._check_auth()
+            if not ok:
+                self._send_json(code, {"status": "error", "message": err})
+                return
             self._send_json(200, {
                 "name": "jarvis-pchomemcp-bridge",
                 "version": f"{BRIDGE_VERSION}.0",
@@ -3652,23 +3729,36 @@ class JarvisBridgeHandler(BaseHTTPRequestHandler):
             self._send_json(404, {"status": "error", "message": "Not found"})
 
     def do_POST(self):
-        if not self._check_auth():
-            self._send_json(401, {"status": "error", "message": "Unauthorized bridge token"})
+        if not self._check_origin():
+            self._send_json(403, {"status": "error", "message": "Untrusted Origin"})
+            return
+        ok, code, err = self._check_auth()
+        if not ok:
+            self._send_json(code, {"status": "error", "message": err})
             return
 
-        length = int(self.headers.get("Content-Length", "0"))
-        raw = self.rfile.read(length).decode("utf-8") if length > 0 else "{}"
+        length, len_err, len_code = parse_content_length_header(
+            self.headers.get("Content-Length"),
+            max_bytes=DEFAULT_MAX_HTTP_PAYLOAD_BYTES,
+        )
+        if len_err is not None or length is None:
+            self._send_json(len_code, {"status": "error", "message": len_err or "Invalid Content-Length"})
+            return
+        raw = self.rfile.read(length).decode("utf-8", errors="replace") if length > 0 else "{}"
         try:
             body = json.loads(raw)
         except Exception:
             self._send_json(400, {"status": "error", "message": "Invalid JSON body"})
+            return
+        if not isinstance(body, dict):
+            self._send_json(400, {"status": "error", "message": "JSON body must be an object"})
             return
 
         # 1. MCP JSON-RPC 2.0 Endpoint (/mcp)
         if self.path.startswith("/mcp"):
             rpc_id = body.get("id")
             method = body.get("method", "")
-            params = body.get("params") or {}
+            params = body.get("params") if isinstance(body.get("params"), dict) else {}
 
             if method == "initialize":
                 self._send_json(200, {
@@ -3690,7 +3780,7 @@ class JarvisBridgeHandler(BaseHTTPRequestHandler):
                 return
             elif method == "tools/call":
                 tool_name = params.get("name", "")
-                tool_args = params.get("arguments") or {}
+                tool_args = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
                 try:
                     msg, data, b64_img = dispatch_bridge_action(tool_name, tool_args)
                     content_items = [{"type": "text", "text": f"{msg}\n{json.dumps(data)}"}]
@@ -3706,7 +3796,7 @@ class JarvisBridgeHandler(BaseHTTPRequestHandler):
                         "jsonrpc": "2.0",
                         "id": rpc_id,
                         "result": {
-                            "content": [{"type": "text", "text": f"Error: {exc}"}],
+                            "content": [{"type": "text", "text": f"Error: {redact_secrets(exc)}"}],
                             "isError": True,
                         },
                     })
@@ -3721,7 +3811,7 @@ class JarvisBridgeHandler(BaseHTTPRequestHandler):
             return
 
         action = body.get("action", "")
-        params = body.get("params") or {}
+        params = body.get("params") if isinstance(body.get("params"), dict) else {}
 
         try:
             msg, data, b64_img = dispatch_bridge_action(action, params)
@@ -3730,19 +3820,22 @@ class JarvisBridgeHandler(BaseHTTPRequestHandler):
                 resp["inlineImageBase64"] = b64_img
             self._send_json(200, resp)
         except Exception as exc:
-            self._send_json(500, {"status": "error", "message": str(exc)})
+            self._send_json(500, {"status": "error", "message": redact_secrets(exc)})
 
 
 def _write_pid_file() -> None:
     try:
         pid_dir = _get_bridge_data_dir()
         pid_dir.mkdir(parents=True, exist_ok=True)
-        (pid_dir / "bridge.pid").write_text(str(os.getpid()), encoding="utf-8")
+        atomic_write_bytes(pid_dir / "bridge.pid", str(os.getpid()).encode("utf-8"))
     except Exception:
         pass
 
 
 if __name__ == "__main__":
+    if HOST in ("0.0.0.0", "::", "") and not BRIDGE_TOKEN:
+        BRIDGE_TOKEN = secrets.token_urlsafe(32)
+        print("Generated ephemeral X-Bridge-Token for LAN bind (set JARVIS_BRIDGE_TOKEN to persist).")
     _write_pid_file()
     _start_reminder_daemon()
     lan_ips = get_local_lan_ips()
