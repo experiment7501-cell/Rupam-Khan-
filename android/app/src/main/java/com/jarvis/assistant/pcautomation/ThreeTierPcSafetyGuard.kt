@@ -151,8 +151,11 @@ object ThreeTierPcSafetyGuard {
     ): PendingTierBConfirmation? {
         val clean = utterance.trim().lowercase(Locale.ROOT)
         if (clean.isEmpty()) return null
-        val approved = AFFIRMATIVE_VOICE_REGEX.containsMatchIn(clean) ||
-            com.jarvis.assistant.voice.HumanSpokenErrorFormatter.isAffirmativeVoiceConfirmation(clean)
+        if (com.jarvis.assistant.voice.HumanSpokenErrorFormatter.isNegativeVoiceConfirmation(clean)) {
+            return null
+        }
+        val approved = com.jarvis.assistant.voice.HumanSpokenErrorFormatter.isAffirmativeVoiceConfirmation(clean) ||
+            AFFIRMATIVE_VOICE_REGEX.containsMatchIn(clean)
         if (!approved) return null
         return currentPendingConfirmation(nowMs)
     }

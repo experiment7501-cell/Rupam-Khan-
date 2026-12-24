@@ -3604,7 +3604,7 @@ class JarvisPcDaemonServer:
 
     def _handle_delta_sync(self, req_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         """Idempotent UUID-based delta sync + bidirectional One-Soul continuity piggyback."""
-        incoming_events = payload.get("events") or []
+        incoming_events = payload.get("queuedHandoffs") or payload.get("events") or []
         applied = 0
         deduped = 0
         for ev in incoming_events:
@@ -3617,7 +3617,7 @@ class JarvisPcDaemonServer:
             self._processed_event_ids.add(ev_id)
             applied += 1
 
-        incoming_skills = payload.get("skills") or []
+        incoming_skills = payload.get("skills") or payload.get("incomingSkills") or []
         for sk in incoming_skills:
             sid = str(sk.get("skillId") or "").strip()
             if not sid:
@@ -3626,7 +3626,7 @@ class JarvisPcDaemonServer:
             if existing is None or int(sk.get("updatedAtMs") or 0) >= int(existing.get("updatedAtMs") or 0):
                 self._synced_skills[sid] = dict(sk)
 
-        one_soul = payload.get("oneSoul")
+        one_soul = payload.get("oneSoul") or payload.get("oneSoulSync")
         if isinstance(one_soul, dict) and one_soul:
             self.continuity_engine.apply_inbound_android_sync(one_soul)
             canonical = self.continuity_engine.export_legacy_one_soul_dict()
@@ -3649,6 +3649,7 @@ class JarvisPcDaemonServer:
         context_snap = self.context_sensor.inspect()
         shield_active = self.audio_shield.stats().get("shield_active", False)
         media_busy = context_snap.category == "MEDIA"
+        skills_list = list(self._synced_skills.values())
 
         return {
             "type": "sync_response",
@@ -3656,8 +3657,9 @@ class JarvisPcDaemonServer:
             "ok": True,
             "appliedEvents": applied,
             "dedupedEvents": deduped,
-            "syncedSkillsCount": len(self._synced_skills),
-            "skills": list(self._synced_skills.values()),
+            "syncedSkillsCount": len(skills_list),
+            "skills": skills_list,
+            "incomingSkills": skills_list,
             "oneSoulSync": self.continuity_engine.export_canonical_one_soul_dict(),
             "outboundFlushedCount": len(flushed_packets),
             "outboundPackets": flushed_packets,

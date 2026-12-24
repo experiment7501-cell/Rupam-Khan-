@@ -607,17 +607,11 @@ class DailyLiveMemoryManager(
     }
 
     private fun looksLikeOpenLoop(lower: String): Boolean {
-        return lower.contains("todo") ||
-            lower.contains("pending") ||
-            lower.contains("later") ||
-            lower.contains("remind") ||
-            lower.contains("baad mein") ||
-            lower.contains("kal ") ||
-            lower.contains("pore ") ||
-            lower.contains("fix ") ||
-            lower.contains("build ") ||
-            lower.contains("check ") ||
-            lower.endsWith("?")
+        val wb = Regex(
+            "(?<![\\p{L}\\p{N}_])(?:todo|pending|deadline|remind\\s+me|yaad\\s+dilana|mone\\s+koriye|follow[-\\s]?up|need\\s+to\\s+fix|have\\s+to\\s+build|baaki\\s+hai|baki\\s+ache|submit\\s+karna|send\\s+later)(?![\\p{L}\\p{N}_])",
+            RegexOption.IGNORE_CASE
+        )
+        return wb.containsMatchIn(lower)
     }
 
     private fun looksDurableFact(text: String): Boolean {

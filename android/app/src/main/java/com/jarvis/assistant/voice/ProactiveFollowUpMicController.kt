@@ -101,16 +101,99 @@ object ProactiveFollowUpMicController {
     private var onReleaseWakeWordCallback: (() -> Unit)? = null
 
     @Volatile
+    private var onReleaseWakeWordAsyncCallback: ((onReleased: () -> Unit) -> Unit)? = null
+
+    @Volatile
     private var onRearmWakeWordCallback: (() -> Unit)? = null
 
+    @Volatile
+    private var pendingRearmJob: Job? = null
+
     private val wakeWordReleasedForProactive = AtomicBoolean(false)
+
+    const val WAKE_WORD_HANDOFF_TIMEOUT_MS = 1_500L
+    const val WAKE_WORD_MIC_SETTLE_DELAY_MS = 200L
+    const val WAKE_WORD_REARM_GRACE_MS = 1_800L
 
     fun setWakeWordArbiterHooks(
         onReleaseWakeWord: (() -> Unit)?,
         onRearmWakeWord: (() -> Unit)?
     ) {
         onReleaseWakeWordCallback = onReleaseWakeWord
+        onReleaseWakeWordAsyncCallback = null
         onRearmWakeWordCallback = onRearmWakeWord
+    }
+
+    /**
+     * Installs non-blocking wake-word arbiter hooks where [onReleaseWakeWordAsync] signals
+     * completion once the wake-word worker exits and releases its `AudioRecord`.
+     */
+    fun setWakeWordArbiterHooks(
+        onReleaseWakeWord: (() -> Unit)?,
+        onRearmWakeWord: (() -> Unit)?,
+        onReleaseWakeWordAsync: ((onReleased: () -> Unit) -> Unit)?
+    ) {
+        onReleaseWakeWordCallback = onReleaseWakeWord
+        onReleaseWakeWordAsyncCallback = onReleaseWakeWordAsync
+        onRearmWakeWordCallback = onRearmWakeWord
+    }
+
+    /**
+     * Releases wake-word mic using a **fresh per-handoff CompletableDeferred** off the main thread
+     * with a bounded timeout (default `1500ms`), followed by a `200ms` hardware settle delay.
+     * Never reuses a previously completed deferred across subsequent sessions.
+     */
+    suspend fun releaseWakeWordAndAwait(
+        timeoutMs: Long = WAKE_WORD_HANDOFF_TIMEOUT_MS,
+        settleDelayMs: Long = WAKE_WORD_MIC_SETTLE_DELAY_MS
+    ): Boolean = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        pendingRearmJob?.cancel()
+        pendingRearmJob = null
+        val asyncHook = onReleaseWakeWordAsyncCallback
+        val syncHook = onReleaseWakeWordCallback
+        if (asyncHook == null && syncHook == null) {
+            return@withContext true
+        }
+        val handoffDeferred = kotlinx.coroutines.CompletableDeferred<Unit>()
+        wakeWordReleasedForProactive.set(true)
+        val completed = kotlinx.coroutines.withTimeoutOrNull(timeoutMs.coerceAtLeast(100L)) {
+            if (asyncHook != null) {
+                runCatching {
+                    asyncHook.invoke {
+                        if (!handoffDeferred.isCompleted) {
+                            handoffDeferred.complete(Unit)
+                        }
+                    }
+                }.onFailure {
+                    if (!handoffDeferred.isCompleted) {
+                        handoffDeferred.complete(Unit)
+                    }
+                }
+            } else {
+                runCatching { syncHook?.invoke() }
+                if (!handoffDeferred.isCompleted) {
+                    handoffDeferred.complete(Unit)
+                }
+            }
+            handoffDeferred.await()
+            true
+        } ?: false
+        if (settleDelayMs > 0L) {
+            delay(settleDelayMs)
+        }
+        completed
+    }
+
+    /**
+     * Re-arms wake-word standby after a post-playback grace window (`1500–2000ms`, default `1800ms`)
+     * so speaker tail echo cannot self-retrigger the wake-word.
+     */
+    fun scheduleWakeWordRearmAfterPlayback(delayMs: Long = WAKE_WORD_REARM_GRACE_MS) {
+        pendingRearmJob?.cancel()
+        pendingRearmJob = scope.launch {
+            delay(delayMs.coerceIn(1_500L, 2_000L))
+            rearmWakeWordIfReleased()
+        }
     }
 
     private fun rearmWakeWordIfReleased() {
@@ -675,6 +758,12 @@ object ProactiveFollowUpMicController {
         clockOverrideForTesting = null
         watchdogJob?.cancel()
         watchdogJob = null
+        pendingRearmJob?.cancel()
+        pendingRearmJob = null
+        onReleaseWakeWordCallback = null
+        onReleaseWakeWordAsyncCallback = null
+        onRearmWakeWordCallback = null
+        wakeWordReleasedForProactive.set(false)
         onExpireOrCancelCallback = null
         onPromoteToActiveCallback = null
         onCapturedUtteranceCallback = null

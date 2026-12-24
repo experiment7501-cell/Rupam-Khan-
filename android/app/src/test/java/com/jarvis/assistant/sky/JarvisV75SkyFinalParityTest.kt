@@ -58,9 +58,9 @@ class JarvisV75SkyFinalParityTest {
         assertEquals("START_OF_ACTIVITY_INTERRUPTS", rt.getString("activityHandling"))
         val vad = rt.getJSONObject("automaticActivityDetection")
         assertEquals("START_SENSITIVITY_LOW", vad.getString("startOfSpeechSensitivity"))
-        assertEquals("END_SENSITIVITY_HIGH", vad.getString("endOfSpeechSensitivity"))
-        assertEquals(150, vad.getInt("prefixPaddingMs"))
-        assertEquals(380, vad.getInt("silenceDurationMs"))
+        assertEquals("END_SENSITIVITY_LOW", vad.getString("endOfSpeechSensitivity"))
+        assertEquals(300, vad.getInt("prefixPaddingMs"))
+        assertEquals(850, vad.getInt("silenceDurationMs"))
         assertTrue(JarvisPipelineDiagnostics.lastTurnSnapshot.value.contextCompressionActive)
 
         // Delta-only whisper dedup

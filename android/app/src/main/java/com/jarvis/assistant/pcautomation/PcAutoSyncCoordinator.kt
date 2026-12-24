@@ -124,6 +124,18 @@ object PcAutoSyncCoordinator {
                     )
                 }
             })
+            put("events", JSONArray().apply {
+                pendingSnapshot.forEach { ev ->
+                    put(
+                        JSONObject().apply {
+                            put("eventId", ev.eventId)
+                            put("kind", ev.kind)
+                            put("payload", ev.payload)
+                            put("createdAtMs", ev.createdAtMs)
+                        }
+                    )
+                }
+            })
         }
 
         val responseRaw = runCatching { transport.sendDeltaSync(deltaPayload.toString()) }
@@ -153,8 +165,8 @@ object PcAutoSyncCoordinator {
                     }
                 }
 
-                // Apply any new PC-learned skills idempotently by eventId/skillId
-                val incomingSkills = respObj.optJSONArray("incomingSkills")
+                // Apply any new PC-learned skills idempotently (accept both incomingSkills and canonical skills)
+                val incomingSkills = respObj.optJSONArray("incomingSkills") ?: respObj.optJSONArray("skills")
                 if (incomingSkills != null) {
                     for (i in 0 until incomingSkills.length()) {
                         val sk = incomingSkills.optJSONObject(i) ?: continue
@@ -183,6 +195,25 @@ object PcAutoSyncCoordinator {
                         } else {
                             skippedDuplicates++
                         }
+                    }
+                }
+
+                // Apply inbound oneSoulSync snapshot and any queued PC outboundPackets via OneSoulHandoffRuntime
+                val oneSoulRuntime = runCatching {
+                    com.jarvis.assistant.handoff.OneSoulHandoffRuntime.getInstance(appCtx)
+                }.getOrNull()
+                respObj.optJSONObject("oneSoulSync")?.let { syncSnap ->
+                    if (oneSoulRuntime != null) {
+                        val env = JSONObject(syncSnap.toString()).put("type", "one_soul_sync")
+                        if (!env.has("origin_device")) env.put("origin_device", "pc")
+                        runCatching { oneSoulRuntime.handleInboundEnvelope(env) }
+                    }
+                }
+                val outboundPackets = respObj.optJSONArray("outboundPackets")
+                if (outboundPackets != null && oneSoulRuntime != null) {
+                    for (i in 0 until outboundPackets.length()) {
+                        val pkt = outboundPackets.optJSONObject(i) ?: continue
+                        runCatching { oneSoulRuntime.handleInboundEnvelope(pkt) }
                     }
                 }
 

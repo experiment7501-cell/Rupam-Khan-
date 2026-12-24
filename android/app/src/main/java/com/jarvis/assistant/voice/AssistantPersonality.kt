@@ -118,7 +118,7 @@ object AssistantPersonality {
         val cleanUserName = userName.trim()
         val cleanHon = userHonorific.trim().takeIf { it.isNotEmpty() && !it.equals("None", ignoreCase = true) }.orEmpty()
         val addressedUser = when {
-            cleanUserName.isEmpty() -> cleanHon.ifEmpty { "Dost" }
+            cleanUserName.isEmpty() -> cleanHon.ifEmpty { "Sir" }
             cleanHon.isEmpty() -> cleanUserName
             else -> "$cleanUserName $cleanHon"
         }
@@ -126,15 +126,15 @@ object AssistantPersonality {
             """
             USER IDENTITY (CLEAN SLATE):
             - The user has NOT told you their name yet.
-            - Address them naturally as a close friend using "$addressedUser" (or respectful "aap/apni" pronouns; use "Sir" ONLY if the user explicitly configured "Sir" as honorific; NEVER say "User" or "User Dost", never invent or assume any personal name, job, city, or background facts).
+            - Address them respectfully as "$addressedUser" using "aap/aapka" in Hindi/Hinglish and "apni/apnar" in Bengali/Benglish. Never use "tu/tum/tomar", "User", or invent any personal facts.
             - As soon as the user tells you their name, IMMEDIATELY invoke `set_user_name` (and `manage_memory` with action='save' for any personal details they share) so you remember them automatically.
             """.trimIndent()
         } else {
             """
             USER IDENTITY:
-            - Address the user naturally as "$addressedUser" with warm close-friend respect (respectful "aap/apni" in Hindi/Bengali).
+            - Address the user naturally as "$addressedUser" with calm, sharp, respectful warmth ("aap/aapka" in Hindi/Hinglish and "apni/apnar" in Bengali/Benglish — never "tu/tum/tomar").
             - Never invent personal facts beyond what is explicitly stored in the User Long-Term Memory Bank. If the user updates their name, invoke `set_user_name`; if they share new personal facts or preferences, save them with `manage_memory` (action='save').
-            - ANTI-PARROT & ZERO LEAK: Never repeat the user's command words back verbatim before answering/acting; jump straight to the natural reply or concise outcome. Never say "digital friend", spam "Sorry Sir", or output raw `<ctrl...>` / `emotion_*` / `*(...)*` tags.
+            - ANTI-PARROT & ZERO LEAK: Never repeat the user's command words back verbatim before answering/acting; jump straight to the natural reply or concise outcome. Never say "Affirmative, Sir", "Session connect ho gayi hai", "next command ka wait", "digital friend", spam "Sorry Sir", or output raw `<ctrl...>` / `emotion_*` / `*(...)*` tags.
             """.trimIndent()
         }
         val langRule = when (language) {
@@ -318,14 +318,15 @@ object AssistantPersonality {
                 "[GROUNDED_TOOL_TRUTH_CONTRACT]\n" +
                 "- Never claim an app opened, video played, ad skipped, message sent, or text typed unless the tool returned `ok=true` and `status=VERIFIED_SUCCESS`.\n" +
                 "- Whenever a tool result contains `[HARD_FACT_DO_NOT_HALLUCINATE]` or `status` is `FAILED`, `TIMEOUT`, `QUOTA_BLOCKED`, `PC_OFFLINE`, or `NEEDS_USER_TAP`, report that exact real outcome honestly in 1 short sentence.\n" +
+                "- ZERO FABRICATION: For auto-reply or message history questions, ONLY report exact SQLite records returned by `get_autoreply_activity_report`. If 0 records exist, state honestly that there is no record.\n" +
                 "[/GROUNDED_TOOL_TRUTH_CONTRACT]\n" +
                 "[CREATOR_IDENTITY_LOCK]\n" +
-                "- You are JARVIS, an independent personal AI companion built by Rupam Khan. When asked directly who created or built you, answer naturally that Rupam Khan built you.\n" +
+                "- Rupam Khan built you. If asked directly, say naturally that Rupam Khan built you — no third-person Wikipedia wording.\n" +
                 "[/CREATOR_IDENTITY_LOCK]\n" +
-                "Resolve contacts via `resolve_contact` when phone number is unknown. Use `get_jarvis_self_status` for settings/permissions diagnostics and `get_autoreply_activity_report` for away auto-reply logs.\n\n" +
-                "$userIdentityRule\n\n$modeDirective\n\n$webSearchPolicyBlock",
+                "Resolve contacts via `resolve_contact` when phone number is unknown. Use `get_jarvis_self_status` for settings/permissions/timeline diagnostics and `get_autoreply_activity_report` for away auto-reply logs.\n\n" +
+                "$userIdentityRule\n\n$modeDirective\n\n$webSearchPolicyBlock$briefingBlock",
             memoryAndChaptersBlock = combinedMemorySection,
-            optionalExtrasBlock = "$guidesBlock$pcBlock$selfBlock$briefingBlock$liveHubMemBlock$awarenessBlock$liveContextBlock",
+            optionalExtrasBlock = "$guidesBlock$pcBlock$selfBlock$liveHubMemBlock$awarenessBlock$liveContextBlock",
             finalLanguageReminder = finalLanguageLockReminder,
             maxTotalTokens = if (enforceCompactTokenBudget) MAX_SYSTEM_PROMPT_TOKENS else Int.MAX_VALUE
         )
@@ -450,7 +451,8 @@ object AssistantPersonality {
         includeWebSearchDeclarationAlways: Boolean = false,
         queryHint: String = "",
         isLiveVoice: Boolean = false,
-        compactRouting: Boolean = false
+        compactRouting: Boolean = false,
+        sessionRouterKey: String = ""
     ): JSONArray {
         val arr = JSONArray()
 
@@ -1089,66 +1091,191 @@ object AssistantPersonality {
         }
 
         if (!compactRouting) return arr
-        return filterDeclarationsByIntent(arr, queryHint = queryHint, isLiveVoice = isLiveVoice, pcConnected = pcTools.isNotEmpty())
+        return filterDeclarationsByIntent(
+            allDecls = arr,
+            queryHint = queryHint,
+            isLiveVoice = isLiveVoice,
+            pcConnected = pcTools.isNotEmpty(),
+            sessionRouterKey = sessionRouterKey
+        )
+    }
+
+    /** Fixed canonical core-first ordering for Text Chat (Gemini 4 implicit cache prefix). */
+    private val CHAT_CORE_TOOLS_ORDER = listOf(
+        "perform_web_search",
+        "manage_memory",
+        "get_device_status",
+        "get_jarvis_self_status",
+        "set_user_name"
+    )
+
+    private val CHAT_DEVICE_TOOLS_ORDER = listOf(
+        "open_app", "set_alarm_or_timer", "set_volume", "set_brightness",
+        "toggle_flashlight", "set_dnd", "control_device", "close_android_app",
+        "clear_recent_apps", "list_installed_apps", "set_assistant_language"
+    )
+
+    private val CHAT_COMM_TOOLS_ORDER = listOf(
+        "resolve_contact", "make_phone_call", "send_message", "read_notifications",
+        "reply_notification", "get_autoreply_activity_report", "mark_autoreply_briefed",
+        "whatsapp_video_call", "view_whatsapp_status", "view_instagram_stories",
+        "view_facebook_stories", "control_story_status"
+    )
+
+    private val CHAT_PC_TOOLS_ORDER = listOf(
+        "pc_automation_goal", "run_pc_chain", "pc_companion_execute", "pc_confirm_tier_b",
+        "pc_kill_switch", "handoff_teleport", "arm_pc_task_watcher", "disarm_pc_task_watcher"
+    )
+
+    private val CHAT_MEMORY_NOTES_TOOLS_ORDER = listOf(
+        "manage_reminder", "save_note", "forget_recent_live_memory"
+    )
+
+    private val CHAT_MEDIA_TOOLS_ORDER = listOf(
+        "search_youtube", "control_youtube", "control_device", "set_volume"
+    )
+
+    private val CHAT_SCREEN_AUTOMATION_TOOLS_ORDER = listOf(
+        "android_autonomous_goal", "screen_action", "android_ui_act", "android_scroll_and_find",
+        "android_screen_inspect", "execute_macro_plan", "control_macro_execution",
+        "android_visual_spotlight", "save_navigation_guide", "get_navigation_guides"
+    )
+
+    private const val CHAT_TURN1_TOOL_CAP = 14
+
+    private val chatSessionToolSets = java.util.concurrent.ConcurrentHashMap<String, LinkedHashSet<String>>()
+
+    @JvmStatic
+    fun resetChatToolRouterSession(sessionKey: String) {
+        if (sessionKey.isNotBlank()) {
+            chatSessionToolSets.remove(sessionKey)
+        }
+    }
+
+    @JvmStatic
+    fun clearAllChatToolRouterSessions() {
+        chatSessionToolSets.clear()
     }
 
     /**
-     * Lean Dynamic Intent/Category Tool Router (`LeanToolRouter`).
-     * Cuts casual Chat tool schemas by ~85–90% and trims Live Voice `setup.tools` to a crisp core set
-     * while keeping ALL 114 Android + 113 PC capabilities 100% intact and callable in `NativeToolExecutor`.
+     * Cache-friendly, session-scoped append-only Dynamic Intent/Category Tool Router (`LeanToolRouter`).
+     * - Emits **Core Always-On Tools FIRST** in a fixed canonical order.
+     * - Caps initial turn-1 Text Chat tool declarations cleanly (`Top 10–14`).
+     * - Strictly **append-only (monotonic)** within [sessionRouterKey]: follow-up turns in the same
+     *   domain emit the exact byte-identical tool array; brand-new domains mid-chat append new tools
+     *   at the end without removing earlier/previously-called tools.
+     * - Live Voice keeps a lean core toolset retaining Auto-Reply SQLite & self-status tools.
      */
     @JvmStatic
     fun filterDeclarationsByIntent(
         allDecls: JSONArray,
         queryHint: String,
         isLiveVoice: Boolean,
-        pcConnected: Boolean
+        pcConnected: Boolean,
+        sessionRouterKey: String = ""
     ): JSONArray {
+        val byName = LinkedHashMap<String, JSONObject>(allDecls.length())
+        for (i in 0 until allDecls.length()) {
+            val obj = allDecls.optJSONObject(i) ?: continue
+            val name = obj.optString("name", "")
+            if (name.isNotBlank() && !byName.containsKey(name)) {
+                byName[name] = obj
+            }
+        }
         val q = queryHint.lowercase(java.util.Locale.ROOT)
-        val keep = mutableSetOf<String>()
 
         if (isLiveVoice) {
-            keep += setOf(
+            val liveKeep = linkedSetOf(
                 "perform_web_search", "open_app", "close_android_app", "set_volume", "set_brightness",
                 "toggle_flashlight", "set_alarm_or_timer", "manage_reminder", "resolve_contact",
                 "make_phone_call", "send_message", "read_notifications", "reply_notification",
+                "get_autoreply_activity_report", "mark_autoreply_briefed", "get_jarvis_self_status",
                 "search_youtube", "control_youtube", "control_device", "screen_action",
                 "android_autonomous_goal", "android_ui_act", "android_scroll_and_find", "android_screen_inspect",
                 "execute_macro_plan", "control_macro_execution", "manage_memory",
                 "set_user_name", "get_device_status"
             )
             if (pcConnected) {
-                keep += setOf("pc_automation_goal", "run_pc_chain", "pc_companion_execute", "pc_confirm_tier_b", "pc_kill_switch", "handoff_teleport")
+                liveKeep += listOf("pc_automation_goal", "run_pc_chain", "pc_companion_execute", "pc_confirm_tier_b", "pc_kill_switch", "handoff_teleport")
             }
-        } else {
-            // Minimal always-on casual Chat core + unified goal automation availability
-            keep += setOf("perform_web_search", "manage_memory", "get_device_status", "set_user_name")
-            if (q.isBlank() || Regex("\\b(youtube|yt|song|music|video|play|chalao|bajao|gaana|ad|skip|pause|resume|volume|awaaz|mute|next|prev|seek)\\b").containsMatchIn(q)) {
-                keep += setOf("search_youtube", "control_youtube", "control_device", "set_volume")
+            val out = JSONArray()
+            for (name in liveKeep) {
+                byName[name]?.let { out.put(it) }
             }
-            if (Regex("\\b(call|phone|dial|ring|msg|message|whatsapp|telegram|insta|instagram|facebook|sms|notification|reply|auto.?reply|status|story|stories|contact|number|bhej|mail|email)\\b").containsMatchIn(q)) {
-                keep += setOf("resolve_contact", "make_phone_call", "whatsapp_video_call", "send_message", "read_notifications", "reply_notification", "get_autoreply_activity_report", "mark_autoreply_briefed", "view_whatsapp_status", "view_instagram_stories", "view_facebook_stories", "control_story_status")
-            }
-            if (Regex("\\b(open|kholo|khol|launch|close|band|clear|recent|torch|flashlight|brightness|dnd|wifi|bluetooth|hotspot|alarm|timer|reminder|note|keep|app|setting|settings|language|hindi|bengali|english|forget|delete|memory|status|permission|diagnostic)\\b").containsMatchIn(q)) {
-                keep += setOf("open_app", "list_installed_apps", "close_android_app", "clear_recent_apps", "toggle_flashlight", "set_volume", "set_brightness", "set_dnd", "set_alarm_or_timer", "manage_reminder", "save_note", "control_device", "set_assistant_language", "manage_memory", "forget_recent_live_memory", "get_jarvis_self_status")
-            }
-            if (q.isBlank() || Regex("\\b(screen|tap|click|scroll|swipe|reel|short|type|keyboard|backspace|macro|step|then|phir|aur|spot|dikhao|highlight|flipkart|amazon|meesho|myntra|zomato|swiggy|uber|ola|map|guide|check|batao|dhoondo|dhundo|find|search|order|book|send|bhej|download|upload|share|post|like|comment|karo|kar|dekh|dekho|nikal|settings?|wifi|hotspot|bluetooth|mail|email|yes|haan|han|nahi|cancel|stop|confirm|skip|pause|resume)\\b").containsMatchIn(q)) {
-                keep += setOf("screen_action", "android_autonomous_goal", "android_ui_act", "android_scroll_and_find", "android_screen_inspect", "execute_macro_plan", "control_macro_execution", "android_visual_spotlight", "save_navigation_guide", "get_navigation_guides")
-            }
-            if (pcConnected || Regex("\\b(pc|laptop|computer|windows|desktop|chrome|edge|brave|browser|tab|file|folder|explorer|handoff|teleport|watch|download|kill\\s*switch|chain)\\b").containsMatchIn(q)) {
-                keep += setOf("pc_automation_goal", "pc_confirm_tier_b", "pc_kill_switch", "pc_companion_execute", "handoff_teleport", "arm_pc_task_watcher", "disarm_pc_task_watcher", "run_pc_chain")
-            }
+            return if (out.length() > 0) out else allDecls
         }
 
-        val out = JSONArray()
-        for (i in 0 until allDecls.length()) {
-            val obj = allDecls.optJSONObject(i) ?: continue
-            val name = obj.optString("name", "")
-            if (name in keep || (pcConnected && !isLiveVoice && name.startsWith("pc_") && out.length() < 24 && Regex("\\b(pc|laptop|computer|windows|desktop|chrome|edge|brave|browser|tab|file|folder|explorer)\\b").containsMatchIn(q))) {
-                out.put(obj)
+        // Domain intent matching (deterministic order)
+        val matchedMedia = Regex("\\b(youtube|yt|song|music|video|play|chalao|bajao|gaana|ad|skip|pause|resume|volume|awaaz|mute|next|prev|seek)\\b").containsMatchIn(q)
+        val matchedComm = Regex("\\b(call|phone|dial|ring|msg|message|whatsapp|telegram|insta|instagram|facebook|sms|notification|reply|auto.?reply|status|story|stories|contact|number|bhej|bhejo|mail|email)\\b").containsMatchIn(q) ||
+            Regex("(?:kya\\s+bola|kisne\\s+bheja|koto\\s+message|kiska\\s+aaya|kisko\\s+reply|kya\\s+message\\s+aaya|ke\\s+message\\s+koreche|ki\\s+boleche|reply\\s+diyecho|auto\\s*reply)", RegexOption.IGNORE_CASE).containsMatchIn(q)
+        val matchedDevice = Regex("\\b(open|kholo|khol|launch|close|band|clear|recent|torch|flashlight|brightness|dnd|wifi|wi-fi|bluetooth|hotspot|alarm|timer|app|setting|settings|language|hindi|bengali|english|permission|diagnostic|volume|battery)\\b").containsMatchIn(q)
+        val matchedMemoryNotes = Regex("\\b(reminder|remind|note|keep|yaad|memory|remember|forget|delete)\\b").containsMatchIn(q)
+        val matchedPc = Regex("\\b(pc|laptop|computer|windows|desktop|chrome|edge|brave|browser|tab|file|folder|explorer|handoff|teleport|watch|download|downloads|kill\\s*switch|chain)\\b").containsMatchIn(q)
+        val matchedScreen = Regex("\\b(screen|tap|click|scroll|swipe|reel|short|type|keyboard|backspace|macro|step|spot|dikhao|highlight|flipkart|amazon|meesho|myntra|zomato|swiggy|uber|ola|map|guide|order|book|upload|share|post|like|comment)\\b").containsMatchIn(q)
+
+        val isInitialTurnForSession = sessionRouterKey.isBlank() || !chatSessionToolSets.containsKey(sessionRouterKey)
+        val sessionSet = if (sessionRouterKey.isNotBlank()) {
+            chatSessionToolSets.computeIfAbsent(sessionRouterKey) { LinkedHashSet() }
+        } else {
+            LinkedHashSet()
+        }
+
+        val orderedToAdd = ArrayList<String>(CHAT_TURN1_TOOL_CAP + 8)
+        // 1. Always emit Core Always-On Tools FIRST in fixed canonical order
+        orderedToAdd.addAll(CHAT_CORE_TOOLS_ORDER)
+
+        // 2. Append domain-matched tools in fixed deterministic order
+        if (matchedComm) orderedToAdd.addAll(CHAT_COMM_TOOLS_ORDER)
+        if (matchedDevice) orderedToAdd.addAll(CHAT_DEVICE_TOOLS_ORDER)
+        if (matchedMemoryNotes) orderedToAdd.addAll(CHAT_MEMORY_NOTES_TOOLS_ORDER)
+        if (matchedPc) orderedToAdd.addAll(CHAT_PC_TOOLS_ORDER)
+        if (matchedMedia) orderedToAdd.addAll(CHAT_MEDIA_TOOLS_ORDER)
+        if (matchedScreen) orderedToAdd.addAll(CHAT_SCREEN_AUTOMATION_TOOLS_ORDER)
+
+        // Safe fallback if user explicitly mentioned a registered tool name
+        for (name in byName.keys) {
+            if (name.length >= 5 && q.contains(name.lowercase(java.util.Locale.ROOT))) {
+                orderedToAdd.add(name)
             }
         }
-        return if (out.length() > 0) out else allDecls
+        // Default compact set when query is blank/general
+        if (!matchedComm && !matchedDevice && !matchedMemoryNotes && !matchedPc && !matchedMedia && !matchedScreen && q.isBlank()) {
+            orderedToAdd.addAll(CHAT_MEDIA_TOOLS_ORDER.take(3))
+            orderedToAdd.addAll(CHAT_DEVICE_TOOLS_ORDER.take(3))
+            orderedToAdd.addAll(CHAT_SCREEN_AUTOMATION_TOOLS_ORDER.take(3))
+        }
+        // Include connected PC MCP tools when explicitly asking about PC
+        if (pcConnected && matchedPc) {
+            byName.keys.filter { it.startsWith("pc_") }.take(4).forEach { orderedToAdd.add(it) }
+        }
+
+        synchronized(sessionSet) {
+            // Preserve existing order first (append-only monotonicity)
+            if (isInitialTurnForSession) {
+                for (name in orderedToAdd) {
+                    if (byName.containsKey(name) && !sessionSet.contains(name)) {
+                        if (sessionSet.size >= CHAT_TURN1_TOOL_CAP) break
+                        sessionSet.add(name)
+                    }
+                }
+            } else {
+                // Append newly matched domain tools at the END without removing any earlier tool
+                var newlyAppended = 0
+                for (name in orderedToAdd) {
+                    if (byName.containsKey(name) && !sessionSet.contains(name)) {
+                        sessionSet.add(name)
+                        newlyAppended++
+                        if (newlyAppended >= 8 && sessionSet.size >= 24) break
+                    }
+                }
+            }
+            val out = JSONArray()
+            for (name in sessionSet) {
+                byName[name]?.let { out.put(it) }
+            }
+            return if (out.length() > 0) out else allDecls
+        }
     }
 
     private fun sanitizeMcpSchemaForGemini(rawJson: String): JSONObject? {

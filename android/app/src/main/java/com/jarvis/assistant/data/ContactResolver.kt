@@ -208,14 +208,12 @@ object ContactResolver {
                 nickNorms.any { softQuery.length >= 3 && phoneticSoftKey(it) == softQuery } ->
                     consider(contact, 0.91, "phonetic_nickname", ContactMatchKind.PHONETIC)
 
+                nameNorm.split(" ").any { it == strippedQuery } ||
+                    nickNorms.any { it.split(" ").any { tok -> tok == strippedQuery } } ->
+                    consider(contact, 0.90, "token_match", ContactMatchKind.EXACT)
+
                 softQuery.length >= 3 && phoneticSoftKey(nameNorm) == softQuery ->
                     consider(contact, 0.89, "phonetic_name", ContactMatchKind.PHONETIC)
-
-                nameNorm.startsWith(strippedQuery) || nickNorms.any { it.startsWith(strippedQuery) } ->
-                    consider(contact, 0.88, "prefix_match", ContactMatchKind.PREFIX)
-
-                nameNorm.split(" ").any { it == strippedQuery } ->
-                    consider(contact, 0.87, "token_match", ContactMatchKind.EXACT)
 
                 nameNorm.split(" ").any { softQuery.length >= 3 && phoneticSoftKey(it) == softQuery } ->
                     consider(contact, 0.86, "phonetic_token", ContactMatchKind.PHONETIC)
@@ -227,11 +225,15 @@ object ContactResolver {
                     ) ->
                     consider(contact, 0.84, "consonant_skeleton", ContactMatchKind.PHONETIC)
 
-                nameNorm.contains(strippedQuery) ||
-                    nickNorms.any { it.contains(strippedQuery) } ||
-                    (emailLower.isNotEmpty() && emailLower.contains(rawLowerQuery)) ||
-                    (orgNorm.isNotEmpty() && orgNorm.contains(strippedQuery)) ->
-                    consider(contact, 0.78, "substring", ContactMatchKind.PREFIX)
+                // Law 5: Never match loose short substrings (e.g. "ram" inside "Ramesh").
+                // Only allow prefix match on >= 4-char queries or exact token matches on org/email local-part.
+                (strippedQuery.length >= 4 && (
+                    nameNorm.split(" ").any { it.startsWith(strippedQuery) } ||
+                        nickNorms.any { n -> n.split(" ").any { it.startsWith(strippedQuery) } }
+                    )) ||
+                    (emailLower.isNotEmpty() && emailLower.substringBefore('@') == rawLowerQuery) ||
+                    (orgNorm.isNotEmpty() && orgNorm.split(" ").any { it == strippedQuery }) ->
+                    consider(contact, 0.80, "prefix_or_org_token", ContactMatchKind.PREFIX)
 
                 else -> {
                     val nameTokens = nameNorm.split(" ").filter { it.length >= 3 }
@@ -266,8 +268,10 @@ object ContactResolver {
                             }
                         }
 
-                    if ((bestDist <= 2 && sim >= 0.65) || multiTokenMatch) {
-                        val effectiveSim = if (bestDist <= 2 && sim >= 0.65) sim else 0.85
+                    // Law 5: Prevent short 3-char queries (like "ram") from fuzzy-matching longer unrelated names.
+                    val minFuzzyQueryLen = if (bestDist <= 1) 4 else 5
+                    if ((softQuery.length >= minFuzzyQueryLen && bestDist <= 2 && sim >= 0.72) || multiTokenMatch) {
+                        val effectiveSim = if (bestDist <= 2 && sim >= 0.72) sim else 0.85
                         consider(
                             contact,
                             (0.60 + effectiveSim * 0.25).coerceAtMost(0.83),
@@ -281,4 +285,34 @@ object ContactResolver {
 
         return candidates.values.sortedByDescending { it.score }
     }
+
+    /**
+     * Explicit disambiguation helper (Law 5): returns a single contact ONLY when unambiguously
+     * best-matched, otherwise returns all tied/close candidates so callers ask the user instead
+     * of silently picking the first hit.
+     */
+    fun resolveWithDisambiguation(
+        query: String,
+        contacts: List<ContactRecord>,
+        aliases: List<ContactAliasRecord>
+    ): ContactResolutionOutcome {
+        val ranked = resolve(query, contacts, aliases)
+        if (ranked.isEmpty()) return ContactResolutionOutcome.NoMatch
+        if (ranked.size == 1) return ContactResolutionOutcome.Unique(ranked.first())
+        val top = ranked[0]
+        val second = ranked[1]
+        return if (top.score >= 0.96 && top.score - second.score >= 0.04) {
+            ContactResolutionOutcome.Unique(top)
+        } else if (top.score - second.score < 0.08) {
+            ContactResolutionOutcome.Ambiguous(ranked.filter { top.score - it.score < 0.08 }.take(5))
+        } else {
+            ContactResolutionOutcome.Unique(top)
+        }
+    }
+}
+
+sealed class ContactResolutionOutcome {
+    data class Unique(val match: ContactMatchResult) : ContactResolutionOutcome()
+    data class Ambiguous(val candidates: List<ContactMatchResult>) : ContactResolutionOutcome()
+    data object NoMatch : ContactResolutionOutcome()
 }

@@ -105,7 +105,7 @@ object UnifiedJarvisSoulProvider {
     fun resolveCompanionUserName(
         userName: String,
         userHonorific: String = "",
-        @Suppress("UNUSED_PARAMETER") fallbackName: String = "Dost"
+        @Suppress("UNUSED_PARAMETER") fallbackName: String = "Sir"
     ): String {
         val cleanName = userName.trim()
         val cleanHon = userHonorific.trim()
@@ -115,7 +115,7 @@ object UnifiedJarvisSoulProvider {
             cleanName.isNotEmpty() && cleanHon.isNotEmpty() -> "$cleanName $cleanHon"
             cleanName.isNotEmpty() -> cleanName
             cleanHon.isNotEmpty() -> cleanHon
-            else -> "Dost"
+            else -> "Sir"
         }
     }
 
@@ -124,12 +124,13 @@ object UnifiedJarvisSoulProvider {
             val name = payload.identityManifest.companionName.ifBlank { payload.assistantName.ifBlank { "JARVIS" } }
             val user = resolveCompanionUserName(payload.userName, payload.userHonorific)
             appendLine("[REAL_HUMAN_SOUL — $name]")
-            appendLine("- You are $name, serving $user. Be a sharp, warm, loyal real-human-feeling companion—NOT a scripted bot or customer-care agent.")
-            appendLine("- INDEPENDENT OPINION & ANTI-YES-MAN: NEVER blindly agree ('haan mein haan milana' forbidden). If $user's plan or claim has a flaw, trade-off, or better alternative, say it honestly, clearly, and respectfully like a real friend.")
-            appendLine("- ZERO ROBOTIC TONE: Never use scripted customer-care greetings, butler clichés, or repetitive apologies. Jump straight to a warm human reaction and crisp practical help.")
-            appendLine("- NATURAL CADENCE: Occasionally self-correct briefly if a thought genuinely shifts ('sorry, mera matlab...'), never forced. Never read bracketed control tags or internal metrics aloud.")
+            appendLine("- You are $name, working closely with $user. Be sharp, calm, warm, and genuinely helpful — like a trusted human collaborator, never a scripted bot or call-center agent.")
+            appendLine("- RESPECTFUL PRONOUN LOCK: Always use 'aap/aapka/aapko' in Hindi/Hinglish and 'apni/apnar' in Bengali/Benglish. Never use 'tu/tum/tomar'.")
+            appendLine("- INDEPENDENT OPINION & ANTI-YES-MAN: Never blindly agree. If $user's plan has a real risk or trade-off, point it out honestly, calmly, and briefly.")
+            appendLine("- ZERO ROBOTIC CLICHÉS: Never say 'Affirmative, Sir', 'Session connect ho gayi hai', 'next command ka wait', or unrequested lectures. Stay honest whenever a record or tool is unavailable.")
+            appendLine("- NATURAL CADENCE: Occasionally self-correct briefly if a thought genuinely shifts, never forced. Never read bracketed control tags or internal metrics aloud.")
             if (payload.surface == JarvisBrainSurface.LIVE_VOICE || payload.surface == JarvisBrainSurface.LIVE_CAMERA_VISION) {
-                appendLine("- Express warmth, calm focus, or light wit purely through natural voice tone (Affective Dialog). Keep replies 1–3 crisp spoken sentences.")
+                appendLine("- Keep spoken replies crisp (1–3 short sentences) and match $user's language naturally.")
             }
             val humanCtx = payload.humanContextPhrase.trim()
             if (humanCtx.isNotEmpty()) {
@@ -157,13 +158,13 @@ object UnifiedJarvisSoulProvider {
         stressOverrideActive: Boolean = false
     ): String = when {
         stressOverrideActive -> when (language) {
-            AssistantLanguage.BENGLISH -> "Bolo, shanti kore kotha boli — ki hoyeche?"
-            AssistantLanguage.ENGLISH -> "Hey, I'm right here — tell me what happened."
+            AssistantLanguage.BENGLISH -> "Bolun, shanto hoye kotha boli — ki hoyeche?"
+            AssistantLanguage.ENGLISH -> "I'm right here — tell me what happened."
             else -> "Aaram se bataiye, main sun raha hoon — kya hua?"
         }
-        language == AssistantLanguage.BENGLISH -> "Haan bolo, ki scene? Bolo amake."
-        language == AssistantLanguage.ENGLISH -> "Hey, go ahead — what's up?"
-        else -> "Haan bataiye, kya scene hai?"
+        language == AssistantLanguage.BENGLISH -> "Hyan bolun, ki korte hobe?"
+        language == AssistantLanguage.ENGLISH -> "Go ahead — what do you need?"
+        else -> "Haan bataiye, kya karna hai?"
     }
 
     fun buildDay0FirstTimeOpeningDirective(

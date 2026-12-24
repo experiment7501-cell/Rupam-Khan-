@@ -47,10 +47,54 @@ object LiveTranscriptSanitizer {
         RegexOption.IGNORE_CASE
     )
     private val BRACKET_MARKUP_REGEX = Regex(
-        "\\[\\s*(?:YELL|DRAMA|SLOW_SARCASM|WHISPER_TEASE|EXCITED_FAST|GRUMPY_LOW|SOFT_CARE|SLEEPY_SOFT|SIGH|YAWN|HESITATE|PAUSE_SHORT|PAUSE_DRAMATIC|STATE_SHIFT[^\\]]*|PROACTIVE_SPEAK|SPEAK|SILENT_HOLD|SILENT_HUMAN_TALK|WAIT_MORE|LAUGH|CHUCKLE|GIGGLE|WHISPER|BREATH|NOISE|INAUDIBLE|MUSIC|APPLAUSE|BLANK_AUDIO|EMOTION[^\\]]*|CTRL\\d+)\\s*\\]",
+        "\\[\\s*(?:YELL|DRAMA|SLOW_SARCASM|WHISPER_TEASE|EXCITED_FAST|GRUMPY_LOW|SOFT_CARE|SLEEPY_SOFT|SIGH|YAWN|HESITATE|PAUSE_SHORT|PAUSE_DRAMATIC|STATE_SHIFT[^\\]]*|PROACTIVE_SPEAK|SPEAK|SILENT_HOLD|SILENT_HUMAN_TALK|WAIT_MORE|LAUGH(?:TER)?|CHUCKLE|GIGGLE|WHISPER|BREATH|NOISE|INAUDIBLE|MUSIC|APPLAUSE|CHEERING|COUGH|STATIC|SILENCE|BLANK_AUDIO|EMOTION[^\\]]*|CTRL\\d+)\\s*\\]|" +
+            "\\(\\s*(?:music|applause|laughter|laughing|cheering|clapping|sighs?|yawns?|cough(?:ing)?|breath(?:ing)?|silence|noise|inaudible|background\\s+noise|static|blank\\s+audio|whispering|snort(?:ing)?|gasp(?:ing)?|groan(?:ing)?)\\s*\\)|" +
+            "[♪♫♬♩]+",
         RegexOption.IGNORE_CASE
     )
     private val MULTI_SPACE_REGEX = Regex("[ \\t]{2,}")
+    private val NBSP_REGEX = Regex("[\\u00A0\\u2007\\u202F]")
+
+    // Universal full-phrase ASR subtitle/credit hallucinations (NEVER matches standalone "Thank you")
+    private val PHANTOM_CAPTION_FULL_REGEX = Regex(
+        "^(?:please\\s+)?(?:" +
+            "thank(?:s|\\s+you)\\s+(?:very\\s+much\\s+)?for\\s+(?:watching|listening|viewing|subscribing|joining)(?:\\s+(?:this\\s+)?video)?|" +
+            "(?:please\\s+)?(?:like\\s+(?:and|&)\\s+)?subscribe(?:\\s+(?:to|now|to\\s+(?:the|my|our)\\s+channel))?|" +
+            "subtitles?\\s+by\\s+.{2,60}|" +
+            "captions?\\s+by\\s+.{2,60}|" +
+            "translated\\s+by\\s+.{2,60}|" +
+            "transcribed\\s+by\\s+.{2,60}|" +
+            "(?:www\\.)?amara\\.org|" +
+            "(?:www\\.)?mooji\\.org|" +
+            "sous-?titres\\s+(?:r[eé]alis[eé]s\\s+)?par\\s+.{2,60}|" +
+            "merci\\s+d['’]avoir\\s+regard[eé]|" +
+            "untertitel\\s+(?:der|von)\\s+.{2,60}|" +
+            "vielen\\s+dank\\s+f[uü]rs\\s+zuschauen|" +
+            "subt[ií]tulos\\s+(?:realizados\\s+)?por\\s+.{2,60}|" +
+            "gracias\\s+por\\s+ver(?:\\s+el\\s+video)?|" +
+            "legendas?\\s+por\\s+.{2,60}|" +
+            "obrigado\\s+por\\s+assistir|" +
+            "terima\\s+kasih\\s+(?:sudah|telah)\\s+menonton|" +
+            "cảm\\s+ơn\\s+bạn\\s+đã\\s+xem|" +
+            "hãy\\s+đăng\\s+ký\\s+kênh|" +
+            "субтитры\\s+(?:создал|добавил|сделал).{0,40}|" +
+            "спасибо\\s+за\\s+просмотр|" +
+            "ご視聴ありがとう(?:ございます|ございました)?|" +
+            "시청해\\s*주셔서\\s*감사합니다|" +
+            "구독과\\s*좋아요|" +
+            "谢谢观看|謝謝觀看|請訂閱" +
+            ")[\\s.!?,।…]*$",
+        RegexOption.IGNORE_CASE
+    )
+    private val PHANTOM_CAPTION_INLINE_CREDIT_REGEX = Regex(
+        "\\b(?:subtitles?\\s+by\\s+amara\\.org|amara\\.org\\s+community|www\\.mooji\\.org)\\b",
+        RegexOption.IGNORE_CASE
+    )
+    // Finalized-only isolated single-token phantom noise (NEVER applied to streaming chunks)
+    private val FINALIZED_SINGLE_TOKEN_NOISE_REGEX = Regex(
+        "^(?:uh+|um+|er+|err+|ah+|eh+|oh+|hm+|hmm+|mm+|mhm+|shh+|tsk+|music|applause|laughter|silence|inaudible|noise|static|blank|subtitle|subtitles|caption|captions|subscribe|unsubscribe)[\\s.!?,।…]*$",
+        RegexOption.IGNORE_CASE
+    )
 
     // Memory Hygiene Gate: reject raw control tags, stage noise, echo loops, or foreign noise.
     private val MEMORY_POISON_REGEX = Regex(
@@ -62,36 +106,50 @@ object LiveTranscriptSanitizer {
         RegexOption.IGNORE_CASE
     )
 
-    fun isAllowedScriptChar(ch: Char): Boolean {
-        if (ch.isWhitespace() || ch.isDigit()) return true
-        val cp = ch.code
+    private val ALLOWED_UNICODE_SCRIPTS: Set<Character.UnicodeScript> = setOf(
+        Character.UnicodeScript.LATIN,
+        Character.UnicodeScript.DEVANAGARI,
+        Character.UnicodeScript.BENGALI,
+        Character.UnicodeScript.COMMON,
+        Character.UnicodeScript.INHERITED
+    )
+
+    fun isAllowedScriptCodePoint(cp: Int): Boolean {
+        if (Character.isWhitespace(cp) || Character.isDigit(cp)) return true
         // ASCII printable punctuation & letters
         if (cp in 0x20..0x7E) return true
-        // Latin-1 Supplement & Latin Extended-A/B (preserves "café", "naïve", "résumé", currency)
-        if (cp in 0x00A0..0x024F) return true
-        // General punctuation (curly quotes, em-dash, ellipsis, INR symbol ₹)
-        if (cp in 0x2000..0x206F || cp == 0x20B9) return true
-        // Devanagari (Hindi)
-        if (cp in 0x0900..0x097F) return true
-        // Bengali
-        if (cp in 0x0980..0x09FF) return true
-        return false
+        // Explicit joiners (ZWNJ/ZWJ for Bengali/Devanagari conjuncts), curly quotes, °C, ₹
+        if (cp == 0x200C || cp == 0x200D || cp == 0x00B0 || cp == 0x20B9) return true
+        // Explicitly reject Vietnamese Latin Extended Additional (U+1E00..U+1EFF)
+        if (cp in 0x1E00..0x1EFF) return false
+        val script = Character.UnicodeScript.of(cp)
+        return script in ALLOWED_UNICODE_SCRIPTS
     }
 
+    fun isAllowedScriptChar(ch: Char): Boolean = isAllowedScriptCodePoint(ch.code)
+
     /**
-     * Returns true ONLY if the string contains real script characters and ALL (or >= 75%)
-     * of its alphabetic characters belong to disallowed noise scripts (Arabic, Thai, Malayalam,
-     * Cyrillic, Hangul, CJK, etc.). Accented Latin ("café"), Hinglish, Hindi, Bengali pass cleanly.
+     * Returns true ONLY if the string contains real script letters and ALL (or >= 75%)
+     * of its alphabetic code points belong to disallowed noise scripts (Arabic, Thai, Malayalam,
+     * Cyrillic, Hangul, CJK, Greek, Hebrew, Vietnamese U+1E00..U+1EFF, etc.).
+     * Accented Latin ("café"), Hinglish, Hindi, Bengali (with ZWNJ/ZWJ), emojis, `₹`, and `°C` pass cleanly.
      */
     fun isForeignNoiseOnly(raw: String): Boolean {
-        val trimmed = raw.trim()
+        val trimmed = raw.replace(NBSP_REGEX, " ").trim()
         if (trimmed.isEmpty()) return false
         var letterCount = 0
         var disallowedLetterCount = 0
-        for (ch in trimmed) {
-            if (ch.isLetter()) {
+        var vietnameseExtCount = 0
+        var idx = 0
+        while (idx < trimmed.length) {
+            val cp = trimmed.codePointAt(idx)
+            idx += Character.charCount(cp)
+            if (Character.isLetter(cp)) {
                 letterCount++
-                if (!isAllowedScriptChar(ch)) {
+                if (cp in 0x1E00..0x1EFF) {
+                    vietnameseExtCount++
+                    disallowedLetterCount++
+                } else if (!isAllowedScriptCodePoint(cp)) {
                     disallowedLetterCount++
                 }
             }
@@ -100,6 +158,10 @@ object LiveTranscriptSanitizer {
         if (disallowedLetterCount == letterCount ||
             (disallowedLetterCount.toFloat() / letterCount.toFloat()) >= 0.75f
         ) {
+            return true
+        }
+        // Vietnamese Latin Extended Additional chars inside short ASR noise hallucinations
+        if (trimmed.length <= 40 && vietnameseExtCount >= 1) {
             return true
         }
         // Catch tiny ASR echo hallucinations containing non-target European diacritics
@@ -112,6 +174,13 @@ object LiveTranscriptSanitizer {
             return true
         }
         return false
+    }
+
+    /** True when the entire utterance (after tag stripping) is a known ASR subtitle/credit hallucination. */
+    fun isPhantomCaptionHallucination(raw: String): Boolean {
+        val cleaned = raw.replace(NBSP_REGEX, " ").replace(MULTI_SPACE_REGEX, " ").trim()
+        if (cleaned.isEmpty()) return false
+        return PHANTOM_CAPTION_FULL_REGEX.matches(cleaned)
     }
 
     private val TURKISH_EXCLUSIVE_CHARS_REGEX = Regex("[ğşıĞŞİ]")
@@ -127,12 +196,29 @@ object LiveTranscriptSanitizer {
 
     /**
      * Streaming-safe variant of [sanitize] for live WebSocket delta chunks (`inputTranscription`,
-     * `outputTranscription`, `textPart`). Strips `<ctrl*>`, emotion tags, pseudo-XML, and stage
-     * directions while preserving real boundary spaces on surviving text so adjacent words do
-     * not glue together (`"Maintoh"` -> `"Main toh"`).
+     * `outputTranscription`, `textPart`). Strips `<ctrl*>`, emotion tags, pseudo-XML, audio tags,
+     * phantom-caption credits, and foreign-script noise while preserving real boundary spaces on
+     * surviving text so adjacent words do not glue together (`"Maintoh"` -> `"Main toh"`).
      */
     fun sanitizeStreamingChunk(raw: String, isUserInput: Boolean = false): SanitizedTranscriptResult {
         return sanitizeInternal(raw = raw, isUserInput = isUserInput, preserveChunkEdges = true)
+    }
+
+    private fun stripDisallowedCodePoints(input: String): Pair<String, Int> {
+        val sb = StringBuilder(input.length)
+        var dropped = 0
+        var idx = 0
+        while (idx < input.length) {
+            val cp = input.codePointAt(idx)
+            val count = Character.charCount(cp)
+            if (isAllowedScriptCodePoint(cp)) {
+                sb.appendCodePoint(cp)
+            } else {
+                dropped++
+            }
+            idx += count
+        }
+        return sb.toString() to dropped
     }
 
     private fun sanitizeInternal(
@@ -143,10 +229,11 @@ object LiveTranscriptSanitizer {
         if (raw.isEmpty()) {
             return SanitizedTranscriptResult(cleanText = "", droppedAsControlOnly = true)
         }
-        val origLeadWs = raw.first().isWhitespace()
-        val origTrailWs = raw.last().isWhitespace()
+        val normalizedRaw = raw.replace(NBSP_REGEX, " ")
+        val origLeadWs = normalizedRaw.first().isWhitespace()
+        val origTrailWs = normalizedRaw.last().isWhitespace()
 
-        var working = raw
+        var working = normalizedRaw
         var strippedCount = 0
         var userEmotion: String? = null
         var modelEmotion: String? = null
@@ -183,11 +270,18 @@ object LiveTranscriptSanitizer {
             working = PAREN_STAGE_DIR_REGEX.replace(working, " ")
         }
 
-        // 5. Strip bracketed markup cues
+        // 5. Strip bracketed/parenthesized/symbol audio tags ([Music], (applause), ♪, ♫)
         val bracketMatches = BRACKET_MARKUP_REGEX.findAll(working).count()
         if (bracketMatches > 0) {
             strippedCount += bracketMatches
             working = BRACKET_MARKUP_REGEX.replace(working, " ")
+        }
+
+        // 5b. Strip inline credit hallucinations (amara.org / mooji.org) in BOTH streaming & final
+        val creditMatches = PHANTOM_CAPTION_INLINE_CREDIT_REGEX.findAll(working).count()
+        if (creditMatches > 0) {
+            strippedCount += creditMatches
+            working = PHANTOM_CAPTION_INLINE_CREDIT_REGEX.replace(working, " ")
         }
 
         // 6. Delegate acoustic tag stripping to LiveCaptionSanitizer
@@ -243,7 +337,7 @@ object LiveTranscriptSanitizer {
             )
         }
 
-        // 7. Filter pure foreign-script noise (more common on mic inputTranscription)
+        // 7. Filter pure foreign-script noise (BOTH streaming chunks & finalized utterances)
         if (isForeignNoiseOnly(working)) {
             return SanitizedTranscriptResult(
                 cleanText = "",
@@ -255,12 +349,13 @@ object LiveTranscriptSanitizer {
             )
         }
 
-        // 8. Wire ported Hinglish/Benglish/English filler-noise & music-lyric rejection for user transcripts
-        if (isUserInput && !preserveChunkEdges &&
+        // 8. Universal full-phrase ASR phantom-caption rejection (BOTH streaming & finalized)
+        if (isUserInput &&
             !SpeechConfidenceFilter.isUrgentStopOrControlCommand(working) &&
             !SpeechConfidenceFilter.isAffirmativeConfirmationUtterance(working) &&
             !SpeechConfidenceFilter.isNegativeCancelUtterance(working) &&
-            SpeechConfidenceFilter.isLikelyBackgroundMusicHallucination(working)
+            (isPhantomCaptionHallucination(working) ||
+                SpeechConfidenceFilter.isLikelyBackgroundMusicHallucination(working))
         ) {
             return SanitizedTranscriptResult(
                 cleanText = "",
@@ -272,32 +367,39 @@ object LiveTranscriptSanitizer {
             )
         }
 
-        // Also drop isolated non-allowed characters mixed inside otherwise clean captions
-        if (!isUserInput) {
-            val sb = StringBuilder(working.length)
-            var droppedChars = 0
-            for (ch in working) {
-                if (isAllowedScriptChar(ch)) {
-                    sb.append(ch)
-                } else {
-                    droppedChars++
-                }
-            }
-            if (droppedChars > 0) {
-                strippedCount += droppedChars
-                val filtered = sb.toString().replace(MULTI_SPACE_REGEX, " ")
-                working = if (preserveChunkEdges) {
-                    val body = filtered.trim()
-                    if (body.isEmpty()) "" else buildString(body.length + 2) {
-                        if (origLeadWs && body[0] !in listOf('.', ',', '!', '?', ';', ':', ')', ']', '।')) {
-                            append(' ')
-                        }
-                        append(body)
-                        if (origTrailWs) append(' ')
+        // 8b. Finalized-only isolated single-token noise guard (NEVER drops streaming chunks like "Ja")
+        if (isUserInput && !preserveChunkEdges &&
+            !SpeechConfidenceFilter.isUrgentStopOrControlCommand(working) &&
+            !SpeechConfidenceFilter.isAffirmativeConfirmationUtterance(working) &&
+            !SpeechConfidenceFilter.isNegativeCancelUtterance(working) &&
+            FINALIZED_SINGLE_TOKEN_NOISE_REGEX.matches(working.trim())
+        ) {
+            return SanitizedTranscriptResult(
+                cleanText = "",
+                tokensStrippedCount = strippedCount + 1,
+                extractedUserEmotion = userEmotion,
+                extractedModelEmotion = modelEmotion,
+                droppedAsControlOnly = true,
+                poisonedControlSignalDetected = poisoned
+            )
+        }
+
+        // 9. Drop isolated disallowed Unicode code points (safe for surrogate pairs, emojis, ZWNJ/ZWJ)
+        val (filteredRaw, droppedCps) = stripDisallowedCodePoints(working)
+        if (droppedCps > 0) {
+            strippedCount += droppedCps
+            val filtered = filteredRaw.replace(MULTI_SPACE_REGEX, " ")
+            working = if (preserveChunkEdges) {
+                val body = filtered.trim()
+                if (body.isEmpty()) "" else buildString(body.length + 2) {
+                    if (origLeadWs && body[0] !in listOf('.', ',', '!', '?', ';', ':', ')', ']', '।')) {
+                        append(' ')
                     }
-                } else {
-                    filtered.trim()
+                    append(body)
+                    if (origTrailWs) append(' ')
                 }
+            } else {
+                filtered.trim()
             }
         }
 
