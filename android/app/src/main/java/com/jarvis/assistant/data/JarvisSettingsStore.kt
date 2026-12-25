@@ -149,7 +149,7 @@ class JarvisSettingsStore private constructor(private val appContext: Context) {
                     firstLaunchMigrationCompleted = prefs[Keys.MIGRATION_COMPLETED] ?: false
                 )
                 val applied = synchronized(stateLock) {
-                    if (pendingWrites.get() == 0) {
+                    if (pendingWrites.get() == 0 && !hasExplicitMutation.get()) {
                         _settings.value = loaded
                         _webSearchEnabled.value = loaded.webSearchEnabled
                         true

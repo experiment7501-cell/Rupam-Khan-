@@ -139,9 +139,8 @@ object AssistantPersonality {
         }
         val langRule = when (language) {
             AssistantLanguage.HINGLISH -> """
-                LANGUAGE LOCK: HINDI (Roman script / Hinglish, hi-IN).
-                - Speak & write 100% EXCLUSIVELY in Hindi using Roman script A-Z (e.g., "Haan $addressedUser, main abhi kar deta hoon").
-                - NEVER output Bengali/Benglish, pure English replies, Devanagari (अ-ह), or Bengali Unicode (অ-হ) — even if history/memories are in another language.
+                LANGUAGE LOCK: HINDI (Roman Hinglish, hi-IN).
+                - Reply 100% in clean Roman Hinglish (A-Z, no Devanagari/Bengali Unicode flips unless asked). Example: "Haan $addressedUser, main abhi kar deta hoon".
             """.trimIndent()
 
             AssistantLanguage.BENGLISH -> """
@@ -316,8 +315,7 @@ object AssistantPersonality {
             humanRealismSlot = HUMAN_REALISM_CORE_SLOT,
             modeAndToolsBlock = "RULES:\n" +
                 "[GROUNDED_TOOL_TRUTH_CONTRACT]\n" +
-                "- Never claim an app opened, video played, ad skipped, message sent, or text typed unless the tool returned `ok=true` and `verified=true` (or `status=VERIFIED_SUCCESS`).\n" +
-                "- Keep conversational replies consistently in clean Roman Hinglish (no random Roman ↔ Devanagari flips) unless the user explicitly asks for pure Hindi/Bengali script.\n" +
+                "- Never claim an action succeeded unless the tool returned `ok=true` and `verified=true` (or `VERIFIED_SUCCESS`).\n" +
                 "- Whenever a tool result contains `[HARD_FACT_DO_NOT_HALLUCINATE]` or `status` is `FAILED`, `TIMEOUT`, `QUOTA_BLOCKED`, `PC_OFFLINE`, or `NEEDS_USER_TAP`, report that exact real outcome honestly in 1 short sentence.\n" +
                 "- ZERO FABRICATION: For auto-reply or message history questions, ONLY report exact SQLite records returned by `get_autoreply_activity_report`. If 0 records exist, state honestly that there is no record.\n" +
                 "[/GROUNDED_TOOL_TRUTH_CONTRACT]\n" +
@@ -405,10 +403,19 @@ object AssistantPersonality {
         val protectedTokens = protectedParts.sumOf { estimateTokens(it) + 2 }
         var remaining = (maxTotalTokens - protectedTokens).coerceAtLeast(0)
 
-        // Reserve only needed memory budget (up to 35% of remaining) so empty/small memories never truncate mode/identity rules
+        // Reserve compact headroom for live context/optional extras so [UNIFIED_LIVE_CONTEXT] is never starved out
+        val extrasRawTokens = if (optionalExtrasBlock.isNotBlank()) estimateTokens(optionalExtrasBlock) else 0
+        val reservedExtrasBudget = if (extrasRawTokens > 0) {
+            minOf(extrasRawTokens, maxOf(120, (remaining * 35) / 100))
+        } else {
+            0
+        }
+        val availableBeforeExtras = (remaining - reservedExtrasBudget).coerceAtLeast(remaining / 2)
+
+        // Reserve only needed memory budget (up to 35% of available) so empty/small memories never truncate mode/identity rules
         val memRawTokens = estimateTokens(memoryAndChaptersBlock)
-        val reservedMemBudget = minOf(memRawTokens + 4, (remaining * 35) / 100)
-        val modeBudget = (remaining - reservedMemBudget).coerceAtLeast(remaining / 2)
+        val reservedMemBudget = minOf(memRawTokens + 4, (availableBeforeExtras * 35) / 100)
+        val modeBudget = (availableBeforeExtras - reservedMemBudget).coerceAtLeast(availableBeforeExtras / 2)
         val trimmedMode = if (estimateTokens(modeAndToolsBlock) <= modeBudget) {
             modeAndToolsBlock.trim()
         } else {
@@ -418,11 +425,12 @@ object AssistantPersonality {
 
         // Keep top memory & chapter lines within remaining budget (oldest/lowest lines trimmed first)
         val memLines = memoryAndChaptersBlock.lines().filter { it.isNotBlank() }
-        val keptMemLines = trimLinesToTokenBudget(memLines, (remaining * 3) / 4)
+        val memBudgetNow = (remaining - reservedExtrasBudget).coerceAtLeast(0)
+        val keptMemLines = trimLinesToTokenBudget(memLines, memBudgetNow)
         val trimmedMem = keptMemLines.joinToString("\n")
         remaining = (remaining - estimateTokens(trimmedMem)).coerceAtLeast(0)
 
-        // Optional extras get only leftover budget
+        // Optional extras get all remaining budget (preserving [UNIFIED_LIVE_CONTEXT] header & key lines)
         val trimmedExtras = if (remaining > 20 && optionalExtrasBlock.isNotBlank()) {
             optionalExtrasBlock.take(remaining * 4)
         } else {
