@@ -22,15 +22,59 @@ import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from .protocols import AbortToken, HotkeyBackend, HotkeyEvent
+from .tray_and_theme import validate_hotkey_combo
 
 
 LOGGER = logging.getLogger("jarvis.pc_daemon.sky.hotkey_hub")
 
-DEFAULT_DOUBLE_TAP_WINDOW_SEC = 0.450
+DEFAULT_DOUBLE_TAP_WINDOW_SEC = 0.400
 DEFAULT_STALE_MODIFIER_TIMEOUT_SEC = 5.0
 DEFAULT_SUMMON_DEBOUNCE_SEC = 0.300
 
 _MODIFIER_KEYS = frozenset({"ctrl", "alt", "shift", "win"})
+
+# Explicit raw Win32 KBDLLHOOKSTRUCT.vkCode map (tracks LEFT & RIGHT modifiers accurately!)
+VK_LCONTROL = 0xA2
+VK_RCONTROL = 0xA3
+VK_CONTROL = 0x11
+VK_LMENU = 0xA4
+VK_RMENU = 0xA5
+VK_MENU = 0x12
+VK_LSHIFT = 0xA0
+VK_RSHIFT = 0xA1
+VK_SHIFT = 0x10
+VK_LWIN = 0x5B
+VK_RWIN = 0x5C
+VK_SPACE = 0x20
+VK_ESCAPE = 0x1B
+
+VK_CODE_TO_KEY_NAME: Dict[int, str] = {
+    VK_CONTROL: "ctrl",
+    VK_LCONTROL: "ctrl",
+    VK_RCONTROL: "ctrl",
+    VK_MENU: "alt",
+    VK_LMENU: "alt",
+    VK_RMENU: "alt",
+    VK_SHIFT: "shift",
+    VK_LSHIFT: "shift",
+    VK_RSHIFT: "shift",
+    VK_LWIN: "win",
+    VK_RWIN: "win",
+    VK_SPACE: "space",
+    VK_ESCAPE: "esc",
+}
+
+
+def vk_code_to_key_name(vk_code: int) -> str:
+    """Maps a raw Win32 `KBDLLHOOKSTRUCT.vkCode` (including left/right modifiers) to canonical key name."""
+    code = int(vk_code)
+    if code in VK_CODE_TO_KEY_NAME:
+        return VK_CODE_TO_KEY_NAME[code]
+    if 0x30 <= code <= 0x39 or 0x41 <= code <= 0x5A:
+        return chr(code).lower()
+    if 0x70 <= code <= 0x7B:
+        return f"f{code - 0x6F}"
+    return ""
 
 
 def _normalize_key_name(raw_key: Any) -> str:
@@ -217,10 +261,38 @@ class GlobalHotkeyHub:
             self._loop = loop
 
     def set_summon_combo(self, combo: Sequence[str]) -> None:
+        cleaned = tuple(_normalize_key_name(k) for k in combo if _normalize_key_name(k))
+        if not cleaned:
+            return
+        ok, ordered, err = validate_hotkey_combo("+".join(cleaned))
+        if not ok:
+            raise ValueError(err)
         with self._lock:
-            cleaned = tuple(_normalize_key_name(k) for k in combo if _normalize_key_name(k))
-            if cleaned:
-                self._summon_combo = cleaned
+            self._summon_combo = ordered
+
+    def get_summon_combo_str(self) -> str:
+        with self._lock:
+            return "+".join(self._summon_combo)
+
+    def handle_win32_vk_event(
+        self,
+        vk_code: int,
+        is_key_down: bool,
+        timestamp: Optional[float] = None,
+        injected: bool = False,
+    ) -> Optional[str]:
+        """Handles raw Win32 `KBDLLHOOKSTRUCT.vkCode` including left/right modifier keys."""
+        key_name = vk_code_to_key_name(vk_code)
+        if not key_name:
+            return None
+        return self.handle_event(
+            HotkeyEvent(
+                kind="press" if is_key_down else "release",
+                key=key_name,
+                timestamp=self._clock_fn() if timestamp is None else float(timestamp),
+                injected=bool(injected),
+            )
+        )
 
     def set_kill_key(self, key: str) -> None:
         norm = _normalize_key_name(key)

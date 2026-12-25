@@ -58,6 +58,8 @@ WH_MOUSE_LL = 14
 WM_KEYDOWN = 0x0100
 WM_SYSKEYDOWN = 0x0104
 WM_MOUSEMOVE = 0x0200
+WM_POWERBROADCAST = 0x0218
+PBT_APMRESUMEAUTOMATIC = 0x0012
 WM_QUIT = 0x0012
 LLKHF_INJECTED = 0x00000010
 LLMHF_INJECTED = 0x00000001
@@ -80,7 +82,7 @@ MODIFIER_VK_CODES: Tuple[int, ...] = (
 
 @dataclass(frozen=True)
 class KillSwitchEvent:
-    reason: str  # KEY_DOUBLE_TAP | MOUSE_CORNER_SLAM | MOUSE_TAKEOVER | REMOTE_PHONE_KILL
+    reason: str  # KEY_DOUBLE_TAP | MOUSE_CORNER_SLAM | MOUSE_TAKEOVER | REMOTE_PHONE_KILL | double_esc | mouse_top_left_corner
     timestamp_ms: int
     detail: str
     trigger_key: str = "Escape"
@@ -203,20 +205,22 @@ class KillSwitchController:
         self,
         adapter: Optional[KillSwitchPlatformAdapter] = None,
         on_triggered: Optional[Callable[[KillSwitchEvent], None]] = None,
-        double_tap_window_ms: int = 350,
+        double_tap_window_ms: int = 400,
         arm_tail_window_ms: int = 2000,
         cooldown_ms: int = 3000,
         corner_tolerance_px: int = 6,
+        corner_dwell_ms: int = 0,
         takeover_distance_px: float = 120.0,
         clock_ms: Optional[Callable[[], int]] = None,
     ) -> None:
         self._adapter: KillSwitchPlatformAdapter = adapter or DefaultPlatformAdapter()
         self._on_triggered = on_triggered
-        self._double_tap_window_ms = double_tap_window_ms
-        self._arm_tail_window_ms = arm_tail_window_ms
-        self._cooldown_ms = cooldown_ms
-        self._corner_tolerance_px = corner_tolerance_px
-        self._takeover_distance_px = takeover_distance_px
+        self._double_tap_window_ms = int(double_tap_window_ms)
+        self._arm_tail_window_ms = int(arm_tail_window_ms)
+        self._cooldown_ms = int(cooldown_ms)
+        self._corner_tolerance_px = int(corner_tolerance_px)
+        self._corner_dwell_ms = max(0, int(corner_dwell_ms))
+        self._takeover_distance_px = float(takeover_distance_px)
         self._clock_ms: Callable[[], int] = clock_ms or (lambda: int(time.monotonic() * 1000))
 
         self._lock = threading.Lock()
@@ -226,6 +230,7 @@ class KillSwitchController:
         self._last_automation_end_ms: int = -10_000_000
         self._cooldown_until_ms: int = 0
         self._last_tap_ms: int = -10_000_000
+        self._corner_enter_ms: Optional[int] = None
 
         # Active GUI mouse tracking for human tug-of-war detection
         self._mouse_automation_active: bool = False
@@ -237,13 +242,18 @@ class KillSwitchController:
         self._last_event: Optional[KillSwitchEvent] = None
         self._released_inputs_log: List[str] = []
 
-        # Async worker offloading heavy cleanup from the <2ms OS hook callback
+        # Lock-free <1ms hook-to-worker raw event queue (zero locks inside Win32 HOOKPROC!)
+        self._raw_event_queue: "queue.SimpleQueue[Optional[Tuple[str, int, int, bool, int]]]" = queue.SimpleQueue()
         self._trigger_queue: "queue.Queue[Optional[Tuple[str, str, int, float]]]" = queue.Queue(maxsize=64)
         self._worker_stop = threading.Event()
         self._worker_thread: Optional[threading.Thread] = None
+        self._raw_worker_thread: Optional[threading.Thread] = None
         self._hook_thread: Optional[threading.Thread] = None
         self._hook_thread_id: Optional[int] = None
         self._hooks_started: bool = False
+        # Strong callback references prevent silent Python GC unhooking on Windows!
+        self._kb_proc_ref: object = None
+        self._mouse_proc_ref: object = None
         self._mouse_observer: Optional[Callable[[float, float, int, bool], None]] = None
         self._key_observer: Optional[Callable[[str, int, bool], None]] = None
 
@@ -258,21 +268,29 @@ class KillSwitchController:
                 self._worker_stop.clear()
                 self._worker_thread = threading.Thread(
                     target=self._worker_loop,
-                    name="JarvisKillSwitchWorker",
+                    name="JovinKillSwitchWorker",
                     daemon=True,
                 )
                 self._worker_thread.start()
+            if self._raw_worker_thread is None or not self._raw_worker_thread.is_alive():
+                self._raw_worker_thread = threading.Thread(
+                    target=self._raw_event_worker_loop,
+                    name="JovinHookEventWorker",
+                    daemon=True,
+                )
+                self._raw_worker_thread.start()
             if install_os_hooks and sys.platform == "win32" and not self._hooks_started:
                 self._hooks_started = True
                 self._hook_thread = threading.Thread(
                     target=self._win32_hook_loop,
-                    name="JarvisWin32LowLevelHooks",
+                    name="JovinWin32LowLevelHooks",
                     daemon=True,
                 )
                 self._hook_thread.start()
 
     def stop(self) -> None:
         self._worker_stop.set()
+        self._raw_event_queue.put_nowait(None)
         try:
             self._trigger_queue.put_nowait(None)
         except queue.Full:
@@ -282,11 +300,15 @@ class KillSwitchController:
                 ctypes.windll.user32.PostThreadMessageW(self._hook_thread_id, WM_QUIT, 0, 0)
             except Exception:
                 pass
+        if self._raw_worker_thread is not None and self._raw_worker_thread.is_alive():
+            self._raw_worker_thread.join(timeout=1.5)
         if self._worker_thread is not None and self._worker_thread.is_alive():
             self._worker_thread.join(timeout=1.5)
         if self._hook_thread is not None and self._hook_thread.is_alive():
             self._hook_thread.join(timeout=1.5)
         self._hooks_started = False
+        self._kb_proc_ref = None
+        self._mouse_proc_ref = None
 
     def set_on_triggered(self, callback: Optional[Callable[[KillSwitchEvent], None]]) -> None:
         with self._lock:
@@ -476,22 +498,44 @@ class KillSwitchController:
         detail: str = ""
 
         with self._lock:
-            armed = (
-                self._active_automation_count > 0
-                or (now - self._last_automation_end_ms) <= self._arm_tail_window_ms
-            )
-            if not armed:
-                return False
-            # 1. Multi-monitor top-left corner slam (supports negative virtual X/Y)
-            if x <= (min_x + self._corner_tolerance_px) and y <= (min_y + self._corner_tolerance_px):
-                reason = "MOUSE_CORNER_SLAM"
-                detail = (
-                    f"Physical cursor slammed top-left corner ({x},{y}) within "
-                    f"{self._corner_tolerance_px}px of virtual origin ({min_x},{min_y})"
+            # When dwell is enabled, strictly arm ONLY while an active autonomous job runs (zero false kills when idle).
+            if self._corner_dwell_ms > 0:
+                armed = self._active_automation_count > 0
+            else:
+                armed = (
+                    self._active_automation_count > 0
+                    or (now - self._last_automation_end_ms) <= self._arm_tail_window_ms
                 )
-                self._arm_abort_and_cooldown_locked(now)
+            if not armed:
+                self._corner_enter_ms = None
+                return False
+            # 1. Multi-monitor top-left corner slam / dwell (supports negative virtual X/Y)
+            in_corner = x <= (min_x + self._corner_tolerance_px) and y <= (min_y + self._corner_tolerance_px)
+            if in_corner:
+                if self._corner_dwell_ms > 0:
+                    if self._corner_enter_ms is None:
+                        self._corner_enter_ms = now
+                        return False
+                    if (now - self._corner_enter_ms) >= self._corner_dwell_ms:
+                        dwelled = now - self._corner_enter_ms
+                        self._corner_enter_ms = None
+                        reason = "MOUSE_CORNER_SLAM"
+                        detail = (
+                            f"Physical cursor dwelled in top-left corner ({x},{y}) for {dwelled}ms "
+                            f"within {self._corner_tolerance_px}px of virtual origin ({min_x},{min_y})"
+                        )
+                        self._arm_abort_and_cooldown_locked(now)
+                else:
+                    reason = "MOUSE_CORNER_SLAM"
+                    detail = (
+                        f"Physical cursor slammed top-left corner ({x},{y}) within "
+                        f"{self._corner_tolerance_px}px of virtual origin ({min_x},{min_y})"
+                    )
+                    self._arm_abort_and_cooldown_locked(now)
+            else:
+                self._corner_enter_ms = None
             # 2. Human mouse tug-of-war override during active automated pointer movement
-            elif self._mouse_automation_active and self._expected_cursor_pos is not None:
+            if reason is None and self._mouse_automation_active and self._expected_cursor_pos is not None:
                 ex, ey = self._expected_cursor_pos
                 dist = math.hypot(x - ex, y - ey)
                 if dist > self._takeover_distance_px:
@@ -513,13 +557,21 @@ class KillSwitchController:
         )
         return True
 
+    def trigger_emergency_kill(self, reason: str = "double_esc", detail: str = "") -> KillSwitchEvent:
+        """Unified instant emergency kill entry point for double_esc, mouse_top_left_corner, and pill Stop."""
+        clean_reason = str(reason or "double_esc").strip()
+        return self.trigger_remote_kill(
+            reason=clean_reason,
+            detail=detail or f"Emergency kill triggered ({clean_reason}).",
+        )
+
     def trigger_remote_kill(self, reason: str = "REMOTE_PHONE_KILL", detail: str = "") -> KillSwitchEvent:
         now = self._clock_ms()
         with self._lock:
             self._arm_abort_and_cooldown_locked(now)
         return self._execute_abort_sync(
             reason=reason or "REMOTE_PHONE_KILL",
-            detail=detail or "Emergency kill triggered remotely from Android JARVIS.",
+            detail=detail or "Emergency kill triggered remotely from Jovin Android app.",
             now_ms=now,
             callback_latency_ms=0.0,
         )
@@ -598,6 +650,20 @@ class KillSwitchController:
                 LOGGER.warning("Kill-switch on_triggered callback error: %s", exc)
         return event
 
+    def _raw_event_worker_loop(self) -> None:
+        while not self._worker_stop.is_set():
+            item = self._raw_event_queue.get()
+            if item is None:
+                break
+            kind, arg1, arg2, injected, now_ms = item
+            try:
+                if kind == "kb":
+                    self.handle_key_event(vk_code=arg1, injected=injected, is_key_down=True, now_ms=now_ms)
+                elif kind == "mouse":
+                    self.handle_mouse_move(x=arg1, y=arg2, injected=injected, now_ms=now_ms)
+            except Exception as exc:
+                LOGGER.debug("Raw hook worker error: %s", exc)
+
     # ------------------------------------------------------------------
     # Windows Native Low-Level Hook Loop (WH_KEYBOARD_LL + WH_MOUSE_LL)
     # ------------------------------------------------------------------
@@ -608,13 +674,40 @@ class KillSwitchController:
         try:
             from ctypes import wintypes
 
+            LRESULT = ctypes.c_ssize_t
+            HHOOK = ctypes.c_void_p
+            WPARAM = ctypes.c_size_t
+            LPARAM = ctypes.c_ssize_t
+            HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, WPARAM, LPARAM)
+
             user32 = ctypes.WinDLL("user32", use_last_error=True)
             kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-            user32.CallNextHookEx.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM]
-            user32.CallNextHookEx.restype = ctypes.c_ssize_t
-            self._hook_thread_id = kernel32.GetCurrentThreadId()
 
-            # Elevate hook thread priority so physical user interrupts win over busy workers
+            # Strict 64-bit Win32 prototypes (zero pointer truncation on x64 Windows!)
+            user32.SetWindowsHookExW.argtypes = [ctypes.c_int, HOOKPROC, wintypes.HINSTANCE, wintypes.DWORD]
+            user32.SetWindowsHookExW.restype = HHOOK
+            user32.CallNextHookEx.argtypes = [HHOOK, ctypes.c_int, WPARAM, LPARAM]
+            user32.CallNextHookEx.restype = LRESULT
+            user32.UnhookWindowsHookEx.argtypes = [HHOOK]
+            user32.UnhookWindowsHookEx.restype = wintypes.BOOL
+            user32.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT]
+            user32.GetMessageW.restype = wintypes.BOOL
+            user32.TranslateMessage.argtypes = [ctypes.POINTER(wintypes.MSG)]
+            user32.TranslateMessage.restype = wintypes.BOOL
+            user32.DispatchMessageW.argtypes = [ctypes.POINTER(wintypes.MSG)]
+            user32.DispatchMessageW.restype = LRESULT
+            user32.PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, WPARAM, LPARAM]
+            user32.PostThreadMessageW.restype = wintypes.BOOL
+            kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+            kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+            kernel32.GetCurrentThreadId.argtypes = []
+            kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+            kernel32.GetCurrentThread.argtypes = []
+            kernel32.GetCurrentThread.restype = wintypes.HANDLE
+            kernel32.SetThreadPriority.argtypes = [wintypes.HANDLE, ctypes.c_int]
+            kernel32.SetThreadPriority.restype = wintypes.BOOL
+
+            self._hook_thread_id = int(kernel32.GetCurrentThreadId())
             thread_priority_highest = 2
             kernel32.SetThreadPriority(kernel32.GetCurrentThread(), thread_priority_highest)
 
@@ -639,55 +732,68 @@ class KillSwitchController:
                     ("dwExtraInfo", ctypes.c_size_t),
                 ]
 
-            HOOKPROC = ctypes.WINFUNCTYPE(
-                ctypes.c_ssize_t,
-                ctypes.c_int,
-                wintypes.WPARAM,
-                wintypes.LPARAM,
-            )
+            raw_q = self._raw_event_queue
+            clock_fn = self._clock_ms
+            h_kb_box: List[object] = [None]
+            h_mouse_box: List[object] = [None]
 
             @HOOKPROC
             def kb_proc(n_code: int, w_param: int, l_param: int) -> int:
+                # Strictly <1ms: struct read + lock-free SimpleQueue.put_nowait + CallNextHookEx
                 try:
                     if n_code >= 0 and w_param in (WM_KEYDOWN, WM_SYSKEYDOWN):
                         kb = ctypes.cast(l_param, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
-                        injected = bool(kb.flags & LLKHF_INJECTED)
-                        self.handle_key_event(vk_code=int(kb.vkCode), injected=injected, is_key_down=True)
+                        raw_q.put_nowait(("kb", int(kb.vkCode), 0, bool(kb.flags & LLKHF_INJECTED), clock_fn()))
                 except Exception:
                     pass
-                try:
-                    nxt = user32.CallNextHookEx(None, n_code, w_param, l_param)
-                    return int(nxt) if nxt is not None else 0
-                except Exception:
-                    return 0
+                nxt = user32.CallNextHookEx(h_kb_box[0], n_code, w_param, l_param)
+                return int(nxt) if nxt is not None else 0
 
             @HOOKPROC
             def mouse_proc(n_code: int, w_param: int, l_param: int) -> int:
+                # Strictly <1ms: struct read + lock-free SimpleQueue.put_nowait + CallNextHookEx
                 try:
                     if n_code >= 0 and w_param == WM_MOUSEMOVE:
                         ms = ctypes.cast(l_param, ctypes.POINTER(MSLLHOOKSTRUCT)).contents
-                        injected = bool(ms.flags & LLMHF_INJECTED)
-                        self.handle_mouse_move(x=int(ms.pt.x), y=int(ms.pt.y), injected=injected)
+                        raw_q.put_nowait(("mouse", int(ms.pt.x), int(ms.pt.y), bool(ms.flags & LLMHF_INJECTED), clock_fn()))
                 except Exception:
                     pass
-                try:
-                    nxt = user32.CallNextHookEx(None, n_code, w_param, l_param)
-                    return int(nxt) if nxt is not None else 0
-                except Exception:
-                    return 0
+                nxt = user32.CallNextHookEx(h_mouse_box[0], n_code, w_param, l_param)
+                return int(nxt) if nxt is not None else 0
+
+            # Pin strong references on self so Python GC can never silently unhook callbacks
+            self._kb_proc_ref = kb_proc
+            self._mouse_proc_ref = mouse_proc
 
             h_mod = kernel32.GetModuleHandleW(None)
             h_kb = None
-            if getattr(self, "_install_keyboard_hook", True):
-                h_kb = user32.SetWindowsHookExW(WH_KEYBOARD_LL, kb_proc, h_mod, 0)
-            h_mouse = user32.SetWindowsHookExW(WH_MOUSE_LL, mouse_proc, h_mod, 0)
-            msg = wintypes.MSG()
-            while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) != 0:
-                user32.TranslateMessage(ctypes.byref(msg))
-                user32.DispatchMessageW(ctypes.byref(msg))
-            if h_kb:
-                user32.UnhookWindowsHookEx(h_kb)
-            if h_mouse:
-                user32.UnhookWindowsHookEx(h_mouse)
+            h_mouse = None
+            try:
+                if getattr(self, "_install_keyboard_hook", True):
+                    h_kb = user32.SetWindowsHookExW(WH_KEYBOARD_LL, self._kb_proc_ref, h_mod, 0)
+                    h_kb_box[0] = h_kb
+                h_mouse = user32.SetWindowsHookExW(WH_MOUSE_LL, self._mouse_proc_ref, h_mod, 0)
+                h_mouse_box[0] = h_mouse
+                msg = wintypes.MSG()
+                while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                    if int(msg.message) == WM_POWERBROADCAST and int(msg.wParam) == PBT_APMRESUMEAUTOMATIC:
+                        # Re-install hooks cleanly after Windows sleep/resume
+                        if h_kb:
+                            user32.UnhookWindowsHookEx(h_kb)
+                            h_kb = user32.SetWindowsHookExW(WH_KEYBOARD_LL, self._kb_proc_ref, h_mod, 0)
+                            h_kb_box[0] = h_kb
+                        if h_mouse:
+                            user32.UnhookWindowsHookEx(h_mouse)
+                            h_mouse = user32.SetWindowsHookExW(WH_MOUSE_LL, self._mouse_proc_ref, h_mod, 0)
+                            h_mouse_box[0] = h_mouse
+                        continue
+                    user32.TranslateMessage(ctypes.byref(msg))
+                    user32.DispatchMessageW(ctypes.byref(msg))
+            finally:
+                if h_kb:
+                    user32.UnhookWindowsHookEx(h_kb)
+                if h_mouse:
+                    user32.UnhookWindowsHookEx(h_mouse)
+                self._hook_thread_id = None
         except Exception as exc:
             LOGGER.warning("Win32 low-level hook loop exited: %s", exc)

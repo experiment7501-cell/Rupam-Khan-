@@ -1,11 +1,11 @@
 <#
 .SYNOPSIS
-  JARVIS V7.5 Sky-Mode - 1-Click Zero-Trace Guarded Clean Uninstaller (PS 5.1, 7-bit ASCII).
+  Jovin PC Companion - 1-Click Zero-Trace Guarded Clean Uninstaller (PS 5.1, 7-bit ASCII).
 .DESCRIPTION
   Verifies install directory safety (no drive root, no USERPROFILE, no shell metacharacters,
-  valid JARVIS marker file present), stops verified PID, removes Startup and Desktop shortcuts,
-  zero-wipes DPAPI key blob + pairing tokens + outbox before unlinking, and removes directory
-  safely via detached cmd.exe delayed rmdir.
+  valid daemon marker file present), stops verified PIDs, removes Jovin and legacy Startup/Desktop
+  shortcuts, firewall rules, and scheduled tasks, zero-wipes DPAPI key blob + pairing tokens +
+  outbox before unlinking, and removes directory safely via detached cmd.exe delayed rmdir.
 #>
 [CmdletBinding()]
 param(
@@ -20,9 +20,23 @@ if (-not $InstallDir) {
 }
 $StartupDir = [Environment]::GetFolderPath("Startup")
 $DesktopDir = [Environment]::GetFolderPath("Desktop")
-$StartupLnk = Join-Path $StartupDir "JARVIS_PC_Daemon.lnk"
-$DesktopLnk = Join-Path $DesktopDir "JARVIS Sky-Mode.lnk"
-$RuleNames  = @("JARVIS_PC_Daemon_WSS_TCP", "JARVIS_PC_Daemon_Discovery_UDP")
+$Shortcuts  = @(
+    (Join-Path $StartupDir "Jovin_PC_Daemon.lnk"),
+    (Join-Path $StartupDir "JARVIS_PC_Daemon.lnk"),
+    (Join-Path $DesktopDir "Jovin.lnk"),
+    (Join-Path $DesktopDir "JARVIS Sky-Mode.lnk")
+)
+$RuleNames  = @(
+    "Jovin_PC_Daemon_WSS_TCP",
+    "Jovin_PC_Daemon_Discovery_UDP",
+    "JARVIS_PC_Daemon_WSS_TCP",
+    "JARVIS_PC_Daemon_Discovery_UDP"
+)
+$TaskNames  = @(
+    "Jovin_PC_Daemon_AutoStart",
+    "Jovin_PC_Daemon_WakeRecovery",
+    "JARVIS_PC_Daemon_WakeRecovery"
+)
 
 function Test-SafeInstallDir {
     param([string]$PathToCheck)
@@ -67,41 +81,55 @@ function Invoke-ZeroWipeFile {
 
 if ($DryRun) {
     Write-Host "[DRY-RUN] InstallDir     : $InstallDir"
-    Write-Host "[DRY-RUN] Startup Link   : $StartupLnk"
-    Write-Host "[DRY-RUN] Desktop Toggle : $DesktopLnk"
+    Write-Host "[DRY-RUN] Shortcuts      : $($Shortcuts -join ', ')"
     Write-Host "[DRY-RUN] Firewall Rules : $($RuleNames -join ', ')"
+    Write-Host "[DRY-RUN] Tasks          : $($TaskNames -join ', ')"
     Write-Host "[DRY-RUN] PASS - Zero system modifications performed." -ForegroundColor Green
     exit 0
 }
 
 if (-not (Test-SafeInstallDir -PathToCheck $InstallDir)) {
-    throw "Safety guard blocked uninstall: '$InstallDir' is missing, unsafe, or lacks JARVIS marker files."
+    throw "Safety guard blocked uninstall: '$InstallDir' is missing, unsafe, or lacks Jovin marker files."
 }
 
-$PidFile = Join-Path $InstallDir "app\jarvis_daemon.pid.json"
-if (Test-Path $PidFile) {
+$pidsToStop = New-Object System.Collections.Generic.HashSet[int]
+foreach ($pf in @((Join-Path $InstallDir "app\jarvis_daemon.pid.json"), (Join-Path $InstallDir "jarvis_daemon.pid.json"))) {
+    if (Test-Path $pf) {
+        try {
+            $meta = Get-Content -Path $pf -Raw | ConvertFrom-Json
+            if ($meta.pid -and ([int]$meta.pid -gt 0)) { [void]$pidsToStop.Add([int]$meta.pid) }
+        } catch {}
+    }
+}
+try {
+    $procs = Get-CimInstance Win32_Process -Filter "CommandLine LIKE '%jarvis_pc_daemon.py%'" -ErrorAction SilentlyContinue
+    foreach ($p in $procs) {
+        if ($p.ProcessId -and ([int]$p.ProcessId -ne $PID)) { [void]$pidsToStop.Add([int]$p.ProcessId) }
+    }
+} catch {}
+foreach ($targetPid in $pidsToStop) {
     try {
-        $meta = Get-Content -Path $PidFile -Raw | ConvertFrom-Json
-        if ($meta.pid) {
-            $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$([int]$meta.pid)" -ErrorAction SilentlyContinue
-            if ($proc -and $proc.CommandLine -and $proc.CommandLine -like "*jarvis_pc_daemon*") {
-                Stop-Process -Id ([int]$meta.pid) -Force -ErrorAction SilentlyContinue
-                Start-Sleep -Milliseconds 1000
-            }
+        $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$targetPid" -ErrorAction SilentlyContinue
+        if ($proc -and $proc.CommandLine -and ($proc.CommandLine -like "*jarvis_pc_daemon.py*")) {
+            Stop-Process -Id $targetPid -Force -ErrorAction SilentlyContinue
         }
     } catch {}
 }
+if ($pidsToStop.Count -gt 0) { Start-Sleep -Milliseconds 1000 }
 
-foreach ($lnk in @($StartupLnk, $DesktopLnk)) {
+foreach ($lnk in $Shortcuts) {
     if (Test-Path $lnk) { Remove-Item -Path $lnk -Force -ErrorAction SilentlyContinue }
 }
 foreach ($rule in $RuleNames) {
+    try { Remove-NetFirewallRule -Name $rule -ErrorAction SilentlyContinue } catch {}
     try { Remove-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue } catch {}
 }
-try { Unregister-ScheduledTask -TaskName "JARVIS_PC_Daemon_WakeRecovery" -Confirm:$false -ErrorAction SilentlyContinue } catch {}
+foreach ($task in $TaskNames) {
+    try { Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue } catch {}
+}
 
 # Zero-wipe DPAPI key blob, pairing tokens, and outbox before unlinking
-$sensitivePatterns = @("*.dpapi", "pairing_config.json", ".jarvis_wave5_handoff_state.json", ".jarvis_one_soul_state.json")
+$sensitivePatterns = @("*.dpapi", "pairing_config.json", "pairing_config.json.bak", "ui_preferences.json", ".jarvis_wave5_handoff_state.json", ".jarvis_one_soul_state.json")
 foreach ($pat in $sensitivePatterns) {
     Get-ChildItem -Path $InstallDir -Filter $pat -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
         Invoke-ZeroWipeFile -FilePath $_.FullName
@@ -112,4 +140,4 @@ foreach ($pat in $sensitivePatterns) {
 $fullPath = [System.IO.Path]::GetFullPath($InstallDir)
 Set-Location -Path $env:TEMP
 Start-Process -FilePath "cmd.exe" -ArgumentList "/c ping 127.0.0.1 -n 3 > nul & rmdir /s /q `"$fullPath`"" -WindowStyle Hidden
-Write-Host "[OK] JARVIS V7.5 Sky-Mode clean uninstall scheduled." -ForegroundColor Green
+Write-Host "[OK] Jovin PC Companion clean uninstall scheduled." -ForegroundColor Green

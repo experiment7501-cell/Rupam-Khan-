@@ -33,7 +33,7 @@ import re
 import sys
 import threading
 import time
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .continuity_engine import (
     CONTINUITY_BAN_REGEX,
@@ -65,6 +65,12 @@ from .risk_gate_and_undo import (
     DEFAULT_APPROVAL_TIMEOUT_SEC,
     UnifiedUndoStack,
 )
+from .tray_and_theme import (
+    THEME_DARK,
+    detect_windows_theme,
+    get_glass_pill_palette,
+    render_qr_toplevel,
+)
 from .uia_engine import LazyWindowIntegrityBackend
 from .vision_som_engine import UrllibGeminiGenerateTransport
 
@@ -83,7 +89,7 @@ MA_NOACTIVATE = 3
 SKY_EX_STYLE_MASK = WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW
 # Click-through Mode A/B Spotlight strictly keeps WS_EX_TRANSPARENT
 SPOTLIGHT_EX_STYLE_MASK = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW
-# Top-Center Mini Status Pill omits WS_EX_TRANSPARENT so its X Stop button is clickable without stealing focus
+# Top-Center Mini Status Pill omits WS_EX_TRANSPARENT so its X Stop / Approve buttons are clickable without stealing focus
 PILL_EX_STYLE_MASK = WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW
 
 # Active-Only Top-Center Mini Status Pill States
@@ -92,8 +98,10 @@ PILL_STATE_LISTENING = "listening"
 PILL_STATE_SPEAKING = "speaking"
 PILL_STATE_WORKING = "working"
 PILL_STATE_GUIDE = "guide"
+PILL_STATE_APPROVAL = "approval"
+PILL_STATE_STOPPED = "stopped"
 
-# Warm Terracotta Clay Palette Tokens
+# Warm Terracotta Clay Palette Tokens (kept for backwards compatibility; auto-theme overrides dynamically)
 SKY_BAR_BG = "#211A17"
 SKY_BAR_SURFACE = "#2D231F"
 SKY_BAR_ACCENT = "#C4623F"
@@ -107,6 +115,8 @@ PILL_ACCENTS: Dict[str, str] = {
     PILL_STATE_SPEAKING: "#3B82F6",
     PILL_STATE_WORKING: SKY_BAR_ACCENT,
     PILL_STATE_GUIDE: "#14B8A6",
+    PILL_STATE_APPROVAL: SKY_BAR_WARN,
+    PILL_STATE_STOPPED: "#D15333",
     PILL_STATE_IDLE: SKY_BAR_SUBTEXT,
 }
 
@@ -129,6 +139,10 @@ def normalize_pill_state(state: str) -> str:
         return PILL_STATE_SPEAKING
     if s in ("guide", "guide_me", "spotlight_guide", "pointer"):
         return PILL_STATE_GUIDE
+    if s in ("approval", "paused_for_approval", "needs_approval", "approval_required"):
+        return PILL_STATE_APPROVAL
+    if s in ("stopped", "cancelled", "killed", "emergency_stopped"):
+        return PILL_STATE_STOPPED
     if s in ("working", "auto_act", "thinking", "acting", "running", "info"):
         return PILL_STATE_WORKING
     return PILL_STATE_IDLE
@@ -145,6 +159,15 @@ def format_pill_label(state: str, detail: str = "") -> str:
         return "Listening..."
     if norm == PILL_STATE_SPEAKING:
         return "Speaking..."
+    if norm == PILL_STATE_APPROVAL:
+        if clean_detail:
+            trimmed = clean_detail[:36].rstrip()
+            if len(clean_detail) > 36:
+                trimmed += "..."
+            return f"Jovin: Approve? {trimmed}"
+        return "Jovin: Approval required"
+    if norm == PILL_STATE_STOPPED:
+        return "Jovin • Stopped"
     if norm == PILL_STATE_GUIDE:
         if clean_detail:
             trimmed = clean_detail[:26].rstrip()
@@ -540,7 +563,12 @@ class FloatingSkyOverlay:
             DEFAULT_PILL_HEIGHT,
         )
         self._abort_epoch_cb: Optional[Callable[[int, str], Any]] = None
-        self._tray_icon: _Win32SystemTrayIcon = _Win32SystemTrayIcon(tooltip="JARVIS PC — Ready")
+        self._durable_job_approve_cb: Optional[Callable[[str], Any]] = None
+        self._durable_job_cancel_cb: Optional[Callable[[str, str], Any]] = None
+        self._active_approval_job_id: str = ""
+        self._theme_mode: str = detect_windows_theme()
+        self._qr_popup_requests: List[Dict[str, Any]] = []
+        self._tray_icon: _Win32SystemTrayIcon = _Win32SystemTrayIcon(tooltip="Jovin — Ready")
         self._pill_window: _Win32MiniStatusPillWindow = _Win32MiniStatusPillWindow(
             on_stop_cb=self.trigger_pill_stop
         )
@@ -753,9 +781,11 @@ class FloatingSkyOverlay:
                     "exStyle": PILL_EX_STYLE_MASK,
                 }
             self._enqueue("hide_pill", {})
-            self._enqueue("update_tray", {"tooltip": "JARVIS PC — Ready"})
+            self._enqueue("update_tray", {"tooltip": "Jovin — Ready"})
             return snap
 
+        self._theme_mode = detect_windows_theme()
+        palette = get_glass_pill_palette(self._theme_mode)
         wa = work_area or self.backend.get_monitor_work_area(self.backend.get_active_hwnd())
         x, y, w, h, close_rect = compute_top_center_pill_bounds(wa)
         with self._lock:
@@ -774,25 +804,119 @@ class FloatingSkyOverlay:
                 "visible": True,
                 "label": label,
                 "accent": accent,
+                "theme": self._theme_mode,
+                "palette": palette,
                 "bounds": [x, y, w, h],
                 "closeRectLocal": list(close_rect),
                 "exStyle": PILL_EX_STYLE_MASK,
                 "clickThrough": False,
                 "noActivate": True,
                 "taskEpoch": self._pill_task_epoch,
+                "jobId": self._active_approval_job_id if norm == PILL_STATE_APPROVAL else "",
             }
         self._enqueue("show_pill", {"payload": payload})
-        self._enqueue("update_tray", {"tooltip": f"JARVIS PC — {label}"})
+        self._enqueue("update_tray", {"tooltip": f"Jovin — {label}"})
         return payload
+
+    def set_durable_job_callbacks(
+        self,
+        *,
+        approve_cb: Optional[Callable[[str], Any]] = None,
+        cancel_cb: Optional[Callable[[str, str], Any]] = None,
+    ) -> None:
+        with self._lock:
+            self._durable_job_approve_cb = approve_cb
+            self._durable_job_cancel_cb = cancel_cb
+
+    def show_durable_job_approval(self, job_id: str, summary: str) -> Dict[str, Any]:
+        """Displays a concise 1-line approval prompt on the Glass Pill wired to DurableJobEngine."""
+        with self._lock:
+            self._active_approval_job_id = str(job_id or "").strip()
+        snap = self.set_pill_state(PILL_STATE_APPROVAL, detail=summary)
+        self._enqueue(
+            "show_approval",
+            {
+                "payload": {
+                    "status": "paused_for_approval",
+                    "jobId": self._active_approval_job_id,
+                    "message": str(summary or "Approval required"),
+                    "buttons": ["Approve", "Cancel"],
+                    "accent": SKY_BAR_WARN,
+                    "theme": self._theme_mode,
+                }
+            },
+        )
+        return snap
+
+    def trigger_pill_approve(self, job_id: Optional[str] = None) -> Dict[str, Any]:
+        """1-click Glass Pill Approve button wired to DurableJobEngine + ApprovalCoordinator."""
+        with self._lock:
+            target_jid = str(job_id or self._active_approval_job_id or "").strip()
+            cb = self._durable_job_approve_cb
+            self._active_approval_job_id = ""
+        self.approval_coordinator.resolve(None, "APPROVED", source="glass_pill")
+        result: Any = None
+        if target_jid and cb is not None:
+            result = cb(target_jid)
+        self.set_pill_state(PILL_STATE_WORKING, detail="Resuming...")
+        return {"ok": True, "action": "approved", "jobId": target_jid, "result": result}
+
+    def trigger_pill_cancel_job(self, job_id: Optional[str] = None, reason: str = "GLASS_PILL_CANCEL") -> Dict[str, Any]:
+        """1-click Glass Pill Cancel/Stop button wired to DurableJobEngine + ApprovalCoordinator."""
+        with self._lock:
+            target_jid = str(job_id or self._active_approval_job_id or "").strip()
+            cb = self._durable_job_cancel_cb
+            self._active_approval_job_id = ""
+        self.approval_coordinator.resolve(None, "CANCELLED", source="glass_pill")
+        result: Any = None
+        if target_jid and cb is not None:
+            result = cb(target_jid, reason)
+        self.flash_stopped(reason=reason)
+        return {"ok": True, "action": "cancelled", "jobId": target_jid, "result": result}
+
+    def flash_stopped(self, reason: str = "STOPPED") -> Dict[str, Any]:
+        """Shows crisp 'Jovin • Stopped' status on Glass Pill after Kill Switch / Stop."""
+        return self.set_pill_state(PILL_STATE_STOPPED, detail=reason)
+
+    def show_pairing_qr(self, pair_uri: str, cert_pin: str = "", device_name: str = "") -> Dict[str, Any]:
+        """
+        Enqueues a QR Pairing `tk.Toplevel` popup onto the single dedicated Tk GUI queue.
+        NEVER creates a second `tk.Tk()` root or calls Tkinter cross-thread.
+        """
+        req = {
+            "pair_uri": str(pair_uri or ""),
+            "cert_pin": str(cert_pin or ""),
+            "device_name": str(device_name or "Windows PC"),
+            "theme": detect_windows_theme(),
+        }
+        with self._lock:
+            self._qr_popup_requests.append(req)
+            if len(self._qr_popup_requests) > 16:
+                self._qr_popup_requests = self._qr_popup_requests[-16:]
+        self._enqueue("show_qr", req)
+        return req
+
+    @property
+    def qr_popup_requests(self) -> List[Dict[str, Any]]:
+        with self._lock:
+            return list(self._qr_popup_requests)
 
     def trigger_pill_stop(self, reason: str = "PILL_STOP") -> Dict[str, Any]:
         """Non-activating X Stop button handler: immediately aborts active epoch and hides pill/spotlight."""
         with self._lock:
             epoch = int(self._pill_task_epoch)
             cb = self._abort_epoch_cb
+            active_jid = self._active_approval_job_id
+            cancel_cb = self._durable_job_cancel_cb
+            self._active_approval_job_id = ""
         self.clear_visual_spotlight(reason=reason)
         self.set_pill_state(PILL_STATE_IDLE)
         self.hide(reason=reason)
+        if active_jid and cancel_cb is not None:
+            try:
+                cancel_cb(active_jid, reason)
+            except Exception as exc:
+                LOGGER.debug("Pill job cancel callback failed: %s", exc)
         if cb is not None:
             try:
                 cb(epoch, reason)
@@ -1069,13 +1193,25 @@ class FloatingSkyOverlay:
                 tk_label.pack(side="left", fill="both", expand=True, padx=(0, 8))
                 btn_row = tk.Frame(row, bg=SKY_BAR_BG)
                 btn_row.pack(side="right")
+                def _on_tk_approve() -> None:
+                    if self._active_approval_job_id:
+                        self.trigger_pill_approve()
+                    else:
+                        self.trigger_hud_approve()
+
+                def _on_tk_cancel() -> None:
+                    if self._active_approval_job_id:
+                        self.trigger_pill_cancel_job()
+                    else:
+                        self.trigger_hud_cancel()
+
                 tk.Button(
                     btn_row,
                     text="Approve",
                     bg=SKY_BAR_ACCENT,
                     fg=SKY_BAR_TEXT,
                     relief="flat",
-                    command=self.trigger_hud_approve,
+                    command=_on_tk_approve,
                 ).pack(side="left", padx=2)
                 tk.Button(
                     btn_row,
@@ -1083,7 +1219,7 @@ class FloatingSkyOverlay:
                     bg=SKY_BAR_SURFACE,
                     fg=SKY_BAR_SUBTEXT,
                     relief="flat",
-                    command=self.trigger_hud_cancel,
+                    command=_on_tk_cancel,
                 ).pack(side="left", padx=2)
                 tk.Button(
                     btn_row,
@@ -1173,8 +1309,14 @@ class FloatingSkyOverlay:
                     pill_win.show(pill_payload)
                 elif cmd == "hide_pill":
                     pill_win.hide()
+                elif cmd == "show_qr":
+                    if tk_root is not None:
+                        try:
+                            render_qr_toplevel(tk_root, data, theme=str(data.get("theme") or THEME_DARK))
+                        except Exception as exc:
+                            LOGGER.debug("QR Toplevel render skipped: %s", exc)
                 elif cmd == "update_tray":
-                    tray_icon.update_tooltip(str(data.get("tooltip") or "JARVIS PC — Ready"))
+                    tray_icon.update_tooltip(str(data.get("tooltip") or "Jovin — Ready"))
                 elif cmd == "show_visual_spotlight":
                     sp_payload = dict(data.get("payload") or {})
                     sp_rect = dict(sp_payload.get("rect") or {})
@@ -1657,9 +1799,9 @@ class _Win32SystemTrayIcon:
     NIF_TIP = 0x00000004
     TRAY_UID = 7501
 
-    def __init__(self, tooltip: str = "JARVIS PC — Ready") -> None:
+    def __init__(self, tooltip: str = "Jovin — Ready") -> None:
         self._lock = threading.RLock()
-        self._tooltip: str = str(tooltip or "JARVIS PC — Ready")[:127]
+        self._tooltip: str = str(tooltip or "Jovin — Ready")[:127]
         self._added: bool = False
         self._deleted: bool = False
         self._delete_calls: int = 0
@@ -1719,7 +1861,7 @@ class _Win32SystemTrayIcon:
 
     def update_tooltip(self, tooltip: str) -> None:
         with self._lock:
-            clean = str(tooltip or "JARVIS PC — Ready")[:127]
+            clean = str(tooltip or "Jovin — Ready")[:127]
             if clean == self._tooltip and self._added:
                 return
             self._tooltip = clean
@@ -1814,10 +1956,12 @@ class _Win32MiniStatusPillWindow:
                 payload = self._last_payload or {}
                 w = max(120, int(self._bounds[2]))
                 h = max(32, int(self._bounds[3]))
-                accent_ref = _hex_to_colorref(str(payload.get("accent") or SKY_BAR_ACCENT))
-                bg_ref = _hex_to_colorref(SKY_BAR_BG)
-                text_ref = _hex_to_colorref(SKY_BAR_TEXT)
-                sub_ref = _hex_to_colorref(SKY_BAR_SUBTEXT)
+                pal = payload.get("palette") if isinstance(payload.get("palette"), dict) else get_glass_pill_palette(payload.get("theme"))
+                accent_ref = _hex_to_colorref(str(payload.get("accent") or pal.get("accent") or SKY_BAR_ACCENT))
+                bg_ref = _hex_to_colorref(str(pal.get("bg") or SKY_BAR_BG))
+                text_ref = _hex_to_colorref(str(pal.get("text") or SKY_BAR_TEXT))
+                sub_ref = _hex_to_colorref(str(pal.get("subtext") or SKY_BAR_SUBTEXT))
+                surface_ref = _hex_to_colorref(str(pal.get("surface") or SKY_BAR_SURFACE))
                 close_l, close_t, close_r, close_b = self._close_rect_local
 
                 bg_brush = gdi32.CreateSolidBrush(bg_ref)
@@ -1835,7 +1979,7 @@ class _Win32MiniStatusPillWindow:
                 gdi32.Ellipse(hdc, dot_cx - dot_r, dot_cy - dot_r, dot_cx + dot_r, dot_cy + dot_r)
 
                 # Subtle divider before X stop button
-                div_pen = gdi32.CreatePen(0, 1, _hex_to_colorref(SKY_BAR_SURFACE))
+                div_pen = gdi32.CreatePen(0, 1, surface_ref)
                 gdi32.SelectObject(hdc, div_pen)
                 gdi32.MoveToEx(hdc, close_l, 8, None)
                 gdi32.LineTo(hdc, close_l, h - 8)

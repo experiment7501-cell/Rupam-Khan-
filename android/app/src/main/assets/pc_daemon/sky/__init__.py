@@ -347,6 +347,25 @@ from .execution_ladder import (
     compute_state_fingerprint,
     evaluate_pc_safety_gate,
 )
+from .tray_and_theme import (
+    ALLOWED_HOTKEY_PRESETS,
+    GLASS_PILL_PALETTES,
+    JovinSystemTrayController,
+    THEME_DARK,
+    THEME_LIGHT,
+    UiPreferences,
+    build_qr_matrix,
+    detect_windows_theme,
+    find_chromium_executable,
+    generate_jovin_tray_icon_image,
+    get_glass_pill_palette,
+    launch_chrome_for_jovin_cdp,
+    load_ui_preferences,
+    normalize_hotkey_combo_str,
+    render_qr_toplevel,
+    save_ui_preferences,
+    validate_hotkey_combo,
+)
 
 __all__ = [
     "AbortToken",

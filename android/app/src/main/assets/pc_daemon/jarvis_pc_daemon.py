@@ -33,6 +33,14 @@ import json
 import logging
 from logging.handlers import RotatingFileHandler
 import os
+import sys
+
+# Guard `pythonw.exe` None-streams immediately at module load before any heavy import or print
+if sys.stdout is None:
+    sys.stdout = open(os.devnull, "w", encoding="utf-8", errors="replace")
+if sys.stderr is None:
+    sys.stderr = open(os.devnull, "w", encoding="utf-8", errors="replace")
+
 from pathlib import Path
 import platform
 import secrets
@@ -40,7 +48,6 @@ import socket
 import ssl
 import struct
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -96,6 +103,7 @@ from sky import (
     GlobalHotkeyHub,
     HumanInputYieldMonitor,
     InstanceGuard,
+    JovinSystemTrayController,
     PcActivitySensor,
     PcContinuityEngine,
     PcGeminiModelResolver,
@@ -113,6 +121,7 @@ from sky import (
     SecureKeyVault,
     SkyLifecycleOrchestrator,
     TIER_1_UIA_CDP,
+    UiPreferences,
     UnifiedUndoStack,
     UntrustedUiSanitizer,
     VisionSomEngine,
@@ -124,6 +133,10 @@ from sky import (
     ensure_per_monitor_v2_dpi_awareness,
     evaluate_pc_safety_gate,
     inspect_active_downloads,
+    launch_chrome_for_jovin_cdp,
+    load_ui_preferences,
+    save_ui_preferences,
+    validate_hotkey_combo,
 )
 from smart_clipboard import SmartClipboardGuard
 
@@ -236,7 +249,9 @@ def configure_daemon_logging(data_dir: Path, verbose: bool = False) -> Path:
     `sys.stdout` and `sys.stderr` are `None` (preventing AttributeError crashes).
     """
     data_dir.mkdir(parents=True, exist_ok=True)
-    log_path = data_dir / "daemon.log"
+    logs_dir = data_dir / "logs"
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    log_path = logs_dir / "daemon.log"
 
     if sys.stdout is None:
         sys.stdout = open(os.devnull, "w", encoding="utf-8", errors="replace")
@@ -823,13 +838,22 @@ class JarvisPcDaemonServer:
         self.enable_mdns = enable_mdns
 
         self.replay_cache = ReplayCache()
-        self.kill_switch = kill_switch or KillSwitchController()
+        self.kill_switch = kill_switch or KillSwitchController(
+            double_tap_window_ms=400,
+            corner_tolerance_px=4,
+            corner_dwell_ms=150,
+        )
         self.kill_switch.set_trigger_key(str(config.get("killSwitchKey") or "Escape"))
         self.exec_ctx = ExecutionContext(
             workspace_root=workspace_root,
             dry_run_os_effects=dry_run_os_effects,
             kill_switch=self.kill_switch,
         )
+        self._data_dir: Path = Path(config.get("dataDir") or workspace_root or os.getcwd())
+        self.ui_preferences: UiPreferences = load_ui_preferences(self._data_dir)
+        self._paused_by_tray: bool = bool(self.ui_preferences.paused)
+        self._shutdown_callback: Optional[Any] = None
+        self._restart_requested: bool = False
 
         # V7.5 Sky-Mode Wave 1 + 2-Way Single-Timeline Continuity Stack
         self.privacy_firewall = privacy_firewall or PcPrivacyFirewall()
@@ -1135,6 +1159,30 @@ class JarvisPcDaemonServer:
         self.hotkey_hub.add_hold_ptt_active_listener(self._on_hotkey_hold_ptt_active)
         self.hotkey_hub.add_hold_ptt_release_listener(self._on_hotkey_hold_ptt_release)
         self.hotkey_hub.add_kill_listener(lambda _rsn: self._on_wave6_emergency_stop())
+
+        self._legacy_chain_job_ids: Set[str] = set()
+        self.durable_jobs.set_progress_emitter(self._on_durable_job_progress_sync)
+        self.floating_overlay.set_durable_job_callbacks(
+            approve_cb=self._on_pill_approve_durable_job,
+            cancel_cb=self._on_pill_cancel_durable_job,
+        )
+        ok_hk, hk_parts, _ = validate_hotkey_combo(self.ui_preferences.walkie_talkie_hotkey)
+        if ok_hk:
+            try:
+                self.hotkey_hub.set_summon_combo(hk_parts)
+            except ValueError:
+                pass
+        self.system_tray = JovinSystemTrayController(
+            on_toggle_listening=self._on_hotkey_tap_live_toggle,
+            on_show_qr=self.show_pairing_qr_popup,
+            on_open_chrome_cdp=self.open_chrome_for_cdp,
+            on_select_hotkey=self.update_walkie_talkie_hotkey,
+            on_toggle_pause=self.toggle_paused,
+            on_restart_daemon=self._request_daemon_restart,
+            on_open_logs=self._open_logs_folder,
+            on_quit=self._request_daemon_quit,
+            current_hotkey_fn=self.hotkey_hub.get_summon_combo_str,
+        )
 
         # Wave 4B: Wire PcAudioShieldVad into PC Live Voice mic frame pre-gate & register all 6 modules
         # in a pure, fault-isolated SkyLifecycleOrchestrator (ZERO threads/tasks spawned in __init__!).
@@ -1558,8 +1606,10 @@ class JarvisPcDaemonServer:
             self._start_udp_responder()
         if self.enable_mdns and HAS_ZEROCONF:
             self._start_mdns_advertiser()
+        self.system_tray.start()
+        self.system_tray.set_status("Jovin — Connected", status_key="connected", paused=self._paused_by_tray)
         LOGGER.info(
-            "JARVIS V5.6 PC Daemon listening on wss://%s:%d (UDP=%d, capabilities=%d)",
+            "Jovin PC Companion listening on wss://%s:%d (UDP=%d, capabilities=%d)",
             self.host,
             self.actual_wss_port,
             self.actual_udp_port,
@@ -1629,6 +1679,7 @@ class JarvisPcDaemonServer:
         self.yield_monitor.cancel_yield()
         self.unified_undo_stack.clear()
         self.pending_retry_queue.clear()
+        self.system_tray.stop()
         self.hotkey_hub.stop()
         self.floating_overlay.stop()
         self.uia_engine.stop()
@@ -2080,7 +2131,129 @@ class JarvisPcDaemonServer:
         self.pc_live_voice.stop_to_idle(reason="ESC_DOUBLE_TAP")
         self.wasapi_duck.restore_immediately()
         self.floating_overlay.clear_visual_spotlight()
-        self.floating_overlay.set_pill_state("idle")
+        self._cancel_active_durable_jobs_sync(reason="double_esc")
+        self.floating_overlay.flash_stopped(reason="double_esc")
+        self.system_tray.set_status("Jovin — Stopped", status_key="stopped")
+
+    def _on_durable_job_progress_sync(self, event: Dict[str, Any]) -> None:
+        job = dict((event or {}).get("job") or {})
+        jid = str(job.get("job_id") or "")
+        st = str(job.get("status") or "").upper()
+        msg = str(job.get("pending_question") or job.get("message") or job.get("goal") or "")
+        if st == "RUNNING":
+            label = msg or f"Job {jid}"
+            self.floating_overlay.set_pill_state("working", detail=label)
+            self.system_tray.set_status(f"Jovin — Running: {label[:40]}", status_key="running")
+        elif st == "PAUSED_FOR_APPROVAL":
+            self.floating_overlay.show_durable_job_approval(jid, msg or "Approve action?")
+            self.system_tray.set_status("Jovin — Approval needed", status_key="running")
+        elif st == "CANCELLED":
+            self.floating_overlay.flash_stopped(reason=str(job.get("error_code") or "CANCELLED"))
+            self.system_tray.set_status("Jovin — Stopped", status_key="stopped")
+        elif st in ("COMPLETED", "FAILED"):
+            if self.pc_live_voice.state == "IDLE":
+                self.floating_overlay.set_pill_state("idle")
+            self.system_tray.set_status("Jovin — Connected", status_key="connected", paused=self._paused_by_tray)
+        loop = self._loop
+        if loop is not None and not loop.is_closed() and self._push_clients and jid not in self._legacy_chain_job_ids:
+            asyncio.run_coroutine_threadsafe(self._push_frame_to_push_clients(event), loop)
+
+    def _on_pill_approve_durable_job(self, job_id: str) -> Dict[str, Any]:
+        jid = str(job_id or "").strip()
+        rec = self.durable_jobs.get_job(jid)
+        if rec is None:
+            return {"ok": False, "error": "JOB_NOT_FOUND"}
+        loop = self._loop
+        if loop is not None and not loop.is_closed():
+            payload = {
+                "type": "rpc_request",
+                "method": "job_approve",
+                "jobId": jid,
+                "decision": "APPROVED",
+            }
+            asyncio.run_coroutine_threadsafe(
+                self._handle_rpc_request(f"pill_ok_{jid}", payload),
+                loop,
+            )
+            return {"ok": True, "jobId": jid, "dispatched": True}
+        updated = self.durable_jobs.transition_status(jid, "QUEUED", message="Approved via Glass Pill.")
+        return {"ok": True, "jobId": jid, "job": updated.to_dict() if updated else None}
+
+    def _on_pill_cancel_durable_job(self, job_id: str, reason: str = "GLASS_PILL_CANCEL") -> Dict[str, Any]:
+        jid = str(job_id or "").strip()
+        loop = self._loop
+        if loop is not None and not loop.is_closed():
+            asyncio.run_coroutine_threadsafe(self.durable_jobs.cancel_job(jid, reason=reason), loop)
+            return {"ok": True, "jobId": jid, "dispatched": True}
+        rec = self.durable_jobs.transition_status(jid, "CANCELLED", error_code=reason, message="Cancelled via Glass Pill.")
+        return {"ok": rec is not None, "jobId": jid}
+
+    def _cancel_active_durable_jobs_sync(self, reason: str = "double_esc") -> int:
+        active = self.durable_jobs.list_jobs(limit=50)
+        targets = [j.job_id for j in active if j.status in ("QUEUED", "RUNNING", "PAUSED_FOR_APPROVAL")]
+        loop = self._loop
+        for jid in targets:
+            if loop is not None and not loop.is_closed():
+                asyncio.run_coroutine_threadsafe(self.durable_jobs.cancel_job(jid, reason=reason), loop)
+            else:
+                self.durable_jobs.transition_status(jid, "CANCELLED", error_code=reason, message="Cancelled by emergency kill switch.")
+        return len(targets)
+
+    def show_pairing_qr_popup(self) -> Dict[str, Any]:
+        primary_ip = get_local_lan_ips()[0]
+        uri = build_pairing_uri(self.config, primary_ip=primary_ip)
+        return self.floating_overlay.show_pairing_qr(
+            pair_uri=uri,
+            cert_pin=str(self.config.get("certPin") or ""),
+            device_name=str(self.config.get("deviceName") or "Windows PC"),
+        )
+
+    def open_chrome_for_cdp(self) -> Dict[str, Any]:
+        return launch_chrome_for_jovin_cdp(self._data_dir, port=9222)
+
+    def update_walkie_talkie_hotkey(self, combo: str) -> Dict[str, Any]:
+        ok, ordered, err = validate_hotkey_combo(combo)
+        if not ok:
+            return {"ok": False, "error": err}
+        self.hotkey_hub.set_summon_combo(ordered)
+        self.ui_preferences.walkie_talkie_hotkey = "+".join(ordered)
+        save_ui_preferences(self._data_dir, self.ui_preferences)
+        self.system_tray.set_status(
+            f"Jovin — Ready ({self.ui_preferences.walkie_talkie_hotkey})",
+            status_key="connected",
+            paused=self._paused_by_tray,
+        )
+        return {"ok": True, "hotkey": self.ui_preferences.walkie_talkie_hotkey}
+
+    def toggle_paused(self) -> bool:
+        self._paused_by_tray = not self._paused_by_tray
+        self.ui_preferences.paused = self._paused_by_tray
+        save_ui_preferences(self._data_dir, self.ui_preferences)
+        if self._paused_by_tray:
+            self.pc_live_voice.stop_to_idle(reason="tray_paused")
+            self.floating_overlay.set_pill_state("idle")
+            self.system_tray.set_status("Jovin — Paused", status_key="paused", paused=True)
+        else:
+            self.system_tray.set_status("Jovin — Connected", status_key="connected", paused=False)
+        return self._paused_by_tray
+
+    def _open_logs_folder(self) -> None:
+        logs_dir = self._data_dir / "logs"
+        logs_dir.mkdir(parents=True, exist_ok=True)
+        if sys.platform == "win32":
+            try:
+                os.startfile(str(logs_dir))  # type: ignore[attr-defined]
+            except OSError:
+                pass
+
+    def _request_daemon_restart(self) -> None:
+        self._restart_requested = True
+        self._request_daemon_quit()
+
+    def _request_daemon_quit(self) -> None:
+        cb = self._shutdown_callback
+        if callable(cb):
+            cb()
 
     def build_daemon_hello(self) -> Dict[str, Any]:
         return {
@@ -2298,6 +2471,9 @@ class JarvisPcDaemonServer:
     # ------------------------------------------------------------------
 
     def _on_kill_switch_triggered_sync(self, event: KillSwitchEvent) -> None:
+        self._cancel_active_durable_jobs_sync(reason=event.reason)
+        self.floating_overlay.flash_stopped(reason=event.reason)
+        self.system_tray.set_status("Jovin — Stopped", status_key="stopped")
         loop = self._loop
         if loop is None or loop.is_closed():
             return
@@ -3189,6 +3365,7 @@ class JarvisPcDaemonServer:
             chain_id = str(payload.get("chainId") or payload.get("chain_id") or f"chain_{secrets.token_hex(5)}")
             step_list = list(raw_steps) if isinstance(raw_steps, list) else []
             # Register in DurableJobEngine so job_status / job_list / job_cancel track this chain!
+            self._legacy_chain_job_ids.add(chain_id)
             self.durable_jobs.create_job(
                 kind="chain",
                 goal=goal_str,
@@ -3212,15 +3389,18 @@ class JarvisPcDaemonServer:
                 )
             finally:
                 self.dead_man_switch.set_automation_active(False)
-            self.durable_jobs.record_checkpoint(
-                chain_id,
-                step_index=chain_res.completed_steps,
-                step_status="completed" if chain_res.ok else chain_res.status.lower(),
-                total_steps=chain_res.total_steps,
-                status="COMPLETED" if chain_res.ok else chain_res.status,
-                message=chain_res.message,
-                error_code=chain_res.error,
-            )
+            try:
+                self.durable_jobs.record_checkpoint(
+                    chain_id,
+                    step_index=chain_res.completed_steps,
+                    step_status="completed" if chain_res.ok else chain_res.status.lower(),
+                    total_steps=chain_res.total_steps,
+                    status="COMPLETED" if chain_res.ok else chain_res.status,
+                    message=chain_res.message,
+                    error_code=chain_res.error,
+                )
+            finally:
+                self._legacy_chain_job_ids.discard(chain_id)
             pkt = await self._emit_wave2_pc_action(
                 summary=f"Cross-app chain ({chain_res.status}): {chain_res.completed_steps}/{chain_res.total_steps} steps",
                 code_name="sky_execute_chain",
@@ -4246,10 +4426,12 @@ def detect_default_gateways() -> List[str]:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     # Lock Per-Monitor V2 DPI awareness at process entrypoint before any lazy GUI/UIA import
     ensure_per_monitor_v2_dpi_awareness()
-    parser = argparse.ArgumentParser(description="JARVIS V5.6 Zero-Touch Direct Local E2EE PC Daemon")
+    parser = argparse.ArgumentParser(description="Jovin PC Companion — Direct Local E2EE Daemon")
     parser.add_argument("--data-dir", type=str, default=str(default_data_dir()))
     parser.add_argument("--port", type=int, default=DEFAULT_WSS_PORT)
     parser.add_argument("--udp-port", type=int, default=DEFAULT_UDP_PORT)
+    parser.add_argument("--boot-delay", type=float, default=0.0, help="Initial settle delay in seconds on PC boot")
+    parser.add_argument("--show-qr", action="store_true", help="Open high-contrast Jovin Pairing QR window on start")
     parser.add_argument("--init-pair", action="store_true", help="Initialize cert/token and print pairing JSON")
     parser.add_argument("--reset-pair", action="store_true", help="Regenerate ECDSA cert & 256-bit token")
     parser.add_argument("--print-qr", action="store_true", help="Print pairing URI, certPin, and ASCII QR code")
@@ -4275,7 +4457,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         )
         return 0
 
+    if args.boot_delay and args.boot_delay > 0:
+        LOGGER.info("Jovin boot-delay active: waiting %.1fs before binding...", float(args.boot_delay))
+        time.sleep(max(0.0, min(120.0, float(args.boot_delay))))
+
     cfg = ensure_pairing_state(data_dir, wss_port=args.port, reset=args.reset_pair)
+    cfg["dataDir"] = str(data_dir)
     primary_ip = get_local_lan_ips()[0]
     uri = build_pairing_uri(cfg, primary_ip=primary_ip)
 
@@ -4308,7 +4495,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         guard_kwargs["mutex_name"] = args.mutex_name
     instance_guard = InstanceGuard(**guard_kwargs)
     if not instance_guard.acquire():
-        log_non_fatal("InstanceGuard", "JARVIS PC daemon already running; exiting duplicate cleanly.")
+        log_non_fatal("InstanceGuard", "Jovin PC Companion is already running; exiting duplicate cleanly.")
         return 0
 
     server = JarvisPcDaemonServer(config=cfg, wss_port=args.port, udp_port=args.udp_port)
@@ -4318,7 +4505,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         install_win10054_exception_handler(loop)
         shutdown_event = asyncio.Event()
         install_safe_shutdown_signals(loop, shutdown_event)
+        server._shutdown_callback = lambda: loop.call_soon_threadsafe(shutdown_event.set)
         await server.start()
+        if args.show_qr:
+            server.show_pairing_qr_popup()
         try:
             await shutdown_event.wait()
         except asyncio.CancelledError:
@@ -4332,6 +4522,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         pass
     finally:
         instance_guard.release()
+    if server._restart_requested:
+        try:
+            restart_argv = [sys.executable, str(Path(__file__).resolve()), "--data-dir", str(data_dir), "--port", str(args.port), "--udp-port", str(args.udp_port)]
+            subprocess.Popen(restart_argv, cwd=str(SCRIPT_DIR), creationflags=windows_no_window_flags(), shell=False)
+        except Exception as exc:
+            LOGGER.warning("Daemon restart spawn failed: %s", redact_secrets(exc))
     return 0
 
 
