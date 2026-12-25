@@ -1222,17 +1222,20 @@ object AssistantPersonality {
     private const val CHAT_TURN1_TOOL_CAP = 14
 
     private val chatSessionToolSets = java.util.concurrent.ConcurrentHashMap<String, LinkedHashSet<String>>()
+    private val chatSessionDomains = java.util.concurrent.ConcurrentHashMap<String, MutableSet<String>>()
 
     @JvmStatic
     fun resetChatToolRouterSession(sessionKey: String) {
         if (sessionKey.isNotBlank()) {
             chatSessionToolSets.remove(sessionKey)
+            chatSessionDomains.remove(sessionKey)
         }
     }
 
     @JvmStatic
     fun clearAllChatToolRouterSessions() {
         chatSessionToolSets.clear()
+        chatSessionDomains.clear()
     }
 
     /**
@@ -1306,20 +1309,46 @@ object AssistantPersonality {
             LinkedHashSet()
         }
 
+        val sessionDomains = if (sessionRouterKey.isNotBlank()) {
+            chatSessionDomains.computeIfAbsent(sessionRouterKey) { java.util.concurrent.ConcurrentHashMap.newKeySet() }
+        } else {
+            mutableSetOf()
+        }
+
         val orderedToAdd = ArrayList<String>(CHAT_TURN1_TOOL_CAP + 8)
         // 1. Always emit Core Always-On Tools FIRST in fixed canonical order
         orderedToAdd.addAll(CHAT_CORE_TOOLS_ORDER)
 
-        // 2. Append domain-matched tools in fixed deterministic order
-        if (matchedPcJob) {
+        // 2. Append domain-matched tools in fixed deterministic order (only newly matched domains on follow-up turns)
+        val addPcJob = matchedPcJob && (isInitialTurnForSession || sessionDomains.add("pc_job"))
+        if (addPcJob) {
+            if (isInitialTurnForSession) sessionDomains.add("pc_job")
             orderedToAdd.addAll(listOf("pc_job_status", "pc_job_list", "pc_job_approve", "pc_job_resume", "pc_job_cancel"))
         }
-        if (matchedComm) orderedToAdd.addAll(CHAT_COMM_TOOLS_ORDER)
-        if (matchedDevice) orderedToAdd.addAll(CHAT_DEVICE_TOOLS_ORDER)
-        if (matchedMemoryNotes) orderedToAdd.addAll(CHAT_MEMORY_NOTES_TOOLS_ORDER)
-        if (matchedPc) orderedToAdd.addAll(CHAT_PC_TOOLS_ORDER)
-        if (matchedMedia) orderedToAdd.addAll(CHAT_MEDIA_TOOLS_ORDER)
-        if (matchedScreen) orderedToAdd.addAll(CHAT_SCREEN_AUTOMATION_TOOLS_ORDER)
+        if (matchedComm && (isInitialTurnForSession || sessionDomains.add("comm"))) {
+            if (isInitialTurnForSession) sessionDomains.add("comm")
+            orderedToAdd.addAll(CHAT_COMM_TOOLS_ORDER)
+        }
+        if (matchedDevice && (isInitialTurnForSession || sessionDomains.add("device"))) {
+            if (isInitialTurnForSession) sessionDomains.add("device")
+            orderedToAdd.addAll(CHAT_DEVICE_TOOLS_ORDER)
+        }
+        if (matchedMemoryNotes && (isInitialTurnForSession || sessionDomains.add("memory_notes"))) {
+            if (isInitialTurnForSession) sessionDomains.add("memory_notes")
+            orderedToAdd.addAll(CHAT_MEMORY_NOTES_TOOLS_ORDER)
+        }
+        if (matchedPc && (isInitialTurnForSession || sessionDomains.add("pc"))) {
+            if (isInitialTurnForSession) sessionDomains.add("pc")
+            orderedToAdd.addAll(CHAT_PC_TOOLS_ORDER)
+        }
+        if (matchedMedia && (isInitialTurnForSession || sessionDomains.add("media"))) {
+            if (isInitialTurnForSession) sessionDomains.add("media")
+            orderedToAdd.addAll(CHAT_MEDIA_TOOLS_ORDER)
+        }
+        if (matchedScreen && (isInitialTurnForSession || sessionDomains.add("screen"))) {
+            if (isInitialTurnForSession) sessionDomains.add("screen")
+            orderedToAdd.addAll(CHAT_SCREEN_AUTOMATION_TOOLS_ORDER)
+        }
 
         // Safe fallback if user explicitly mentioned a registered tool name
         for (name in byName.keys) {
