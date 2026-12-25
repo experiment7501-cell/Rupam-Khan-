@@ -368,7 +368,7 @@ class GeminiLiveClient(
         webSearchEnabled: Boolean = true,
         visionEnabled: Boolean = false,
         voiceName: String = AssistantPersonality.LIVE_VOICE_NAME,
-        enableAffectiveDialog: Boolean = true
+        enableAffectiveDialog: Boolean = false
     ) {
         val cleanKey = com.jarvis.assistant.data.JarvisSettings.sanitizeGeminiApiKey(apiKey)
         if (!com.jarvis.assistant.data.JarvisSettings.isValidGeminiApiKeyFormat(cleanKey)) {
@@ -491,7 +491,7 @@ class GeminiLiveClient(
             reconnectJob = null
             silentTurnWatchdogJob?.cancel()
             silentTurnWatchdogJob = null
-            affectiveDialogEnabledForSession.set(true)
+            affectiveDialogEnabledForSession.set(false)
             triedCompatOnCurrentCandidate.set(false)
             compatFallbackPassStarted.set(false)
             didForceRefreshOnReject.set(false)
@@ -1698,6 +1698,24 @@ class GeminiLiveClient(
                                 .put("message", "Abhi response slow tha, ek baar phir se bol dijiye.")
                         } catch (ce: kotlinx.coroutines.CancellationException) {
                             cancelledOrStale = true
+                            val serverCancelled = callId.isNotEmpty() && cancelledToolCallIds.contains(callId)
+                            if (!serverCancelled && responseEntry == null) {
+                                responseEntry = JSONObject().apply {
+                                    put("id", callId)
+                                    put("name", fnName)
+                                    put(
+                                        "response",
+                                        com.jarvis.assistant.automation.GroundedToolResult.wrapToolJsonIfNeeded(
+                                            fnName,
+                                            JSONObject()
+                                                .put("ok", false)
+                                                .put("status", "CANCELLED")
+                                                .put("errorCode", "LOCAL_CANCELLED")
+                                                .put("message", "Theek hai, ruk gaya.")
+                                        )
+                                    )
+                                }
+                            }
                             throw ce
                         } catch (e: Exception) {
                             JSONObject().put("ok", false).put("error", e.message ?: "Tool failed")
@@ -1731,11 +1749,11 @@ class GeminiLiveClient(
                             }
                         }
                         val entry = responseEntry
-                        val stillValid = !cancelledOrStale &&
-                            entry != null &&
+                        val serverCancelled = callId.isNotEmpty() && cancelledToolCallIds.contains(callId)
+                        val stillValid = entry != null &&
                             !intentionallyClosed.get() &&
                             genSnapshot == socketGeneration.get() &&
-                            (callId.isEmpty() || !cancelledToolCallIds.contains(callId))
+                            !serverCancelled
                         if (stillValid) {
                             val toolResponsePayload = JSONObject().apply {
                                 put(
@@ -1744,7 +1762,9 @@ class GeminiLiveClient(
                                 )
                             }
                             enqueueTrackedStructuredFrame(toolResponsePayload.toString())
-                            armSilentTurnWatchdog()
+                            if (!cancelledOrStale) {
+                                armSilentTurnWatchdog()
+                            }
                         }
                     }
                 }
@@ -1789,7 +1809,7 @@ class GeminiLiveClient(
         private val AUTH_CODE_REGEX = Regex("""(?<!\d)(?:401|403)(?!\d)""")
         private val QUOTA_CODE_REGEX = Regex("""(?<!\d)429(?!\d)""")
 
-        fun buildWebSocketUrl(apiKey: String, enableAffectiveDialog: Boolean = true): String {
+        fun buildWebSocketUrl(apiKey: String, enableAffectiveDialog: Boolean = false): String {
             val apiVersion = if (enableAffectiveDialog) LIVE_API_VERSION_AFFECTIVE else LIVE_API_VERSION_COMPAT
             return buildWebSocketUrlForVersion(apiKey = apiKey, apiVersion = apiVersion)
         }
@@ -1933,7 +1953,7 @@ class GeminiLiveClient(
             visionEnabled: Boolean = false,
             modelId: String = GeminiModelResolver.fallbackPrimaryLiveCandidate().modelId,
             voiceName: String = AssistantPersonality.LIVE_VOICE_NAME,
-            enableAffectiveDialog: Boolean = true,
+            enableAffectiveDialog: Boolean = false,
             temperature: Double = DEFAULT_LIVE_TEMPERATURE,
             enableProactiveAudio: Boolean = true,
             enableSessionResumption: Boolean = true,

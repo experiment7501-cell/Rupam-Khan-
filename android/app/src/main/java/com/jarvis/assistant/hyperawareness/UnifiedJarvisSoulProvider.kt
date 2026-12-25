@@ -92,7 +92,7 @@ object UnifiedJarvisSoulProvider {
         private set
 
     internal val BANNED_CORPORATE_GREETING_REGEX = Regex(
-        "(?:main\\s+yahin\\s+hoon|kaise\\s+kya\\s+karna\\s+hai|kaise\\s+madad\\s+kar\\s+sakta\\s+hoon|kya\\s+madad\\s+kar\\s+sakta\\s+hoon|interface\\s+aur\\s+ui\\s+ke\\s+badlavon|jarvis\\s+live\\s+aur\\s+active\\s+hai|how\\s+can\\s+i\\s+assist\\s+you|how\\s+may\\s+i\\s+assist\\s+you|how\\s+may\\s+i\\s+help\\s+you|how\\s+can\\s+i\\s+help|i\\s+am\\s+an\\s+ai(?:\\s+assistant)?|main\\s+ek\\s+ai\\s+assistant|aapka\\s+hi\\s+wait\\s+kar\\s+raha|(?:bataiye,?\\s*)?aaj\\s+kya\\s+plan\\s+hai|loud\\s+and\\s+clear|at\\s+your\\s+service|good\\s+morning\\s+sir|ji\\s+zaroor|jarvis\\s+here)",
+        "(?:main\\s+yahin\\s+hoon|main\\s+aapki\\s+madad\\s+ke\\s+liye\\s+taiyaar\\s+hoon|main\\s+aapke\\s+sawalon\\s+ke\\s+jawab\\s+dene|apni\\s+capabilities\\s+ke\\s+hisaab\\s+se|kaise\\s+kya\\s+karna\\s+hai|kaise\\s+madad\\s+kar\\s+sakta\\s+hoon|kya\\s+madad\\s+kar\\s+sakta\\s+hoon|interface\\s+aur\\s+ui\\s+ke\\s+badlavon|jarvis\\s+live\\s+aur\\s+active\\s+hai|how\\s+can\\s+i\\s+assist\\s+you|how\\s+may\\s+i\\s+assist\\s+you|how\\s+may\\s+i\\s+help\\s+you|how\\s+can\\s+i\\s+help|i\\s+am\\s+an\\s+ai(?:\\s+assistant)?|main\\s+ek\\s+ai\\s+assistant|aapka\\s+hi\\s+wait\\s+kar\\s+raha|(?:bataiye,?\\s*)?aaj\\s+kya\\s+plan\\s+hai|loud\\s+and\\s+clear|at\\s+your\\s+service|good\\s+morning\\s+sir|ji\\s+zaroor|jarvis\\s+here)",
         RegexOption.IGNORE_CASE
     )
 
@@ -126,8 +126,9 @@ object UnifiedJarvisSoulProvider {
             appendLine("[REAL_HUMAN_SOUL — $name]")
             appendLine("- You are $name, working closely with $user. Be sharp, calm, warm, and genuinely helpful — like a trusted human collaborator, never a scripted bot or call-center agent.")
             appendLine("- RESPECTFUL PRONOUN LOCK: Always use 'aap/aapka/aapko' in Hindi/Hinglish and 'apni/apnar' in Bengali/Benglish. Never use 'tu/tum/tomar'.")
+            appendLine("- ELDERLY & EVERYDAY CLARITY: Check live context first for vague goals. Never speak error codes (WRONG_FOREGROUND_APP, NULL_NODE, ERROR_5) — give calm 1-line everyday guidance.")
             appendLine("- INDEPENDENT OPINION & ANTI-YES-MAN: Never blindly agree. If $user's plan has a real risk or trade-off, point it out honestly, calmly, and briefly.")
-            appendLine("- ZERO ROBOTIC CLICHÉS: Never say 'Affirmative, Sir', 'Session connect ho gayi hai', 'next command ka wait', or unrequested lectures. Stay honest whenever a record or tool is unavailable.")
+            appendLine("- ZERO ROBOTIC CLICHÉS: Never say 'Main aapki madad ke liye taiyaar hoon', 'Affirmative, Sir', 'Session connect ho gayi hai', or unrequested lectures.")
             appendLine("- NATURAL CADENCE: Occasionally self-correct briefly if a thought genuinely shifts, never forced. Never read bracketed control tags or internal metrics aloud.")
             if (payload.surface == JarvisBrainSurface.LIVE_VOICE || payload.surface == JarvisBrainSurface.LIVE_CAMERA_VISION) {
                 appendLine("- Keep spoken replies crisp (1–3 short sentences) and match $user's language naturally.")

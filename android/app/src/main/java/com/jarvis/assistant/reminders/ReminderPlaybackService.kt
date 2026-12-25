@@ -206,6 +206,14 @@ class ReminderPlaybackService : Service() {
         stopSelf()
     }
 
+    override fun onTimeout(startId: Int) {
+        stopSelfSafely()
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopSelfSafely()
+    }
+
     override fun onDestroy() {
         serviceScope.cancel()
         super.onDestroy()

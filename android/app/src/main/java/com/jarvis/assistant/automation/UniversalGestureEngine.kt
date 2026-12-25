@@ -57,6 +57,41 @@ class RealAccessibilityGestureBackend(
     private val serviceProvider: () -> JarvisAccessibilityService? = { JarvisAccessibilityService.getInstance() }
 ) : GestureDispatchBackend {
 
+    private val gestureMutex = kotlinx.coroutines.sync.Mutex()
+
+    private fun resolveLiveInsetSafeBounds(svc: AccessibilityService): InsetSafeBounds? {
+        val wm = svc.getSystemService(Context.WINDOW_SERVICE) as? android.view.WindowManager ?: return null
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                val metrics = wm.currentWindowMetrics
+                val b = metrics.bounds
+                val insets = metrics.windowInsets.getInsetsIgnoringVisibility(
+                    android.view.WindowInsets.Type.systemBars() or
+                        android.view.WindowInsets.Type.displayCutout()
+                )
+                val gestureInsets = metrics.windowInsets.getInsets(android.view.WindowInsets.Type.systemGestures())
+                val imeInsets = metrics.windowInsets.getInsets(android.view.WindowInsets.Type.ime())
+                InsetSafeBounds(
+                    screenWidth = b.width().coerceAtLeast(1),
+                    screenHeight = b.height().coerceAtLeast(1),
+                    leftInsetPx = insets.left,
+                    topInsetPx = insets.top,
+                    rightInsetPx = insets.right,
+                    bottomInsetPx = insets.bottom,
+                    imeBottomInsetPx = imeInsets.bottom,
+                    systemGestureLeftPx = gestureInsets.left,
+                    systemGestureRightPx = gestureInsets.right
+                )
+            }.getOrNull()
+        } else {
+            val dm = svc.resources?.displayMetrics ?: return null
+            InsetSafeBounds(
+                screenWidth = dm.widthPixels.coerceAtLeast(1),
+                screenHeight = dm.heightPixels.coerceAtLeast(1)
+            )
+        }
+    }
+
     override suspend fun dispatchPath(
         startX: Float,
         startY: Float,
@@ -66,10 +101,16 @@ class RealAccessibilityGestureBackend(
     ): Boolean {
         val svc = serviceProvider() ?: return false
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
+        val safe = resolveLiveInsetSafeBounds(svc)
+        val clamped = if (safe != null) {
+            safe.clampSwipeAvoidBackGesture(startX, startY, endX, endY)
+        } else {
+            floatArrayOf(startX, startY, endX, endY)
+        }
         val path = Path().apply {
-            moveTo(startX, startY)
-            if (startX != endX || startY != endY) {
-                lineTo(endX, endY)
+            moveTo(clamped[0], clamped[1])
+            if (clamped[0] != clamped[2] || clamped[1] != clamped[3]) {
+                lineTo(clamped[2], clamped[3])
             }
         }
         val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceIn(40L, 1200L))
@@ -106,31 +147,36 @@ class RealAccessibilityGestureBackend(
 
     private suspend fun awaitGesture(svc: AccessibilityService, gesture: GestureDescription): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
-        val outcome = withTimeoutOrNull(GESTURE_CALLBACK_TIMEOUT_MS) {
-            suspendCancellableCoroutine<Boolean> { cont ->
-                val dispatched = try {
-                    svc.dispatchGesture(
-                        gesture,
-                        object : AccessibilityService.GestureResultCallback() {
-                            override fun onCompleted(gestureDescription: GestureDescription?) {
-                                if (cont.isActive) cont.resume(true)
-                            }
+        gestureMutex.lock()
+        return try {
+            val outcome = withTimeoutOrNull(GESTURE_CALLBACK_TIMEOUT_MS) {
+                suspendCancellableCoroutine<Boolean> { cont ->
+                    val dispatched = try {
+                        svc.dispatchGesture(
+                            gesture,
+                            object : AccessibilityService.GestureResultCallback() {
+                                override fun onCompleted(gestureDescription: GestureDescription?) {
+                                    if (cont.isActive) cont.resume(true)
+                                }
 
-                            override fun onCancelled(gestureDescription: GestureDescription?) {
-                                if (cont.isActive) cont.resume(false)
-                            }
-                        },
-                        null
-                    )
-                } catch (_: Exception) {
-                    false
-                }
-                if (!dispatched && cont.isActive) {
-                    cont.resume(false)
+                                override fun onCancelled(gestureDescription: GestureDescription?) {
+                                    if (cont.isActive) cont.resume(false)
+                                }
+                            },
+                            null
+                        )
+                    } catch (_: Exception) {
+                        false
+                    }
+                    if (!dispatched && cont.isActive) {
+                        cont.resume(false)
+                    }
                 }
             }
+            outcome == true
+        } finally {
+            gestureMutex.unlock()
         }
-        return outcome == true
     }
 
     override fun performGlobal(globalAction: Int): Boolean {
@@ -146,27 +192,77 @@ class RealAccessibilityGestureBackend(
         val svc = serviceProvider() ?: return false
         val root = try { svc.rootInActiveWindow } catch (_: Exception) { null } ?: return false
         val editable = findEditableNode(root, targetText) ?: return false
-        return try {
-            editable.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-            val clearArgs = Bundle().apply {
-                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
+        val isPassword = runCatching { editable.isPassword }.getOrDefault(false)
+        val readEffective: () -> String = {
+            runCatching { editable.refresh() }
+            val showingHint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                runCatching { editable.isShowingHintText }.getOrDefault(false)
+            } else {
+                false
             }
-            editable.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, clearArgs)
-            val setArgs = Bundle().apply {
-                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, newText)
-            }
-            editable.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, setArgs)
-        } catch (_: Exception) {
-            false
+            if (showingHint) "" else editable.text?.toString().orEmpty()
         }
+        val res = AndroidOodaRuntime.performVerifiedTextInput(
+            expectedText = newText,
+            isSensitiveOrPassword = isPassword,
+            attemptSetText = { txt ->
+                try {
+                    editable.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    editable.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                    val clearArgs = Bundle().apply {
+                        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
+                    }
+                    editable.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, clearArgs)
+                    val setArgs = Bundle().apply {
+                        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, txt)
+                    }
+                    editable.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, setArgs)
+                } catch (_: Exception) {
+                    false
+                }
+            },
+            readBackEffectiveText = readEffective,
+            attemptSensitiveClipboardPaste = { txt ->
+                val ctx = context ?: svc
+                AndroidOodaRuntime.pasteSensitiveClipAndClear(ctx, txt) {
+                    runCatching {
+                        editable.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                        editable.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+                    }.getOrDefault(false)
+                }
+            }
+        )
+        return res.ok && res.verified
+    }
+
+    fun performImeEnter(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+        val svc = serviceProvider() ?: return false
+        val root = try { svc.rootInActiveWindow } catch (_: Exception) { null } ?: return false
+        val focused = findEditableNode(root, "") ?: return false
+        return runCatching {
+            focused.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+        }.getOrDefault(false)
     }
 
     private fun findEditableNode(node: AccessibilityNodeInfo?, query: String): AccessibilityNodeInfo? {
         if (node == null) return null
         if (node.isEditable) {
+            val showingHint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                runCatching { node.isShowingHintText }.getOrDefault(false)
+            } else {
+                false
+            }
+            val effText = if (showingHint) "" else node.text?.toString().orEmpty()
+            val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                runCatching { node.hintText?.toString().orEmpty() }.getOrDefault("")
+            } else {
+                ""
+            }
             if (query.isBlank() ||
                 node.isFocused ||
-                node.text?.toString()?.contains(query, ignoreCase = true) == true ||
+                effText.contains(query, ignoreCase = true) ||
+                hint.contains(query, ignoreCase = true) ||
                 node.contentDescription?.toString()?.contains(query, ignoreCase = true) == true
             ) {
                 return node
@@ -187,7 +283,13 @@ class RealAccessibilityGestureBackend(
         val ctx = context ?: serviceProvider() ?: return false
         return try {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            ctx.startActivity(intent)
+            val opts = DynamicDeviceDirectory.createBalSafeActivityOptions()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && opts != null) {
+                runCatching { ctx.startActivity(intent, opts.toBundle()) }
+                    .onFailure { ctx.startActivity(intent) }
+            } else {
+                ctx.startActivity(intent)
+            }
             true
         } catch (_: Exception) {
             false
@@ -378,6 +480,7 @@ class UniversalGestureEngine(
     ): GestureExecutionResult {
         JarvisPipelineDiagnostics.recordAndroidScrollAndFindRun()
         val limit = maxScrolls.coerceIn(1, 8)
+        val endDetector = ScrollEndDetector()
         for (attempt in 0..limit) {
             val snap = backend.captureSnapshot()
             if (snap.privacyBlocked) {
@@ -399,10 +502,16 @@ class UniversalGestureEngine(
                     foundElement = found
                 )
             }
+            if (endDetector.recordAndCheckEnd(snap.fingerprint.signatureHash)) {
+                return GestureExecutionResult(
+                    ok = false,
+                    method = "END_OF_LIST",
+                    message = "List ke end tak pahunch gaye — '$query' nahi mila."
+                )
+            }
             if (attempt < limit) {
                 val sc = smartScroll(direction)
                 if (!sc.ok) break
-                if (!sc.changed && attempt >= 1) break
             }
         }
         return GestureExecutionResult(

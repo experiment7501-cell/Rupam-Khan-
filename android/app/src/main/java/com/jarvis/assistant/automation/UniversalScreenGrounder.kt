@@ -165,17 +165,9 @@ object UniversalScreenGrounder {
         val metrics = service.resources?.displayMetrics
         val w = metrics?.widthPixels?.takeIf { it > 0 } ?: widthPx
         val h = metrics?.heightPixels?.takeIf { it > 0 } ?: heightPx
-        val root = try {
-            service.rootInActiveWindow ?: run {
-                service.windows
-                    ?.sortedByDescending { win -> if (win.isActive || win.isFocused) 1 else 0 }
-                    ?.firstNotNullOfOrNull { win -> win.root }
-            }
-        } catch (_: Exception) {
-            null
-        }
-        val activePkg = root?.packageName?.toString().orEmpty()
-        if (isPrivacyBlockedPackage(activePkg)) {
+        val mwObs = captureMultiWindowObservation(service, w, h, nowMs)
+        val activePkg = mwObs.activePackageName
+        if (isPrivacyBlockedPackage(activePkg) || mwObs.activeAppWindow?.isDataSensitiveStripped == true) {
             val blockedFp = computeFingerprint(activePkg, emptyList(), "privacy_blocked", nowMs)
             return GroundedScreenSnapshot(
                 packageName = activePkg,
@@ -184,71 +176,36 @@ object UniversalScreenGrounder {
                 elements = emptyList(),
                 fingerprint = blockedFp,
                 privacyBlocked = true,
-                blockReason = "SENSITIVE_APP_FIREWALL"
+                blockReason = if (mwObs.activeAppWindow?.isDataSensitiveStripped == true) {
+                    "SENSITIVE_OR_SECURE_SCREEN"
+                } else {
+                    "SENSITIVE_APP_FIREWALL"
+                }
             )
         }
-
-        val collected = mutableListOf<GroundedUiElement>()
-        val seenKeys = HashSet<String>()
-
-        fun visit(node: AccessibilityNodeInfo?, depth: Int) {
-            if (node == null || depth > 18 || collected.size >= MAX_ELEMENTS) return
-            if (!node.isVisibleToUser) return
-            val rect = Rect()
-            node.getBoundsInScreen(rect)
-            val validBounds = rect.width() > 4 && rect.height() > 4 && rect.right > 0 && rect.bottom > 0
-            val text = node.text?.toString().orEmpty().trim()
-            val desc = node.contentDescription?.toString().orEmpty().trim()
-            val cls = node.className?.toString().orEmpty()
-            val viewId = node.viewIdResourceName.orEmpty()
-            val isPwd = node.isPassword
-            val isScrollable = node.isScrollable
-            val isHorizontal = isScrollable && (
-                cls.contains("HorizontalScrollView", ignoreCase = true) ||
-                    cls.contains("ViewPager", ignoreCase = true) ||
-                    (rect.width() > rect.height() * 2 && rect.height() < h * 0.45)
-                )
-            val interesting = validBounds && !isPwd && (
-                node.isClickable || node.isEditable || isScrollable ||
-                    text.isNotEmpty() || desc.isNotEmpty()
-                )
-            if (interesting) {
-                val safeText = if (isPwd) "" else text.take(80)
-                val safeDesc = if (isPwd) "" else desc.take(80)
-                val dedupeKey = "${safeText.take(24)}|${safeDesc.take(24)}|${rect.centerX() / 12}|${rect.centerY() / 12}"
-                if (seenKeys.add(dedupeKey)) {
-                    collected.add(
-                        GroundedUiElement(
-                            id = collected.size + 1,
-                            text = safeText,
-                            contentDescription = safeDesc,
-                            className = cls.substringAfterLast('.'),
-                            viewId = viewId.substringAfterLast('/'),
-                            centerX = rect.centerX(),
-                            centerY = rect.centerY(),
-                            left = rect.left,
-                            top = rect.top,
-                            right = rect.right,
-                            bottom = rect.bottom,
-                            isClickable = node.isClickable,
-                            isEditable = node.isEditable,
-                            isScrollable = isScrollable,
-                            isHorizontalScrollContainer = isHorizontal,
-                            isPassword = isPwd
-                        )
-                    )
-                }
-            }
-            val childCount = node.childCount
-            for (i in 0 until childCount) {
-                if (collected.size >= MAX_ELEMENTS) break
-                val child = try { node.getChild(i) } catch (_: Exception) { null }
-                visit(child, depth + 1)
-            }
-        }
-
-        if (root != null) {
-            visit(root, 0)
+        val collected = mwObs.activeAppWindow?.nodes.orEmpty().take(MAX_ELEMENTS).mapIndexed { idx, n ->
+            GroundedUiElement(
+                id = idx + 1,
+                text = if (n.isPassword) ObservedNode.REDACTED_PASSWORD else n.effectiveText.take(80),
+                contentDescription = if (n.isPassword) "" else n.contentDesc.take(80),
+                className = n.className.substringAfterLast('.'),
+                viewId = n.viewId.substringAfterLast('/'),
+                centerX = n.bounds.centerX,
+                centerY = n.bounds.centerY,
+                left = n.bounds.left,
+                top = n.bounds.top,
+                right = n.bounds.right,
+                bottom = n.bounds.bottom,
+                isClickable = n.clickable,
+                isEditable = n.editable,
+                isScrollable = n.scrollable,
+                isHorizontalScrollContainer = n.scrollable && (
+                    n.className.contains("HorizontalScrollView", ignoreCase = true) ||
+                        n.className.contains("ViewPager", ignoreCase = true) ||
+                        (n.bounds.width > n.bounds.height * 2 && n.bounds.height < h * 0.45)
+                    ),
+                isPassword = n.isPassword
+            )
         }
         val fp = computeFingerprint(activePkg, collected, nowMs = nowMs)
         return GroundedScreenSnapshot(
@@ -257,6 +214,218 @@ object UniversalScreenGrounder {
             heightPx = h,
             elements = collected,
             fingerprint = fp
+        )
+    }
+
+    /**
+     * Captures ALL interactive windows (`APPLICATION`, `INPUT_METHOD`, `SYSTEM`) with bounded
+     * zero-ANR traversal (`MAX_NODES = 350`, `MAX_DEPTH = 28`, `OBS_TIMEOUT_MS = 1500ms`),
+     * `isShowingHintText` normalization, `"[REDACTED_PASSWORD]"` masking, API 34+
+     * `isAccessibilityDataSensitive` detection, and safe pre-API 34 node recycling.
+     */
+    fun captureMultiWindowObservation(
+        service: JarvisAccessibilityService?,
+        widthPx: Int = 1080,
+        heightPx: Int = 2400,
+        nowMs: Long = System.currentTimeMillis()
+    ): MultiWindowObservation {
+        if (service == null) {
+            return MultiWindowObservation(
+                windows = emptyList(),
+                screenWidth = widthPx,
+                screenHeight = heightPx,
+                rawNodeCount = 0,
+                prunedNodeCount = 0,
+                capturedAtMs = nowMs
+            )
+        }
+        val deadlineMs = android.os.SystemClock.elapsedRealtime() + AndroidOodaRuntime.OBS_TIMEOUT_MS
+        val rawWindows = mutableListOf<ObservedWindow>()
+        var nextNodeId = 1
+        var visitedCount = 0
+        val rawBounds = Rect()
+
+        val sysWindows = runCatching { service.windows }.getOrNull().orEmpty()
+        val windowList = if (sysWindows.isNotEmpty()) {
+            sysWindows.sortedByDescending { if (it.isActive || it.isFocused) 1 else 0 }
+        } else {
+            emptyList()
+        }
+
+        fun safeRecycle(node: AccessibilityNodeInfo?) {
+            if (node != null && android.os.Build.VERSION.SDK_INT < 34) {
+                @Suppress("DEPRECATION")
+                runCatching { node.recycle() }
+            }
+        }
+
+        fun isDataSensitiveCompat(node: AccessibilityNodeInfo): Boolean {
+            if (android.os.Build.VERSION.SDK_INT < 34) return false
+            return runCatching {
+                val m = AccessibilityNodeInfo::class.java.getMethod("isAccessibilityDataSensitive")
+                m.invoke(node) as? Boolean ?: false
+            }.getOrDefault(false)
+        }
+
+        fun collectNodes(
+            node: AccessibilityNodeInfo?,
+            windowId: Int,
+            depth: Int,
+            parentNodeId: Int,
+            out: MutableList<ObservedNode>,
+            ownsNode: Boolean
+        ) {
+            if (node == null || depth > AndroidOodaRuntime.MAX_DEPTH || visitedCount >= AndroidOodaRuntime.MAX_NODES) {
+                if (ownsNode) safeRecycle(node)
+                return
+            }
+            if (android.os.SystemClock.elapsedRealtime() > deadlineMs) {
+                if (ownsNode) safeRecycle(node)
+                return
+            }
+            try {
+                if (!node.isVisibleToUser) return
+                visitedCount++
+                node.getBoundsInScreen(rawBounds)
+                val rect = ScreenRect(rawBounds.left, rawBounds.top, rawBounds.right, rawBounds.bottom)
+                val isPwd = node.isPassword
+                val isHint = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                    runCatching { node.isShowingHintText }.getOrDefault(false)
+                } else {
+                    false
+                }
+                val hintStr = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                    runCatching { node.hintText?.toString().orEmpty() }.getOrDefault("")
+                } else {
+                    ""
+                }
+                val rawText = if (isPwd) ObservedNode.REDACTED_PASSWORD else node.text?.toString().orEmpty().trim()
+                val desc = if (isPwd) "" else node.contentDescription?.toString().orEmpty().trim()
+                val cls = node.className?.toString().orEmpty()
+                val viewId = node.viewIdResourceName.orEmpty()
+                val pkg = node.packageName?.toString().orEmpty()
+                val dataSensitive = isDataSensitiveCompat(node)
+                val thisId = nextNodeId++
+
+                out.add(
+                    ObservedNode(
+                        nodeId = thisId,
+                        windowId = windowId,
+                        packageName = pkg,
+                        className = cls,
+                        semanticRole = cls.substringAfterLast('.'),
+                        rawText = rawText.take(120),
+                        isShowingHintText = isHint,
+                        contentDesc = desc.take(120),
+                        hintText = hintStr.take(80),
+                        viewId = viewId,
+                        bounds = rect,
+                        clickable = node.isClickable,
+                        editable = node.isEditable,
+                        scrollable = node.isScrollable,
+                        checked = node.isChecked,
+                        selected = node.isSelected,
+                        enabled = node.isEnabled,
+                        focused = node.isFocused,
+                        isPassword = isPwd,
+                        isAccessibilityDataSensitive = dataSensitive,
+                        parentNodeId = parentNodeId
+                    )
+                )
+
+                val childCount = runCatching { node.childCount }.getOrDefault(0)
+                for (i in 0 until childCount) {
+                    if (visitedCount >= AndroidOodaRuntime.MAX_NODES ||
+                        android.os.SystemClock.elapsedRealtime() > deadlineMs
+                    ) break
+                    val child = runCatching { node.getChild(i) }.getOrNull()
+                    if (child != null) {
+                        collectNodes(child, windowId, depth + 1, thisId, out, ownsNode = true)
+                    }
+                }
+            } catch (_: IllegalStateException) {
+                // Mid-walk view mutation on busy feeds/browsers; abort subtree cleanly without ANR
+            } finally {
+                if (ownsNode) safeRecycle(node)
+            }
+        }
+
+        if (windowList.isNotEmpty()) {
+            for (win in windowList) {
+                val wType = when (win.type) {
+                    android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION -> ObservedWindowType.APPLICATION
+                    android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD -> ObservedWindowType.INPUT_METHOD
+                    android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM -> ObservedWindowType.SYSTEM
+                    android.view.accessibility.AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY -> ObservedWindowType.ACCESSIBILITY_OVERLAY
+                    else -> ObservedWindowType.OTHER
+                }
+                if (wType == ObservedWindowType.ACCESSIBILITY_OVERLAY) continue
+                val wRect = Rect()
+                runCatching { win.getBoundsInScreen(wRect) }
+                val root = runCatching { win.root }.getOrNull()
+                val winPkg = root?.packageName?.toString().orEmpty()
+                val nodes = mutableListOf<ObservedNode>()
+                val privacyStripped = wType == ObservedWindowType.APPLICATION && isPrivacyBlockedPackage(winPkg)
+                if (root != null && !privacyStripped) {
+                    collectNodes(root, win.id, 0, -1, nodes, ownsNode = true)
+                } else {
+                    safeRecycle(root)
+                }
+                rawWindows.add(
+                    ObservedWindow(
+                        windowId = win.id,
+                        type = wType,
+                        packageName = winPkg,
+                        bounds = ScreenRect(wRect.left, wRect.top, wRect.right, wRect.bottom),
+                        isActive = win.isActive,
+                        isFocused = win.isFocused,
+                        isDataSensitiveStripped = privacyStripped || nodes.any { it.isAccessibilityDataSensitive },
+                        nodes = nodes
+                    )
+                )
+            }
+        } else {
+            val root = runCatching { service.rootInActiveWindow }.getOrNull()
+            if (root != null) {
+                val winPkg = root.packageName?.toString().orEmpty()
+                val nodes = mutableListOf<ObservedNode>()
+                val privacyStripped = isPrivacyBlockedPackage(winPkg)
+                if (!privacyStripped) {
+                    collectNodes(root, 0, 0, -1, nodes, ownsNode = true)
+                } else {
+                    safeRecycle(root)
+                }
+                rawWindows.add(
+                    ObservedWindow(
+                        windowId = 0,
+                        type = ObservedWindowType.APPLICATION,
+                        packageName = winPkg,
+                        bounds = ScreenRect(0, 0, widthPx, heightPx),
+                        isActive = true,
+                        isFocused = true,
+                        isDataSensitiveStripped = privacyStripped || nodes.any { it.isAccessibilityDataSensitive },
+                        nodes = nodes
+                    )
+                )
+            }
+        }
+
+        val pm = service.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
+        val km = service.getSystemService(android.content.Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
+        val cm = service.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+        val isInteractive = runCatching { pm?.isInteractive != false }.getOrDefault(true)
+        val isLocked = runCatching { km?.isDeviceLocked == true }.getOrDefault(false)
+        val isOffline = runCatching { cm?.activeNetwork == null }.getOrDefault(false)
+
+        return AndroidOodaRuntime.pruneMultiWindow(
+            windows = rawWindows,
+            screenWidth = widthPx,
+            screenHeight = heightPx,
+            maxNodes = AndroidOodaRuntime.MAX_NODES,
+            isScreenInteractive = isInteractive,
+            isDeviceLocked = isLocked,
+            isNetworkOffline = isOffline,
+            capturedAtMs = nowMs
         )
     }
 

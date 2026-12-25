@@ -139,9 +139,8 @@ object AssistantPersonality {
         }
         val langRule = when (language) {
             AssistantLanguage.HINGLISH -> """
-                LANGUAGE LOCK: HINDI (Roman script / Hinglish, hi-IN).
-                - Speak & write 100% EXCLUSIVELY in Hindi using Roman script A-Z (e.g., "Haan $addressedUser, main abhi kar deta hoon").
-                - NEVER output Bengali/Benglish, pure English replies, Devanagari (अ-ह), or Bengali Unicode (অ-হ) — even if history/memories are in another language.
+                LANGUAGE LOCK: HINDI (Roman Hinglish, hi-IN).
+                - Reply 100% in clean Roman Hinglish (A-Z, no Devanagari/Bengali Unicode flips unless asked). Example: "Haan $addressedUser, main abhi kar deta hoon".
             """.trimIndent()
 
             AssistantLanguage.BENGLISH -> """
@@ -316,7 +315,7 @@ object AssistantPersonality {
             humanRealismSlot = HUMAN_REALISM_CORE_SLOT,
             modeAndToolsBlock = "RULES:\n" +
                 "[GROUNDED_TOOL_TRUTH_CONTRACT]\n" +
-                "- Never claim an app opened, video played, ad skipped, message sent, or text typed unless the tool returned `ok=true` and `status=VERIFIED_SUCCESS`.\n" +
+                "- Never claim an action succeeded unless the tool returned `ok=true` and `verified=true` (or `VERIFIED_SUCCESS`).\n" +
                 "- Whenever a tool result contains `[HARD_FACT_DO_NOT_HALLUCINATE]` or `status` is `FAILED`, `TIMEOUT`, `QUOTA_BLOCKED`, `PC_OFFLINE`, or `NEEDS_USER_TAP`, report that exact real outcome honestly in 1 short sentence.\n" +
                 "- ZERO FABRICATION: For auto-reply or message history questions, ONLY report exact SQLite records returned by `get_autoreply_activity_report`. If 0 records exist, state honestly that there is no record.\n" +
                 "[/GROUNDED_TOOL_TRUTH_CONTRACT]\n" +
@@ -404,10 +403,19 @@ object AssistantPersonality {
         val protectedTokens = protectedParts.sumOf { estimateTokens(it) + 2 }
         var remaining = (maxTotalTokens - protectedTokens).coerceAtLeast(0)
 
-        // Reserve only needed memory budget (up to 35% of remaining) so empty/small memories never truncate mode/identity rules
+        // Reserve compact headroom for live context/optional extras so [UNIFIED_LIVE_CONTEXT] is never starved out
+        val extrasRawTokens = if (optionalExtrasBlock.isNotBlank()) estimateTokens(optionalExtrasBlock) else 0
+        val reservedExtrasBudget = if (extrasRawTokens > 0) {
+            minOf(extrasRawTokens, maxOf(120, (remaining * 35) / 100))
+        } else {
+            0
+        }
+        val availableBeforeExtras = (remaining - reservedExtrasBudget).coerceAtLeast(remaining / 2)
+
+        // Reserve only needed memory budget (up to 35% of available) so empty/small memories never truncate mode/identity rules
         val memRawTokens = estimateTokens(memoryAndChaptersBlock)
-        val reservedMemBudget = minOf(memRawTokens + 4, (remaining * 35) / 100)
-        val modeBudget = (remaining - reservedMemBudget).coerceAtLeast(remaining / 2)
+        val reservedMemBudget = minOf(memRawTokens + 4, (availableBeforeExtras * 35) / 100)
+        val modeBudget = (availableBeforeExtras - reservedMemBudget).coerceAtLeast(availableBeforeExtras / 2)
         val trimmedMode = if (estimateTokens(modeAndToolsBlock) <= modeBudget) {
             modeAndToolsBlock.trim()
         } else {
@@ -417,11 +425,12 @@ object AssistantPersonality {
 
         // Keep top memory & chapter lines within remaining budget (oldest/lowest lines trimmed first)
         val memLines = memoryAndChaptersBlock.lines().filter { it.isNotBlank() }
-        val keptMemLines = trimLinesToTokenBudget(memLines, (remaining * 3) / 4)
+        val memBudgetNow = (remaining - reservedExtrasBudget).coerceAtLeast(0)
+        val keptMemLines = trimLinesToTokenBudget(memLines, memBudgetNow)
         val trimmedMem = keptMemLines.joinToString("\n")
         remaining = (remaining - estimateTokens(trimmedMem)).coerceAtLeast(0)
 
-        // Optional extras get only leftover budget
+        // Optional extras get all remaining budget (preserving [UNIFIED_LIVE_CONTEXT] header & key lines)
         val trimmedExtras = if (remaining > 20 && optionalExtrasBlock.isNotBlank()) {
             optionalExtrasBlock.take(remaining * 4)
         } else {
@@ -777,6 +786,81 @@ object AssistantPersonality {
             )
             arr.put(
                 fn(
+                    name = "get_device_live_context",
+                    description = "Read instant Tier-0 OS telemetry: screen lock/interactive state, foreground app, Wi-Fi/cellular/offline network, battery, volumes, DND, and real Bluetooth/audio route (connected headsets, active comm device, AEC=HW/SW, BLUETOOTH_CONNECT permission).",
+                    properties = emptyMap(),
+                    required = emptyList()
+                )
+            )
+            arr.put(
+                fn(
+                    name = "resolve_contact_dynamic",
+                    description = "Fuzzy/phonetic search across live device ContactsContract (including nicknames & dynamic app MIME types). Returns AMBIGUOUS_MATCH when 2+ plausible contacts match so you ask one crisp question instead of guessing.",
+                    properties = mapOf(
+                        "query" to prop("string", "Contact name, nickname, or phone number")
+                    ),
+                    required = listOf("query")
+                )
+            )
+            arr.put(
+                fn(
+                    name = "resolve_app_or_intent_dynamic",
+                    description = "Dynamically discover installed apps, browsers, share targets, or Android Settings intents with zero hardcoded app names. Returns AMBIGUOUS_APP when multiple apps match a vague goal.",
+                    properties = mapOf(
+                        "query" to prop("string", "Natural user description of app, browser, or action")
+                    ),
+                    required = listOf("query")
+                )
+            )
+            arr.put(
+                fn(
+                    name = "pc_job_status",
+                    description = "Check the durable status and checkpoints of a Wave 5B-1 Windows PC background job.",
+                    properties = mapOf("job_id" to prop("string", "PC durable job ID")),
+                    required = listOf("job_id")
+                )
+            )
+            arr.put(
+                fn(
+                    name = "pc_job_list",
+                    description = "List recent Windows PC durable background jobs (optionally filtered by status).",
+                    properties = mapOf("status" to prop("string", "Optional status filter")),
+                    required = emptyList()
+                )
+            )
+            arr.put(
+                fn(
+                    name = "pc_job_approve",
+                    description = "Approve or deny a paused Windows PC durable job awaiting user approval.",
+                    properties = mapOf(
+                        "job_id" to prop("string", "PC durable job ID"),
+                        "approval_id" to prop("string", "Approval request ID"),
+                        "decision" to prop("string", "APPROVED | DENIED")
+                    ),
+                    required = listOf("job_id", "decision")
+                )
+            )
+            arr.put(
+                fn(
+                    name = "pc_job_resume",
+                    description = "Resume a paused Windows PC durable job (e.g., after desktop unlock or daemon restart).",
+                    properties = mapOf("job_id" to prop("string", "PC durable job ID")),
+                    required = listOf("job_id")
+                )
+            )
+            arr.put(
+                fn(
+                    name = "pc_job_cancel",
+                    description = "Immediately cancel a running or paused Windows PC durable job (kill switch).",
+                    properties = mapOf(
+                        "job_id" to prop("string", "PC durable job ID"),
+                        "reason" to prop("string", "Optional cancellation reason")
+                    ),
+                    required = listOf("job_id")
+                )
+            )
+            arr.put(
+                fn(
                     name = "get_jarvis_self_status",
                     description = "Inspect JARVIS's own live settings, runtime permissions (granted vs missing), active features, companion bridges, audio ducking status, and troubleshooting fix tips.",
                     properties = emptyMap(),
@@ -1110,13 +1194,14 @@ object AssistantPersonality {
     )
 
     private val CHAT_DEVICE_TOOLS_ORDER = listOf(
-        "open_app", "set_alarm_or_timer", "set_volume", "set_brightness",
+        "open_app", "resolve_app_or_intent_dynamic", "get_device_live_context",
+        "set_alarm_or_timer", "set_volume", "set_brightness",
         "toggle_flashlight", "set_dnd", "control_device", "close_android_app",
         "clear_recent_apps", "list_installed_apps", "set_assistant_language"
     )
 
     private val CHAT_COMM_TOOLS_ORDER = listOf(
-        "resolve_contact", "make_phone_call", "send_message", "read_notifications",
+        "resolve_contact", "resolve_contact_dynamic", "make_phone_call", "send_message", "read_notifications",
         "reply_notification", "get_autoreply_activity_report", "mark_autoreply_briefed",
         "whatsapp_video_call", "view_whatsapp_status", "view_instagram_stories",
         "view_facebook_stories", "control_story_status"
@@ -1124,7 +1209,8 @@ object AssistantPersonality {
 
     private val CHAT_PC_TOOLS_ORDER = listOf(
         "pc_automation_goal", "run_pc_chain", "pc_companion_execute", "pc_confirm_tier_b",
-        "pc_kill_switch", "handoff_teleport", "arm_pc_task_watcher", "disarm_pc_task_watcher"
+        "pc_kill_switch", "handoff_teleport", "arm_pc_task_watcher", "disarm_pc_task_watcher",
+        "pc_job_status", "pc_job_list", "pc_job_approve", "pc_job_resume", "pc_job_cancel"
     )
 
     private val CHAT_MEMORY_NOTES_TOOLS_ORDER = listOf(
@@ -1144,17 +1230,20 @@ object AssistantPersonality {
     private const val CHAT_TURN1_TOOL_CAP = 14
 
     private val chatSessionToolSets = java.util.concurrent.ConcurrentHashMap<String, LinkedHashSet<String>>()
+    private val chatSessionDomains = java.util.concurrent.ConcurrentHashMap<String, MutableSet<String>>()
 
     @JvmStatic
     fun resetChatToolRouterSession(sessionKey: String) {
         if (sessionKey.isNotBlank()) {
             chatSessionToolSets.remove(sessionKey)
+            chatSessionDomains.remove(sessionKey)
         }
     }
 
     @JvmStatic
     fun clearAllChatToolRouterSessions() {
         chatSessionToolSets.clear()
+        chatSessionDomains.clear()
     }
 
     /**
@@ -1186,17 +1275,23 @@ object AssistantPersonality {
 
         if (isLiveVoice) {
             val liveKeep = linkedSetOf(
-                "perform_web_search", "open_app", "close_android_app", "set_volume", "set_brightness",
+                "perform_web_search", "open_app", "resolve_app_or_intent_dynamic", "close_android_app",
+                "set_volume", "set_brightness",
                 "toggle_flashlight", "set_alarm_or_timer", "manage_reminder", "resolve_contact",
+                "resolve_contact_dynamic",
                 "make_phone_call", "send_message", "read_notifications", "reply_notification",
                 "get_autoreply_activity_report", "mark_autoreply_briefed", "get_jarvis_self_status",
                 "search_youtube", "control_youtube", "control_device", "screen_action",
                 "android_autonomous_goal", "android_ui_act", "android_scroll_and_find", "android_screen_inspect",
                 "execute_macro_plan", "control_macro_execution", "manage_memory",
-                "set_user_name", "get_device_status"
+                "set_user_name", "get_device_status", "get_device_live_context"
             )
             if (pcConnected) {
-                liveKeep += listOf("pc_automation_goal", "run_pc_chain", "pc_companion_execute", "pc_confirm_tier_b", "pc_kill_switch", "handoff_teleport")
+                liveKeep += listOf(
+                    "pc_automation_goal", "run_pc_chain", "pc_companion_execute", "pc_confirm_tier_b",
+                    "pc_kill_switch", "handoff_teleport",
+                    "pc_job_status", "pc_job_list", "pc_job_approve", "pc_job_resume", "pc_job_cancel"
+                )
             }
             val out = JSONArray()
             for (name in liveKeep) {
@@ -1211,7 +1306,8 @@ object AssistantPersonality {
             Regex("(?:kya\\s+bola|kisne\\s+bheja|koto\\s+message|kiska\\s+aaya|kisko\\s+reply|kya\\s+message\\s+aaya|ke\\s+message\\s+koreche|ki\\s+boleche|reply\\s+diyecho|auto\\s*reply)", RegexOption.IGNORE_CASE).containsMatchIn(q)
         val matchedDevice = Regex("\\b(open|kholo|khol|launch|close|band|clear|recent|torch|flashlight|brightness|dnd|wifi|wi-fi|bluetooth|hotspot|alarm|timer|app|setting|settings|language|hindi|bengali|english|permission|diagnostic|volume|battery)\\b").containsMatchIn(q)
         val matchedMemoryNotes = Regex("\\b(reminder|remind|note|keep|yaad|memory|remember|forget|delete)\\b").containsMatchIn(q)
-        val matchedPc = Regex("\\b(pc|laptop|computer|windows|desktop|chrome|edge|brave|browser|tab|file|folder|explorer|handoff|teleport|watch|download|downloads|kill\\s*switch|chain)\\b").containsMatchIn(q)
+        val matchedPc = Regex("\\b(pc|laptop|computer|windows|desktop|chrome|edge|brave|browser|tab|file|folder|explorer|handoff|teleport|watch|download|downloads|kill\\s*switch|chain|job|jobs)\\b").containsMatchIn(q)
+        val matchedPcJob = Regex("\\b(job|jobs)\\b").containsMatchIn(q)
         val matchedScreen = Regex("\\b(screen|tap|click|scroll|swipe|reel|short|type|keyboard|backspace|macro|step|spot|dikhao|highlight|flipkart|amazon|meesho|myntra|zomato|swiggy|uber|ola|map|guide|order|book|upload|share|post|like|comment)\\b").containsMatchIn(q)
 
         val isInitialTurnForSession = sessionRouterKey.isBlank() || !chatSessionToolSets.containsKey(sessionRouterKey)
@@ -1221,17 +1317,46 @@ object AssistantPersonality {
             LinkedHashSet()
         }
 
+        val sessionDomains = if (sessionRouterKey.isNotBlank()) {
+            chatSessionDomains.computeIfAbsent(sessionRouterKey) { java.util.concurrent.ConcurrentHashMap.newKeySet() }
+        } else {
+            mutableSetOf()
+        }
+
         val orderedToAdd = ArrayList<String>(CHAT_TURN1_TOOL_CAP + 8)
         // 1. Always emit Core Always-On Tools FIRST in fixed canonical order
         orderedToAdd.addAll(CHAT_CORE_TOOLS_ORDER)
 
-        // 2. Append domain-matched tools in fixed deterministic order
-        if (matchedComm) orderedToAdd.addAll(CHAT_COMM_TOOLS_ORDER)
-        if (matchedDevice) orderedToAdd.addAll(CHAT_DEVICE_TOOLS_ORDER)
-        if (matchedMemoryNotes) orderedToAdd.addAll(CHAT_MEMORY_NOTES_TOOLS_ORDER)
-        if (matchedPc) orderedToAdd.addAll(CHAT_PC_TOOLS_ORDER)
-        if (matchedMedia) orderedToAdd.addAll(CHAT_MEDIA_TOOLS_ORDER)
-        if (matchedScreen) orderedToAdd.addAll(CHAT_SCREEN_AUTOMATION_TOOLS_ORDER)
+        // 2. Append domain-matched tools in fixed deterministic order (only newly matched domains on follow-up turns)
+        val addPcJob = matchedPcJob && (isInitialTurnForSession || sessionDomains.add("pc_job"))
+        if (addPcJob) {
+            if (isInitialTurnForSession) sessionDomains.add("pc_job")
+            orderedToAdd.addAll(listOf("pc_job_status", "pc_job_list", "pc_job_approve", "pc_job_resume", "pc_job_cancel"))
+        }
+        if (matchedComm && (isInitialTurnForSession || sessionDomains.add("comm"))) {
+            if (isInitialTurnForSession) sessionDomains.add("comm")
+            orderedToAdd.addAll(CHAT_COMM_TOOLS_ORDER)
+        }
+        if (matchedDevice && (isInitialTurnForSession || sessionDomains.add("device"))) {
+            if (isInitialTurnForSession) sessionDomains.add("device")
+            orderedToAdd.addAll(CHAT_DEVICE_TOOLS_ORDER)
+        }
+        if (matchedMemoryNotes && (isInitialTurnForSession || sessionDomains.add("memory_notes"))) {
+            if (isInitialTurnForSession) sessionDomains.add("memory_notes")
+            orderedToAdd.addAll(CHAT_MEMORY_NOTES_TOOLS_ORDER)
+        }
+        if (matchedPc && (isInitialTurnForSession || sessionDomains.add("pc"))) {
+            if (isInitialTurnForSession) sessionDomains.add("pc")
+            orderedToAdd.addAll(CHAT_PC_TOOLS_ORDER)
+        }
+        if (matchedMedia && (isInitialTurnForSession || sessionDomains.add("media"))) {
+            if (isInitialTurnForSession) sessionDomains.add("media")
+            orderedToAdd.addAll(CHAT_MEDIA_TOOLS_ORDER)
+        }
+        if (matchedScreen && (isInitialTurnForSession || sessionDomains.add("screen"))) {
+            if (isInitialTurnForSession) sessionDomains.add("screen")
+            orderedToAdd.addAll(CHAT_SCREEN_AUTOMATION_TOOLS_ORDER)
+        }
 
         // Safe fallback if user explicitly mentioned a registered tool name
         for (name in byName.keys) {

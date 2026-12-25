@@ -223,6 +223,7 @@ object BackupVaultManager {
         }
         storage.put("jarvis_settings_v5", settingsObj.toString())
         storage.put("jarvis_assistant_language_v1", settings.language.wireValue)
+        storage.put("jarvis_language_mode_v1", settings.languageMode.wireValue)
         storage.put("jarvis_theme_v1", settings.themeMode.wireValue)
         storage.put("jarvis_auto_screen_vision_v1", settings.autoScreenVisionEnabled.toString())
         storage.put("jarvis_haptics_enabled_v1", settings.hapticsEnabled.toString())
@@ -329,6 +330,7 @@ object BackupVaultManager {
 
         val settingsObj = extractObject(storage, "jarvis_settings_v5")
         val langRaw = storage.optString("jarvis_assistant_language_v1", "")
+        val langModeRaw = storage.optString("jarvis_language_mode_v1", "")
         val themeRaw = storage.optString("jarvis_theme_v1", settingsObj?.optString("theme", "") ?: "")
         val apiKeyRaw = storage.optString("jarvis_custom_gemini_api_key", "").trim()
         val daemonInstallerBaseUrlRaw = storage.optString("jarvis_pc_daemon_installer_base_url_v56", "").trim()
@@ -337,8 +339,15 @@ object BackupVaultManager {
         val hapticsIntensityRaw = storage.optString("jarvis_haptics_intensity_v1", "")
 
         val patch: (JarvisSettings) -> JarvisSettings = { cur ->
+            val restoredLang = if (langRaw.isNotBlank()) AssistantLanguage.fromWire(langRaw) else cur.language
+            val restoredLangMode = when {
+                langModeRaw.isNotBlank() -> LanguageMode.fromWire(langModeRaw)
+                langRaw.isNotBlank() -> if (cur.languageMode.isStrictLock) LanguageMode.fromLegacyLanguage(restoredLang) else cur.languageMode
+                else -> cur.languageMode
+            }
             cur.copy(
-                language = if (langRaw.isNotBlank()) AssistantLanguage.fromWire(langRaw) else cur.language,
+                language = restoredLang,
+                languageMode = restoredLangMode,
                 themeMode = if (themeRaw.isNotBlank()) JarvisThemeMode.fromWire(themeRaw) else cur.themeMode,
                 geminiApiKey = apiKeyRaw.ifBlank { cur.geminiApiKey },
                 voiceEngine = settingsObj?.optString("voiceEngine", "")?.takeIf { it.isNotBlank() }
