@@ -267,6 +267,7 @@ class DefaultStepExecutor:
         transform_service: Any = None,
         youtube_engine: Any = None,
         shortcut_turbo: Any = None,
+        cdp_engine: Any = None,
         force_exdev_fn: Optional[Callable[[], bool]] = None,
     ) -> None:
         self.exec_ctx = exec_ctx
@@ -276,6 +277,7 @@ class DefaultStepExecutor:
         self.transform_service = transform_service
         self.youtube_engine = youtube_engine
         self.shortcut_turbo = shortcut_turbo
+        self.cdp_engine = cdp_engine
         self._force_exdev_fn = force_exdev_fn
 
     def execute_step(
@@ -481,12 +483,37 @@ class DefaultStepExecutor:
                 data=ys,
             )
 
-        # 5b2. Live BrowserTurboEngine fast-path (per-step epoch + focus guard)
+        # 5b2. Live BrowserTurboEngine / CdpBrowserEngine fast-path (per-step epoch + focus guard)
         if action_lower == "sky_browser_turbo":
             bt = getattr(self, "browser_turbo", None) or getattr(self.exec_ctx, "browser_turbo", None)
+            cdp = getattr(self, "cdp_engine", None) or getattr(self.exec_ctx, "cdp_browser", None)
+            if bt is not None and cdp is not None and getattr(bt, "cdp_engine", None) is None:
+                bt.cdp_engine = cdp
+            bt_action = str(args.get("action") or "navigate").strip().lower()
+            if bt is None and cdp is not None:
+                try:
+                    if bt_action == "navigate":
+                        url_t = str(args.get("url") or args.get("query") or "")
+                        cr = asyncio.run(cdp.open_tab(url_t) if args.get("new_tab", True) else cdp.navigate(url_t))
+                    elif bt_action == "fill":
+                        cr = asyncio.run(cdp.fill_element(int(args.get("backendNodeId") or 0), str(args.get("text") or "")))
+                    elif bt_action == "click" and args.get("backendNodeId"):
+                        cr = asyncio.run(cdp.click_element(int(args["backendNodeId"])))
+                    elif bt_action == "extract_text":
+                        cr = asyncio.run(cdp.extract_text(selector=str(args.get("selector") or "")))
+                    else:
+                        cr = asyncio.run(cdp.list_tabs())
+                    return StepOutcome(
+                        ok=bool(cr.ok),
+                        message=str(cr.message or f"CDP {bt_action}"),
+                        error=str(cr.error_code or ""),
+                        verified=bool(cr.ok),
+                        data=dict(cr.data or {}),
+                    )
+                except Exception as exc:
+                    return StepOutcome(ok=False, error=str(exc), verified=False)
             if bt is None:
                 return StepOutcome(ok=False, error="BROWSER_TURBO_UNAVAILABLE", verified=False)
-            bt_action = str(args.get("action") or "navigate").strip().lower()
             try:
                 if bt_action == "navigate":
                     br = bt.execute_batched_navigate(
@@ -630,6 +657,8 @@ class CrossAppPlanActVerifyEngine:
         vision_heal_cb: Optional[Callable[[ChainStepSpec, str, str, int], StepOutcome]] = None,
         active_window_cache: Any = None,
         spotlight_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
+        desktop_probe: Any = None,
+        step_timeout_sec: float = 30.0,
     ) -> None:
         self._lock = threading.RLock()
         self.firewall = firewall or PcPrivacyFirewall()
@@ -650,12 +679,15 @@ class CrossAppPlanActVerifyEngine:
         self.active_window_cache = active_window_cache
         self.uia_engine = getattr(self.default_executor, "uia_engine", None)
         self._spotlight_cb = spotlight_cb
+        self._desktop_probe = desktop_probe
+        self.step_timeout_sec = max(0.05, float(step_timeout_sec))
 
         self._active_chain_id: Optional[str] = None
         self._active_cancel_event = threading.Event()
         self._task_epoch: int = 0
         self._partial_completed_steps: List[str] = []
         self._last_verified_state: str = ""
+        self._speculative_batches_aborted: int = 0
 
         # Live Wave 3 telemetry counters
         self._chains_executed: int = 0
@@ -983,11 +1015,14 @@ class CrossAppPlanActVerifyEngine:
                 self.shortcut_turbo.yield_monitor.begin_agent_run()
 
             speculative_streak = 0
+            speculative_target_proc = ""
 
             def _is_speculative_eligible(cand_step: ChainStepSpec) -> bool:
                 if plan_tainted or self.shortcut_turbo is None:
                     return False
                 if self.shortcut_turbo.yield_monitor.is_yielded:
+                    return False
+                if speculative_target_proc and cand_step.process_name and cand_step.process_name.strip().lower() != speculative_target_proc:
                     return False
                 act_l = (cand_step.action or "").strip().lower().removeprefix("pc_")
                 if act_l not in ("sky_execute_shortcut", "sky_mouse_keyboard_act"):
@@ -1018,13 +1053,38 @@ class CrossAppPlanActVerifyEngine:
                 )
                 return d_c.tier == TIER_A and not d_c.hard_blocked
 
-            def _flush_speculative_streak() -> None:
-                nonlocal speculative_streak
-                if speculative_streak > 1 and self.shortcut_turbo is not None:
+            def _flush_speculative_streak(*, diverged: bool = False) -> None:
+                nonlocal speculative_streak, speculative_target_proc
+                if diverged and speculative_streak > 0:
+                    with self._lock:
+                        self._speculative_batches_aborted += 1
+                elif speculative_streak > 1 and self.shortcut_turbo is not None:
                     self.shortcut_turbo.record_speculative_batch(speculative_streak)
                 speculative_streak = 0
+                speculative_target_proc = ""
 
             for step_idx, step in enumerate(parsed_steps):
+                # Gate -1: Real Locked Desktop / UAC Secure Desktop fail-closed check
+                if self._desktop_probe is not None:
+                    dstate = self._desktop_probe.probe()
+                    if getattr(dstate, "is_blocked", False):
+                        _flush_speculative_streak(diverged=True)
+                        with self._lock:
+                            self._chains_paused_blocked += 1
+                        return ChainExecutionResult(
+                            ok=False,
+                            chain_id=cid,
+                            status="PAUSED_DESKTOP_LOCKED",
+                            step_results=step_results,
+                            completed_steps=completed_count,
+                            total_steps=len(parsed_steps),
+                            plan_tainted=plan_tainted,
+                            model_used=model_used,
+                            self_heal_count=self_heals_this_chain,
+                            error="DESKTOP_LOCKED_OR_UAC",
+                            message="Desktop locked ya UAC secure screen active hai — chain safely pause kar di.",
+                        )
+
                 self._emit_step_progress(
                     chain_id=cid,
                     step_index=step_idx,
@@ -1034,7 +1094,7 @@ class CrossAppPlanActVerifyEngine:
                 )
                 # Gate 0: Race-free Human-Input Auto-Yield check (< 100ms pause)
                 if self.shortcut_turbo is not None and self.shortcut_turbo.yield_monitor.is_yielded:
-                    _flush_speculative_streak()
+                    _flush_speculative_streak(diverged=True)
                     ymsg = self.shortcut_turbo.yield_monitor.yield_message or "Aap control le lijiye — jab ready hon resume kar dijiyega."
                     self._notify_hud(ymsg, "human_yield")
                     return ChainExecutionResult(
@@ -1299,28 +1359,47 @@ class CrossAppPlanActVerifyEngine:
                             step_outcome = StepOutcome(ok=False, error=f"PRIVACY_BLOCKED:{re_fw.blocked_reason}", verified=False)
                             break
 
-                    if attempt > 0 and self._vision_heal_cb is not None and vision_calls_this_step < MAX_VISION_CALLS_PER_STEP:
-                        vision_calls_this_step += 1
-                        step_outcome = await asyncio.to_thread(self._vision_heal_cb, step, cid, api_key, attempt)
-                    elif attempt > 0 and step.action.lower().removeprefix("pc_") == "vision_som_act" and vision_calls_this_step >= MAX_VISION_CALLS_PER_STEP:
-                        break
-                    elif step_executor_override is not None:
-                        step_outcome = await asyncio.to_thread(step_executor_override, step, risk_dec, attempt)
-                    else:
-                        step_outcome = await asyncio.to_thread(
-                            self.default_executor.execute_step,
-                            step,
-                            risk_dec,
-                            chain_id=cid,
-                            api_key=api_key,
-                            attempt=attempt,
+                    try:
+                        if attempt > 0 and self._vision_heal_cb is not None and vision_calls_this_step < MAX_VISION_CALLS_PER_STEP:
+                            vision_calls_this_step += 1
+                            step_outcome = await asyncio.wait_for(
+                                asyncio.to_thread(self._vision_heal_cb, step, cid, api_key, attempt),
+                                timeout=self.step_timeout_sec,
+                            )
+                        elif attempt > 0 and step.action.lower().removeprefix("pc_") == "vision_som_act" and vision_calls_this_step >= MAX_VISION_CALLS_PER_STEP:
+                            break
+                        elif step_executor_override is not None:
+                            step_outcome = await asyncio.wait_for(
+                                asyncio.to_thread(step_executor_override, step, risk_dec, attempt),
+                                timeout=self.step_timeout_sec,
+                            )
+                        else:
+                            step_outcome = await asyncio.wait_for(
+                                asyncio.to_thread(
+                                    self.default_executor.execute_step,
+                                    step,
+                                    risk_dec,
+                                    chain_id=cid,
+                                    api_key=api_key,
+                                    attempt=attempt,
+                                ),
+                                timeout=self.step_timeout_sec,
+                            )
+                    except (asyncio.TimeoutError, TimeoutError):
+                        step_outcome = StepOutcome(
+                            ok=False,
+                            error="STEP_TIMEOUT",
+                            message=f"Step '{step.action}' exceeded {self.step_timeout_sec:.1f}s deadline.",
+                            verified=False,
                         )
+                        break
 
                     if step_outcome.used_vision_som:
                         vision_calls_this_step += 1
 
                     # Sanitize any newly surfaced modal/dialog text & propagate sticky taint!
                     if step_outcome.modal_text:
+                        _flush_speculative_streak(diverged=True)
                         san_modal = self.sanitizer.sanitize(step_outcome.modal_text)
                         if san_modal.injection_detected:
                             plan_tainted = True
@@ -1345,6 +1424,7 @@ class CrossAppPlanActVerifyEngine:
                     }
                 )
                 if not (step_outcome.ok and step_outcome.verified):
+                    _flush_speculative_streak(diverged=True)
                     with self._lock:
                         self._chains_paused_blocked += 1
                     return ChainExecutionResult(

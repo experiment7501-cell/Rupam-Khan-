@@ -71,7 +71,14 @@ NATIVE_SEMANTIC_PATTERNS = (
     "SelectionItemPattern",
     "TogglePattern",
     "ScrollPattern",
+    "ExpandCollapsePattern",
+    "WindowPattern",
 )
+
+UIA_CONNECTION_TIMEOUT_MS = 2000
+UIA_TRANSACTION_TIMEOUT_MS = 5000
+COINIT_MULTITHREADED = 0x0
+COINIT_APARTMENTTHREADED = 0x2
 
 RPC_E_CHANGED_MODE = -2147417850  # 0x80010106 signed
 ERROR_ACCESS_DENIED = 5
@@ -135,33 +142,18 @@ class LazyWindowsDpiBackend:
     """Lazy Win32 DPI-V2 + multi-monitor backend; safe no-op on headless/non-Windows."""
 
     def set_per_monitor_v2_aware(self) -> Tuple[bool, str]:
-        if sys.platform != "win32":
-            return (True, "headless_noop")
-        try:
-            import ctypes
+        from .desktop_guards import ensure_per_monitor_v2_dpi_awareness
 
-            user32 = ctypes.windll.user32
-            # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = (HANDLE)(-4)
-            dpi_ctx = ctypes.c_void_p(-4)
-            ok = bool(user32.SetProcessDpiAwarenessContext(dpi_ctx))
-            if ok:
-                return (True, "per_monitor_v2_set")
-            err = int(ctypes.windll.kernel32.GetLastError())
-            if err == ERROR_ACCESS_DENIED:
-                return (True, "already_dpi_aware_access_denied")
-            return (False, f"win32_error_{err}")
-        except OSError as exc:
-            if getattr(exc, "winerror", None) == ERROR_ACCESS_DENIED:
-                return (True, "already_dpi_aware_access_denied")
-            return (False, str(exc))
-        except Exception as exc:
-            return (False, str(exc))
+        return ensure_per_monitor_v2_dpi_awareness()
 
     def get_monitors(self) -> List[MonitorBounds]:
         if sys.platform != "win32":
             return [MonitorBounds("DISPLAY1", Rect(0, 0, 1920, 1080), dpi_x=96, dpi_y=96, is_primary=True)]
         try:
-            from display_mapper import DefaultDisplayPlatformAdapter
+            try:
+                from display_mapper import DefaultDisplayPlatformAdapter
+            except ImportError:
+                from pc_daemon.display_mapper import DefaultDisplayPlatformAdapter
 
             mons = DefaultDisplayPlatformAdapter().enumerate_monitors()
             return [
@@ -183,7 +175,7 @@ class LazyWindowsDpiBackend:
         try:
             import ctypes
 
-            user32 = ctypes.windll.user32
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
             get_dpi = getattr(user32, "GetDpiForWindow", None)
             if get_dpi is not None:
                 dpi = int(get_dpi(int(hwnd)))
@@ -195,79 +187,192 @@ class LazyWindowsDpiBackend:
 
 
 class LazyWindowIntegrityBackend:
-    """Checks Windows process integrity token lazily so UIPI elevated windows fail fast."""
+    """Checks Windows process elevation & integrity RID lazily (fail-closed on ERROR_ACCESS_DENIED)."""
 
     def get_window_integrity(self, hwnd: int) -> IntegrityStatus:
         if sys.platform != "win32" or not hwnd:
             return IntegrityStatus(hwnd=hwnd, process_id=0, process_name="", integrity_level="medium", is_elevated=False)
-        try:
-            import ctypes
-            from ctypes import wintypes
+        from .desktop_guards import SECURITY_MANDATORY_HIGH_RID, inspect_target_uipi
 
-            user32 = ctypes.windll.user32
-            kernel32 = ctypes.windll.kernel32
-            advapi32 = ctypes.windll.advapi32
-            pid = wintypes.DWORD(0)
-            user32.GetWindowThreadProcessId(int(hwnd), ctypes.byref(pid))
-            if not pid.value:
-                return IntegrityStatus(hwnd=hwnd, process_id=0, process_name="", integrity_level="unknown", is_elevated=False)
+        res = inspect_target_uipi(int(hwnd))
+        if not res.allowed:
+            return IntegrityStatus(
+                hwnd=int(hwnd),
+                process_id=int(res.target_pid),
+                process_name="",
+                integrity_level="high" if (res.target_elevated or res.target_integrity_rid >= SECURITY_MANDATORY_HIGH_RID) else "elevated",
+                is_elevated=True,
+            )
+        return IntegrityStatus(
+            hwnd=int(hwnd),
+            process_id=int(res.target_pid),
+            process_name="",
+            integrity_level="high" if res.target_elevated else "medium",
+            is_elevated=bool(res.target_elevated and not res.daemon_elevated),
+        )
 
-            PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-            h_proc = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
-            if not h_proc:
-                err = int(kernel32.GetLastError())
-                is_elev = err == ERROR_ACCESS_DENIED
-                return IntegrityStatus(
-                    hwnd=hwnd,
-                    process_id=int(pid.value),
-                    process_name="",
-                    integrity_level="high" if is_elev else "unknown",
-                    is_elevated=is_elev,
-                )
+
+_PATTERN_PROBE_MAP: Tuple[Tuple[str, str], ...] = (
+    ("InvokePattern", "GetInvokePattern"),
+    ("ValuePattern", "GetValuePattern"),
+    ("TextPattern", "GetTextPattern"),
+    ("SelectionItemPattern", "GetSelectionItemPattern"),
+    ("TogglePattern", "GetTogglePattern"),
+    ("ScrollPattern", "GetScrollPattern"),
+    ("ExpandCollapsePattern", "GetExpandCollapsePattern"),
+    ("WindowPattern", "GetWindowPattern"),
+)
+
+_IS_PATTERN_PROP_NAMES: Tuple[Tuple[str, str], ...] = (
+    ("InvokePattern", "IsInvokePatternAvailablePropertyId"),
+    ("ValuePattern", "IsValuePatternAvailablePropertyId"),
+    ("TextPattern", "IsTextPatternAvailablePropertyId"),
+    ("SelectionItemPattern", "IsSelectionItemPatternAvailablePropertyId"),
+    ("TogglePattern", "IsTogglePatternAvailablePropertyId"),
+    ("ScrollPattern", "IsScrollPatternAvailablePropertyId"),
+    ("ExpandCollapsePattern", "IsExpandCollapsePatternAvailablePropertyId"),
+    ("WindowPattern", "IsWindowPatternAvailablePropertyId"),
+)
+
+
+def _probe_control_patterns(ctrl: Any) -> Tuple[str, ...]:
+    """
+    Probes REAL supported UIA control patterns (fixing hardcoded `patterns=()`).
+    Checks `Is*PatternAvailable` cached/live flags first, then falls back cleanly to
+    `Get*Pattern()` lookup when available.
+    """
+    found: List[str] = []
+    # 1. Check cached or direct Is*PatternAvailable flags / GetCachedPropertyValue
+    get_cached = getattr(ctrl, "GetCachedPropertyValue", None)
+    for pat_name, getter_name in _PATTERN_PROBE_MAP:
+        is_avail_attr = f"Is{pat_name}Available"
+        avail: Optional[bool] = None
+        if hasattr(ctrl, is_avail_attr):
             try:
-                TOKEN_QUERY = 0x0008
-                TokenElevation = 20
-                h_token = wintypes.HANDLE()
-                is_elev = False
-                if advapi32.OpenProcessToken(h_proc, TOKEN_QUERY, ctypes.byref(h_token)):
-                    try:
-                        elev = wintypes.DWORD(0)
-                        ret_len = wintypes.DWORD(0)
-                        if advapi32.GetTokenInformation(
-                            h_token,
-                            TokenElevation,
-                            ctypes.byref(elev),
-                            ctypes.sizeof(elev),
-                            ctypes.byref(ret_len),
-                        ):
-                            is_elev = bool(elev.value)
-                    finally:
-                        kernel32.CloseHandle(h_token)
-                return IntegrityStatus(
-                    hwnd=hwnd,
-                    process_id=int(pid.value),
-                    process_name="",
-                    integrity_level="high" if is_elev else "medium",
-                    is_elevated=is_elev,
-                )
-            finally:
-                kernel32.CloseHandle(h_proc)
+                avail = bool(getattr(ctrl, is_avail_attr))
+            except Exception:
+                avail = None
+        if avail is True:
+            found.append(pat_name)
+            continue
+        if avail is False:
+            continue
+        # Fallback: direct pattern lookup
+        getter = getattr(ctrl, getter_name, None)
+        if callable(getter):
+            try:
+                if getter() is not None:
+                    found.append(pat_name)
+            except Exception:
+                continue
+    # Include cached metadata if provided via dict attribute (used by deterministic tests / cache wrappers)
+    if not found and callable(get_cached):
+        try:
+            for pat_name, prop_id in _IS_PATTERN_PROP_NAMES:
+                val = get_cached(prop_id)
+                if val is True:
+                    found.append(pat_name)
         except Exception:
-            return IntegrityStatus(hwnd=hwnd, process_id=0, process_name="", integrity_level="unknown", is_elevated=False)
+            pass
+    return tuple(found)
+
+
+def _configure_uia2_timeouts_and_cache(auto_mod: Any) -> Any:
+    """
+    Configures `IUIAutomation2` `ConnectionTimeout = 2000ms` & `TransactionTimeout = 5000ms`
+    (overriding Windows' 20s hang default) and builds a batched `IUIAutomationCacheRequest`.
+    """
+    cache_req = None
+    try:
+        client = getattr(auto_mod, "_AutomationClient", None)
+        inst = client.instance() if client is not None and hasattr(client, "instance") else None
+        uia_obj = getattr(inst, "IUIAutomation", None) if inst is not None else None
+        if uia_obj is None:
+            try:
+                import comtypes.client  # type: ignore
+
+                # CLSID_CUIAutomation8 = {E22AD333-B25F-460C-83D0-0581107395C9}
+                uia_obj = comtypes.client.CreateObject("{E22AD333-B25F-460C-83D0-0581107395C9}")
+            except Exception:
+                uia_obj = None
+        if uia_obj is not None:
+            # IUIAutomation2 timeouts (ms) overriding Windows 20s default
+            if hasattr(uia_obj, "ConnectionTimeout"):
+                uia_obj.ConnectionTimeout = UIA_CONNECTION_TIMEOUT_MS
+            if hasattr(uia_obj, "TransactionTimeout"):
+                uia_obj.TransactionTimeout = UIA_TRANSACTION_TIMEOUT_MS
+            elif hasattr(uia_obj, "QueryInterface"):
+                try:
+                    uia2_iface = getattr(getattr(inst, "UIAutomationCore", None), "IUIAutomation2", None)
+                    if uia2_iface is not None:
+                        uia2 = uia_obj.QueryInterface(uia2_iface)
+                        uia2.ConnectionTimeout = UIA_CONNECTION_TIMEOUT_MS
+                        uia2.TransactionTimeout = UIA_TRANSACTION_TIMEOUT_MS
+                except Exception:
+                    pass
+            # Create batched IUIAutomationCacheRequest with AutomationElementMode_Full (1)
+            # so Cached* reads stay fast while keeping live COM pattern invocation valid!
+            if hasattr(uia_obj, "CreateCacheRequest"):
+                cache_req = uia_obj.CreateCacheRequest()
+                if cache_req is not None and hasattr(cache_req, "AutomationElementMode"):
+                    try:
+                        cache_req.AutomationElementMode = 1  # AutomationElementMode_Full
+                    except Exception:
+                        pass
+                prop_ids = getattr(auto_mod, "PropertyId", None)
+                if cache_req is not None and prop_ids is not None:
+                    for attr in (
+                        "NamePropertyId",
+                        "ControlTypePropertyId",
+                        "AutomationIdPropertyId",
+                        "BoundingRectanglePropertyId",
+                        "IsEnabledPropertyId",
+                        "IsOffscreenPropertyId",
+                        "IsPasswordPropertyId",
+                        "HasKeyboardFocusPropertyId",
+                        "IsInvokePatternAvailablePropertyId",
+                        "IsValuePatternAvailablePropertyId",
+                        "IsTextPatternAvailablePropertyId",
+                        "IsSelectionItemPatternAvailablePropertyId",
+                        "IsTogglePatternAvailablePropertyId",
+                        "IsScrollPatternAvailablePropertyId",
+                        "IsExpandCollapsePatternAvailablePropertyId",
+                        "IsWindowPatternAvailablePropertyId",
+                    ):
+                        pid = getattr(prop_ids, attr, None)
+                        if pid is not None:
+                            try:
+                                cache_req.AddProperty(pid)
+                            except Exception:
+                                pass
+    except Exception as exc:
+        LOGGER.debug("IUIAutomation2 timeout/cache setup degraded: %s", exc)
+    return cache_req
 
 
 class LazyWindowsUiaBackend:
     """
-    Real Windows UIA backend imported strictly inside the `UiaWorkerThread` COM apartment.
-    Falls back cleanly on non-Windows/headless CI environments.
+    Real Windows UIA backend imported strictly inside the `UiaWorkerThread` COM MTA apartment.
+    Guarantees:
+    - Real native UIA pattern discovery (never hardcoded `patterns=()`).
+    - Unified deterministic BFS traversal + per-HWND runtime element identity map
+      so `node_id` emitted by `walk_tree` ALWAYS resolves to the exact same element.
+    - Scoped strictly to target window HWND (never walks unrelated desktop windows).
+    - `IUIAutomation2` bounded `ConnectionTimeout` (2s) / `TransactionTimeout` (5s) + `CacheRequest`.
     """
+
+    def __init__(self) -> None:
+        self._node_map_lock = threading.Lock()
+        self._element_map_by_hwnd: Dict[int, Dict[int, Any]] = {}
+        self._last_cache_request: Any = None
 
     def get_foreground_hwnd(self) -> int:
         if sys.platform != "win32":
             return 0
         import ctypes
 
-        return int(ctypes.windll.user32.GetForegroundWindow() or 0)
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        return int(user32.GetForegroundWindow() or 0)
 
     def get_window_metadata(self, hwnd: int) -> Tuple[str, str, Rect]:
         if sys.platform != "win32" or not hwnd:
@@ -275,7 +380,7 @@ class LazyWindowsUiaBackend:
         import ctypes
         from ctypes import wintypes
 
-        user32 = ctypes.windll.user32
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
         length = user32.GetWindowTextLengthW(int(hwnd))
         buf = ctypes.create_unicode_buffer(length + 1)
         user32.GetWindowTextW(int(hwnd), buf, length + 1)
@@ -295,48 +400,139 @@ class LazyWindowsUiaBackend:
                 proc_name = ""
         return (title, proc_name, Rect.from_ltrb(rect.left, rect.top, rect.right, rect.bottom))
 
-    def walk_tree(self, hwnd: int, max_depth: int = 10) -> UiaNode:
-        if sys.platform != "win32":
-            return UiaNode(node_id=1, control_type="Window", name="HeadlessDesktop", rect=Rect(0, 0, 1920, 1080))
-        import uiautomation as auto  # type: ignore
+    def _build_node_tree_bfs(
+        self,
+        root_ctrl: Any,
+        max_depth: int,
+    ) -> Tuple[UiaNode, Dict[int, Any]]:
+        """
+        Single canonical BFS traversal building BOTH the immutable `UiaNode` tree and
+        the exact `{node_id: live_control}` identity map in one pass.
+        """
+        next_id = 1
+        element_map: Dict[int, Any] = {}
+        # Queue stores `(ctrl, depth, node_id)`
+        raw_nodes: Dict[int, Dict[str, Any]] = {}
+        children_by_id: Dict[int, List[int]] = {}
+        bfs: deque[Tuple[Any, int, int]] = deque()
 
-        root_ctrl = auto.ControlFromHandle(int(hwnd)) if hwnd else auto.GetForegroundControl()
-        if root_ctrl is None:
-            return UiaNode(node_id=1, control_type="Window", name="", rect=Rect(0, 0, 0, 0))
+        root_id = next_id
+        next_id += 1
+        bfs.append((root_ctrl, 0, root_id))
 
-        next_id = [1]
+        while bfs:
+            ctrl, depth, nid = bfs.popleft()
+            element_map[nid] = ctrl
 
-        def _convert(ctrl: Any, depth: int) -> UiaNode:
-            nid = next_id[0]
-            next_id[0] += 1
             rect_obj = getattr(ctrl, "BoundingRectangle", None)
             if rect_obj is not None:
                 rect = Rect.from_ltrb(rect_obj.left, rect_obj.top, rect_obj.right, rect_obj.bottom)
             else:
                 rect = Rect(0, 0, 0, 0)
-            children_nodes: List[UiaNode] = []
+
+            is_pwd = bool(getattr(ctrl, "IsPassword", False))
+            val_preview = ""
+            if is_pwd:
+                val_preview = "[REDACTED_PASSWORD]"
+            else:
+                try:
+                    raw_val = getattr(ctrl, "Value", None)
+                    if raw_val is not None:
+                        val_preview = str(raw_val)[:120]
+                except Exception:
+                    val_preview = ""
+
+            raw_nodes[nid] = {
+                "node_id": nid,
+                "control_type": str(getattr(ctrl, "ControlTypeName", "Custom") or "Custom").removesuffix("Control"),
+                "name": str(getattr(ctrl, "Name", "") or ""),
+                "rect": rect,
+                "automation_id": str(getattr(ctrl, "AutomationId", "") or ""),
+                "enabled": bool(getattr(ctrl, "IsEnabled", True)),
+                "visible": not bool(getattr(ctrl, "IsOffscreen", False)),
+                "is_password": is_pwd,
+                "is_focused": bool(getattr(ctrl, "HasKeyboardFocus", False)),
+                "patterns": _probe_control_patterns(ctrl),
+                "value_preview": val_preview,
+                "depth": depth,
+            }
+            children_by_id[nid] = []
             if depth < max_depth:
                 try:
                     for ch in ctrl.GetChildren() or ():
-                        children_nodes.append(_convert(ch, depth + 1))
+                        cid = next_id
+                        next_id += 1
+                        children_by_id[nid].append(cid)
+                        bfs.append((ch, depth + 1, cid))
                 except Exception:
                     pass
+
+        def _assemble(nid: int) -> UiaNode:
+            info = raw_nodes[nid]
+            kids = tuple(_assemble(cid) for cid in children_by_id[nid])
             return UiaNode(
-                node_id=nid,
-                control_type=str(getattr(ctrl, "ControlTypeName", "Custom") or "Custom").removesuffix("Control"),
-                name=str(getattr(ctrl, "Name", "") or ""),
-                rect=rect,
-                automation_id=str(getattr(ctrl, "AutomationId", "") or ""),
-                enabled=bool(getattr(ctrl, "IsEnabled", True)),
-                visible=not bool(getattr(ctrl, "IsOffscreen", False)),
-                is_password=bool(getattr(ctrl, "IsPassword", False)),
-                is_focused=bool(getattr(ctrl, "HasKeyboardFocus", False)),
-                patterns=(),
-                depth=depth,
-                children=tuple(children_nodes),
+                node_id=info["node_id"],
+                control_type=info["control_type"],
+                name=info["name"],
+                rect=info["rect"],
+                automation_id=info["automation_id"],
+                enabled=info["enabled"],
+                visible=info["visible"],
+                is_password=info["is_password"],
+                is_focused=info["is_focused"],
+                patterns=info["patterns"],
+                value_preview=info["value_preview"],
+                depth=info["depth"],
+                children=kids,
             )
 
-        return _convert(root_ctrl, 0)
+        return _assemble(root_id), element_map
+
+    def walk_tree(self, hwnd: int, max_depth: int = 10) -> UiaNode:
+        if sys.platform != "win32":
+            return UiaNode(node_id=1, control_type="Window", name="HeadlessDesktop", rect=Rect(0, 0, 1920, 1080))
+        import uiautomation as auto  # type: ignore
+
+        self._last_cache_request = _configure_uia2_timeouts_and_cache(auto)
+        eff_hwnd = int(hwnd) if hwnd else self.get_foreground_hwnd()
+        root_ctrl = auto.ControlFromHandle(eff_hwnd) if eff_hwnd else auto.GetForegroundControl()
+        if root_ctrl is None:
+            return UiaNode(node_id=1, control_type="Window", name="", rect=Rect(0, 0, 0, 0))
+
+        tree, element_map = self._build_node_tree_bfs(root_ctrl, max_depth=max(1, int(max_depth)))
+        with self._node_map_lock:
+            self._element_map_by_hwnd[int(hwnd or eff_hwnd)] = element_map
+            # Bound cache to last 8 windows so COM refs never pile up
+            while len(self._element_map_by_hwnd) > 8:
+                oldest = next(iter(self._element_map_by_hwnd))
+                self._element_map_by_hwnd.pop(oldest, None)
+        return tree
+
+    def _resolve_target_control(self, hwnd: int, node_id: int, auto_mod: Any) -> Any:
+        # 1. Exact identity map populated during last BFS walk_tree for this HWND
+        with self._node_map_lock:
+            hwnd_map = self._element_map_by_hwnd.get(int(hwnd))
+            if hwnd_map and int(node_id) in hwnd_map:
+                return hwnd_map[int(node_id)]
+
+        # 2. Same canonical BFS traversal order (NEVER mismatched DFS!)
+        root_ctrl = auto_mod.ControlFromHandle(int(hwnd)) if hwnd else auto_mod.GetForegroundControl()
+        if root_ctrl is None:
+            return None
+        bfs: deque[Tuple[Any, int]] = deque([(root_ctrl, 0)])
+        counter = 0
+        while bfs:
+            ctrl, depth = bfs.popleft()
+            counter += 1
+            if counter == int(node_id):
+                return ctrl
+            if depth < DEFAULT_MAX_DEPTH:
+                try:
+                    for ch in ctrl.GetChildren() or ():
+                        bfs.append((ch, depth + 1))
+                except Exception:
+                    pass
+        return None
 
     def invoke_semantic_pattern(
         self,
@@ -357,33 +553,8 @@ class LazyWindowsUiaBackend:
         try:
             import uiautomation as auto  # type: ignore
 
-            root_ctrl = auto.ControlFromHandle(int(hwnd)) if hwnd else auto.GetForegroundControl()
-            if root_ctrl is None:
-                return SemanticActionResult(
-                    ok=False,
-                    pattern_used=pattern,
-                    fallback_needed=True,
-                    error="UIA_ROOT_NOT_FOUND",
-                    message="Target window accessibility root unavailable.",
-                )
-
-            target_ctrl: Any = None
-            counter = [0]
-            stack: List[Tuple[Any, int]] = [(root_ctrl, 0)]
-            while stack:
-                ctrl, depth = stack.pop()
-                counter[0] += 1
-                if counter[0] == int(node_id):
-                    target_ctrl = ctrl
-                    break
-                if depth < DEFAULT_MAX_DEPTH:
-                    try:
-                        children = list(ctrl.GetChildren() or ())
-                        for ch in reversed(children):
-                            stack.append((ch, depth + 1))
-                    except Exception:
-                        pass
-
+            _configure_uia2_timeouts_and_cache(auto)
+            target_ctrl = self._resolve_target_control(int(hwnd), int(node_id), auto)
             if target_ctrl is None:
                 return SemanticActionResult(
                     ok=False,
@@ -412,13 +583,21 @@ class LazyWindowsUiaBackend:
                     ok=True,
                     pattern_used=pat,
                     message=f"Read value from node {node_id}.",
-                    data={"value": str(vp.Value or "")},
+                    data={"value": "[REDACTED_PASSWORD]" if bool(getattr(target_ctrl, "IsPassword", False)) else str(vp.Value or "")},
                 )
 
             if pat == "TextPattern":
                 tp = target_ctrl.GetTextPattern()
                 if tp is None:
                     return SemanticActionResult(ok=False, pattern_used=pat, fallback_needed=True, error="PATTERN_UNAVAILABLE")
+                if bool(getattr(target_ctrl, "IsPassword", False)):
+                    return SemanticActionResult(
+                        ok=False,
+                        pattern_used=pat,
+                        privacy_blocked=True,
+                        error="SECRET_CONTROL_BLOCKED",
+                        message="Refused reading text from password field.",
+                    )
                 sel_text = ""
                 try:
                     sel = tp.GetSelection()
@@ -456,6 +635,27 @@ class LazyWindowsUiaBackend:
                 scp.Scroll(0, direction)
                 return SemanticActionResult(ok=True, pattern_used=pat, message=f"Scrolled node {node_id}.")
 
+            if pat == "ExpandCollapsePattern":
+                ecp = target_ctrl.GetExpandCollapsePattern()
+                if ecp is None:
+                    return SemanticActionResult(ok=False, pattern_used=pat, fallback_needed=True, error="PATTERN_UNAVAILABLE")
+                state = getattr(ecp, "ExpandCollapseState", 0)
+                if state == 0:  # Collapsed
+                    ecp.Expand()
+                else:
+                    ecp.Collapse()
+                return SemanticActionResult(ok=True, pattern_used=pat, message=f"Toggled expand/collapse on node {node_id}.")
+
+            if pat == "WindowPattern":
+                wp = target_ctrl.GetWindowPattern()
+                if wp is None:
+                    return SemanticActionResult(ok=False, pattern_used=pat, fallback_needed=True, error="PATTERN_UNAVAILABLE")
+                if str(value or "").lower() == "close":
+                    wp.Close()
+                    return SemanticActionResult(ok=True, pattern_used=pat, message=f"Closed window node {node_id}.")
+                wp.SetWindowVisualState(1)  # Maximized/Normal helper
+                return SemanticActionResult(ok=True, pattern_used=pat, message=f"Updated window state on node {node_id}.")
+
             return SemanticActionResult(
                 ok=False,
                 pattern_used=pat,
@@ -474,15 +674,14 @@ class LazyWindowsUiaBackend:
 
 
 def _init_com_apartment() -> Tuple[bool, int]:
-    """Initializes STA COM cleanly; handles `RPC_E_CHANGED_MODE` without crashing or leaking."""
+    """Initializes COM MTA (`COINIT_MULTITHREADED`) cleanly; handles `RPC_E_CHANGED_MODE` safely."""
     if sys.platform != "win32":
         return (False, 0)
     try:
         import ctypes
 
-        ole32 = ctypes.windll.ole32
-        COINIT_APARTMENTTHREADED = 0x2
-        hr = int(ole32.CoInitializeEx(None, COINIT_APARTMENTTHREADED))
+        ole32 = ctypes.WinDLL("ole32", use_last_error=True)
+        hr = int(ole32.CoInitializeEx(None, COINIT_MULTITHREADED))
         # S_OK (0) or S_FALSE (1): this thread owns an init refcount and MUST call CoUninitialize()
         if hr in (0, 1):
             return (True, hr)
@@ -681,6 +880,8 @@ class WindowsUiaEngine:
         max_depth: int = DEFAULT_MAX_DEPTH,
         max_nodes: int = DEFAULT_MAX_PRUNED_NODES,
         worker: Optional[UiaWorkerThread] = None,
+        desktop_probe: Any = None,
+        hung_window_check_fn: Optional[Callable[[int], bool]] = None,
     ) -> None:
         self.uia_backend: UiaBackend = uia_backend or LazyWindowsUiaBackend()
         self.integrity_backend: WindowIntegrityBackend = integrity_backend or LazyWindowIntegrityBackend()
@@ -690,7 +891,14 @@ class WindowsUiaEngine:
         self.max_depth = max(1, int(max_depth))
         self.max_nodes = max(1, int(max_nodes))
         self.worker = worker or UiaWorkerThread()
+        self._desktop_probe = desktop_probe
+        self._hung_window_check_fn = hung_window_check_fn
         self._dpi_initialized = False
+
+    @property
+    def backend(self) -> UiaBackend:
+        """Public alias matching cross_app_chainer callers (fixes UIA_BACKEND_UNAVAILABLE)."""
+        return self.uia_backend
 
     def start(self) -> None:
         if not self._dpi_initialized:
@@ -721,9 +929,10 @@ class WindowsUiaEngine:
         fallback_scale: float = 1.0,
     ) -> Tuple[Tuple[UiaNode, ...], int]:
         """
-        Walks BFS/DFS up to `max_depth`, clips to visible `viewport`, keeps enabled visible
+        Walks BFS up to `max_depth`, clips to visible `viewport`, keeps enabled visible
         interactive controls (`INTERACTIVE_CONTROL_TYPES`) + focused text container, applies
-        4-layer `PcPrivacyFirewall`, and caps output at `<= 180` compact nodes.
+        4-layer `PcPrivacyFirewall`, preserves canonical `node_id` from `walk_tree` so
+        subsequent pattern execution hits the exact live control, and caps output at `<= 180`.
         """
         kept: List[UiaNode] = []
         total_raw = 0
@@ -758,9 +967,10 @@ class WindowsUiaEngine:
             if len(kept) >= self.max_nodes:
                 continue
 
+            canonical_id = int(node.node_id) if int(node.node_id) > 0 else total_raw
             masked_node, _ = self.firewall.mask_uia_node(
                 UiaNode(
-                    node_id=len(kept) + 1,
+                    node_id=canonical_id,
                     control_type=node.control_type,
                     name=node.name,
                     rect=clipped,
@@ -770,7 +980,7 @@ class WindowsUiaEngine:
                     is_password=node.is_password,
                     is_focused=node.is_focused,
                     patterns=node.patterns,
-                    value_preview=node.value_preview,
+                    value_preview="[REDACTED_PASSWORD]" if node.is_password else node.value_preview,
                     depth=depth,
                     children=(),
                 )
@@ -778,6 +988,27 @@ class WindowsUiaEngine:
             kept.append(masked_node)
 
         return tuple(kept), total_raw
+
+    def _is_hung_window(self, hwnd: int) -> bool:
+        if self._hung_window_check_fn is not None:
+            return bool(self._hung_window_check_fn(hwnd))
+        from .desktop_guards import is_window_hung
+
+        return is_window_hung(hwnd)
+
+    def _check_desktop_security(self) -> Optional[str]:
+        probe = self._desktop_probe
+        if probe is not None:
+            state = probe.probe()
+            if getattr(state, "is_blocked", False):
+                return str(getattr(state, "error_code", "") or "DESKTOP_LOCKED_OR_UAC")
+        elif sys.platform == "win32":
+            from .desktop_guards import DesktopSecurityStateProbe
+
+            state = DesktopSecurityStateProbe().probe()
+            if state.is_blocked:
+                return state.error_code or "DESKTOP_LOCKED_OR_UAC"
+        return None
 
     def inspect_window(
         self,
@@ -788,8 +1019,31 @@ class WindowsUiaEngine:
         t0 = time.monotonic()
         self.start()
 
+        desk_err = self._check_desktop_security()
+        if desk_err:
+            return UiaSnapshot(
+                ok=False,
+                hwnd=int(target_hwnd or 0),
+                window_title="",
+                process_name="",
+                viewport=Rect(0, 0, 0, 0),
+                privacy_blocked=True,
+                error=desk_err,
+                elapsed_ms=(time.monotonic() - t0) * 1000.0,
+            )
+
         def _work() -> UiaSnapshot:
             hwnd = int(target_hwnd) if target_hwnd is not None else int(self.uia_backend.get_foreground_hwnd())
+            if hwnd and self._is_hung_window(hwnd):
+                return UiaSnapshot(
+                    ok=False,
+                    hwnd=hwnd,
+                    window_title="",
+                    process_name="",
+                    viewport=Rect(0, 0, 0, 0),
+                    error="WINDOW_HUNG",
+                    elapsed_ms=(time.monotonic() - t0) * 1000.0,
+                )
             title, proc_name, raw_bounds = self.uia_backend.get_window_metadata(hwnd)
 
             # UIPI elevated check first — never hang on higher-privilege HWND
@@ -865,9 +1119,19 @@ class WindowsUiaEngine:
     ) -> SemanticActionResult:
         """
         Executes native UIA semantic patterns (`Invoke`, `Value`, `Text`, `SelectionItem`,
-        `Toggle`, `Scroll`) first inside `UiaWorkerThread`, gating UIPI and secrets.
+        `Toggle`, `Scroll`, `ExpandCollapse`, `Window`) inside the COM MTA `UiaWorkerThread`,
+        gating locked desktop, hung windows, UIPI, and secrets.
         """
         self.start()
+
+        desk_err = self._check_desktop_security()
+        if desk_err:
+            return SemanticActionResult(
+                ok=False,
+                privacy_blocked=True,
+                error=desk_err,
+                message="Desktop is locked or on UAC secure desktop; pausing UIA action.",
+            )
 
         # Refuse secret / password nodes before touching COM thread
         if self.firewall.is_sensitive_uia_control(node):
@@ -880,19 +1144,28 @@ class WindowsUiaEngine:
             )
 
         def _work() -> SemanticActionResult:
+            if target_hwnd and self._is_hung_window(int(target_hwnd)):
+                return SemanticActionResult(
+                    ok=False,
+                    fallback_needed=False,
+                    error="WINDOW_HUNG",
+                    message="Target window is not responding (IsHungAppWindow).",
+                )
             integrity = self.integrity_backend.get_window_integrity(int(target_hwnd))
             if integrity.is_elevated:
                 raise ElevatedWindowError(hwnd=int(target_hwnd))
 
             action_lower = (desired_action or "invoke").strip().lower()
             preferred_order = {
-                "invoke": ("InvokePattern", "SelectionItemPattern", "TogglePattern"),
-                "click": ("InvokePattern", "SelectionItemPattern", "TogglePattern"),
+                "invoke": ("InvokePattern", "SelectionItemPattern", "TogglePattern", "ExpandCollapsePattern"),
+                "click": ("InvokePattern", "SelectionItemPattern", "TogglePattern", "ExpandCollapsePattern"),
                 "set_value": ("ValuePattern", "TextPattern"),
                 "read_text": ("TextPattern", "ValuePattern"),
                 "select": ("SelectionItemPattern", "InvokePattern"),
-                "toggle": ("TogglePattern", "InvokePattern"),
+                "toggle": ("TogglePattern", "ExpandCollapsePattern", "InvokePattern"),
+                "expand": ("ExpandCollapsePattern",),
                 "scroll": ("ScrollPattern",),
+                "window": ("WindowPattern",),
             }.get(action_lower, NATIVE_SEMANTIC_PATTERNS)
 
             chosen = next((p for p in preferred_order if p in node.patterns), "")

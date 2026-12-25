@@ -88,6 +88,7 @@ class BrowserTurboEngine:
         step_delay_sec: float = BATCH_STEP_DELAY_SEC,
         abort_check_fn: Optional[Callable[[], bool]] = None,
         focus_guard_fn: Optional[Callable[[], bool]] = None,
+        cdp_engine: Any = None,
     ) -> None:
         self._hotkey_fn = hotkey_fn
         self._type_text_fn = type_text_fn
@@ -96,10 +97,16 @@ class BrowserTurboEngine:
         self._step_delay_sec = max(0.0, float(step_delay_sec))
         self._abort_check_fn = abort_check_fn
         self._focus_guard_fn = focus_guard_fn
+        self.cdp_engine = cdp_engine
 
     def _pause(self) -> None:
         if self._step_delay_sec > 0:
-            time.sleep(self._step_delay_sec)
+            import threading
+
+            ev = threading.Event()
+            if self._abort_check_fn is not None and bool(self._abort_check_fn()):
+                return
+            ev.wait(self._step_delay_sec)
 
     def _check_step_guards(self, step_label: str) -> Optional[BrowserTurboResult]:
         if self._abort_check_fn is not None:
@@ -131,12 +138,69 @@ class BrowserTurboEngine:
                 )
         return None
 
+    def _run_cdp_coro(self, coro: Any) -> Any:
+        import asyncio
+
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return asyncio.run(coro)
+        import concurrent.futures
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            return pool.submit(asyncio.run, coro).result(timeout=20.0)
+
+    def _try_cdp_navigate(self, safe_url: str, *, new_tab: bool) -> Optional[BrowserTurboResult]:
+        cdp = self.cdp_engine
+        if cdp is None:
+            return None
+        try:
+            res = self._run_cdp_coro(cdp.open_tab(safe_url) if new_tab else cdp.navigate(safe_url))
+            if getattr(res, "ok", False):
+                return BrowserTurboResult(
+                    ok=True,
+                    message=f"Navigated via CDP to {safe_url}.",
+                    tier_used="TIER_1_CDP",
+                    data=dict(getattr(res, "data", {}) or {"url": safe_url}),
+                )
+        except Exception:
+            return None
+        return None
+
+    def _try_cdp_click_by_label(self, label: str) -> Optional[BrowserTurboResult]:
+        cdp = self.cdp_engine
+        if cdp is None:
+            return None
+        try:
+            tree = self._run_cdp_coro(cdp.get_pruned_dom_tree())
+            if not getattr(tree, "ok", False):
+                return None
+            needle = label.lower()
+            for node in (getattr(tree, "data", {}) or {}).get("nodes") or []:
+                nm = str(node.get("name") or "").strip().lower()
+                bid = node.get("backendNodeId") or node.get("nodeId")
+                if bid and needle in nm:
+                    clicked = self._run_cdp_coro(cdp.click_element(int(bid)))
+                    if getattr(clicked, "ok", False):
+                        return BrowserTurboResult(
+                            ok=True,
+                            message=f"Clicked '{label}' via CDP DOM.",
+                            tier_used="TIER_1_CDP",
+                            data=dict(getattr(clicked, "data", {}) or {}),
+                        )
+        except Exception:
+            return None
+        return None
+
     def execute_batched_navigate(self, url_or_query: str, *, new_tab: bool = True, search_engine: str = "google") -> BrowserTurboResult:
-        """Tier 1/2: Open a tab + focus address bar + enter validated URL in ONE local batch."""
+        """Tier 1/2: Direct CDP/URL or batched shortcut navigation in ONE local call."""
         safe_url = build_safe_url(url_or_query, search_engine=search_engine)
         guard = self._check_step_guards("navigate")
         if guard is not None:
             return guard
+        cdp_res = self._try_cdp_navigate(safe_url, new_tab=new_tab)
+        if cdp_res is not None:
+            return cdp_res
         if new_tab and self._open_url_fn is not None:
             self._open_url_fn(safe_url)
             return BrowserTurboResult(
@@ -235,7 +299,7 @@ class BrowserTurboEngine:
         confirmed: bool = False,
         retries_used: int = 0,
     ) -> BrowserTurboResult:
-        """Tier 3 UIA click with destructive-action confirmation & strict 2-retry anti-stuck stop."""
+        """Tier 1 CDP / Tier 3 UIA click with destructive-action confirmation & strict 2-retry anti-stuck stop."""
         clean = str(label or "").strip()
         if not clean:
             return BrowserTurboResult(ok=False, message="Element label is required.", tier_used="TIER_3_UIA", error="MISSING_LABEL")
@@ -255,6 +319,9 @@ class BrowserTurboEngine:
                 retry_count=retries_used,
                 error="MAX_RETRIES_EXCEEDED",
             )
+        cdp_click = self._try_cdp_click_by_label(clean)
+        if cdp_click is not None:
+            return cdp_click
         if self._uia_engine is None:
             return BrowserTurboResult(
                 ok=False,

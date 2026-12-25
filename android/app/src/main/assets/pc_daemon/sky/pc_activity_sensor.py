@@ -93,30 +93,13 @@ class LazyWin32ActivityBackend:
     def is_desktop_unlocked(self) -> bool:
         if sys.platform != "win32":
             return True
-        hdesk = None
-        user32 = None
         try:
-            import ctypes
+            from .desktop_guards import DesktopSecurityStateProbe
 
-            user32 = ctypes.windll.user32
-            # DESKTOP_SWITCHDESKTOP = 0x0100
-            hdesk = user32.OpenInputDesktop(0, False, 0x0100)
-            if not hdesk:
-                return False
-            buf = ctypes.create_unicode_buffer(64)
-            needed = ctypes.c_ulong(0)
-            ok = user32.GetUserObjectInformationW(hdesk, 2, buf, ctypes.sizeof(buf), ctypes.byref(needed))
-            if not ok:
-                return False
-            return buf.value.strip().lower() == "default"
+            state = DesktopSecurityStateProbe().probe()
+            return not state.is_blocked
         except Exception:
             return False
-        finally:
-            if hdesk and user32 is not None:
-                try:
-                    user32.CloseDesktop(hdesk)
-                except Exception:
-                    pass
 
     def get_active_window_info(self) -> Tuple[str, str]:
         if sys.platform != "win32":
