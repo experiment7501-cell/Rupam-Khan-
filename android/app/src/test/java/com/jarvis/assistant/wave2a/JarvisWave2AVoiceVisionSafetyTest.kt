@@ -44,6 +44,7 @@ class JarvisWave2AVoiceVisionSafetyTest {
     @After
     fun tearDown() {
         VisionFrameArbitrator.resetForTesting()
+        Mockito.validateMockitoUsage()
     }
 
     private fun newLiveClient(clockMs: () -> Long = { 100_000L }): GeminiLiveClient {
@@ -232,20 +233,13 @@ class JarvisWave2AVoiceVisionSafetyTest {
         assertTrue(noFlashMsg.contains("No rear flashlight", ignoreCase = true))
 
         // 2. CAMERA_IN_USE -> clean truthful failure, no crash
-        val busyCm = Mockito.mock(CameraManager::class.java)
-        val busyChars = Mockito.mock(CameraCharacteristics::class.java)
-        Mockito.`when`(busyCm.cameraIdList).thenReturn(arrayOf("0"))
-        Mockito.`when`(busyCm.getCameraCharacteristics("0")).thenReturn(busyChars)
-        Mockito.`when`(busyChars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE)).thenReturn(true)
-        Mockito.`when`(busyChars.get(CameraCharacteristics.LENS_FACING)).thenReturn(CameraCharacteristics.LENS_FACING_BACK)
-        Mockito.doThrow(CameraAccessException(CameraAccessException.CAMERA_IN_USE, "internal-stack-secret"))
-            .`when`(busyCm).setTorchMode("0", true)
-
-        val busyCtx = Mockito.mock(Context::class.java)
-        Mockito.`when`(busyCtx.applicationContext).thenReturn(busyCtx)
-        Mockito.`when`(busyCtx.getSystemService(Context.CAMERA_SERVICE)).thenReturn(busyCm)
-
-        val busyTorch = newIsolatedTorchController(busyCtx)
+        // Each scenario creates fresh mocks and finishes all stubbing BEFORE constructing
+        // HardwareTorchController, because its init launches a Dispatchers.IO coroutine that
+        // invokes CameraManager concurrently (re-stubbing a live mock races with Mockito's
+        // answersForStubbing queue and leaves UnfinishedStubbingException on the test thread).
+        val busyTorch = newBackFlashTorchController(
+            CameraAccessException(CameraAccessException.CAMERA_IN_USE, "internal-stack-secret")
+        )
         assertTrue(busyTorch.hasFlashHardware())
         val (busyOk, busyMsg) = busyTorch.setTorch(true)
         assertFalse(busyOk)
@@ -254,20 +248,34 @@ class JarvisWave2AVoiceVisionSafetyTest {
         assertTrue(busyMsg.contains("in use", ignoreCase = true))
 
         // 3. IllegalArgumentException -> clean truthful failure, no crash
-        Mockito.doThrow(IllegalArgumentException("bad cameraId secret"))
-            .`when`(busyCm).setTorchMode("0", true)
-        val (badIdOk, badIdMsg) = busyTorch.setTorch(true)
+        val badIdTorch = newBackFlashTorchController(IllegalArgumentException("bad cameraId secret"))
+        val (badIdOk, badIdMsg) = badIdTorch.setTorch(true)
         assertFalse(badIdOk)
         assertFalse(badIdMsg.contains("bad cameraId secret"))
         assertTrue(badIdMsg.contains("does not support", ignoreCase = true))
 
         // 4. SecurityException -> clean truthful failure, no crash
-        Mockito.doThrow(SecurityException("perm secret"))
-            .`when`(busyCm).setTorchMode("0", true)
-        val (secOk, secMsg) = busyTorch.setTorch(true)
+        val secTorch = newBackFlashTorchController(SecurityException("perm secret"))
+        val (secOk, secMsg) = secTorch.setTorch(true)
         assertFalse(secOk)
         assertFalse(secMsg.contains("perm secret"))
         assertTrue(secMsg.contains("permission", ignoreCase = true))
+    }
+
+    private fun newBackFlashTorchController(setTorchError: Throwable): HardwareTorchController {
+        val cm = Mockito.mock(CameraManager::class.java)
+        val chars = Mockito.mock(CameraCharacteristics::class.java)
+        Mockito.`when`(cm.cameraIdList).thenReturn(arrayOf("0"))
+        Mockito.`when`(cm.getCameraCharacteristics("0")).thenReturn(chars)
+        Mockito.`when`(chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE)).thenReturn(true)
+        Mockito.`when`(chars.get(CameraCharacteristics.LENS_FACING)).thenReturn(CameraCharacteristics.LENS_FACING_BACK)
+        Mockito.doThrow(setTorchError).`when`(cm).setTorchMode("0", true)
+
+        val mockCtx = Mockito.mock(Context::class.java)
+        Mockito.`when`(mockCtx.applicationContext).thenReturn(mockCtx)
+        Mockito.`when`(mockCtx.getSystemService(Context.CAMERA_SERVICE)).thenReturn(cm)
+
+        return newIsolatedTorchController(mockCtx)
     }
 
     private fun newIsolatedTorchController(mockCtx: Context): HardwareTorchController {
