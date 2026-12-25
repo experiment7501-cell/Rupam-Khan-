@@ -27,7 +27,10 @@ DOMAIN = "COMMUNICATION_MAIL"
 def handle_comm_open_mail_client(ctx: ExecutionContext, args: Dict[str, Any]) -> ExecutionResult:
     target = str(args.get("client") or "outlook").strip().lower()
     if target == "gmail":
-        ctx.open_url_os("https://mail.google.com")
+        try:
+            ctx.open_url_os("https://mail.google.com")
+        except Exception as exc:
+            return ExecutionResult(ok=False, message=f"Failed to open Gmail: {exc}", error="OPEN_URL_FAILED")
         return ExecutionResult(ok=True, message="Opened Gmail in browser.", data={"client": "gmail"})
     return handle_app_launch_by_name(ctx, {"app": "outlook"})
 
@@ -166,7 +169,10 @@ def handle_comm_send_chat_message(ctx: ExecutionContext, args: Dict[str, Any]) -
 
 def handle_comm_open_calendar(ctx: ExecutionContext, args: Dict[str, Any]) -> ExecutionResult:
     url = str(args.get("url") or "https://calendar.google.com")
-    ctx.open_url_os(url)
+    try:
+        ctx.open_url_os(url)
+    except Exception as exc:
+        return ExecutionResult(ok=False, message=f"Failed to open calendar: {exc}", error="OPEN_URL_FAILED")
     return ExecutionResult(ok=True, message="Opened desktop calendar.", data={"url": url})
 
 
@@ -193,7 +199,10 @@ def handle_comm_join_video_call(ctx: ExecutionContext, args: Dict[str, Any]) -> 
     url = str(args.get("url") or args.get("link") or "").strip()
     if not url.startswith(("https://", "http://")):
         return ExecutionResult(ok=False, message="Valid http(s) meeting URL is required.", error="INVALID_MEETING_URL")
-    ctx.open_url_os(url)
+    try:
+        ctx.open_url_os(url)
+    except Exception as exc:
+        return ExecutionResult(ok=False, message=f"Failed to open meeting link: {exc}", error="OPEN_URL_FAILED")
     return ExecutionResult(ok=True, message=f"Opened Tier-B confirmed meeting link: {url}", data={"url": url})
 
 

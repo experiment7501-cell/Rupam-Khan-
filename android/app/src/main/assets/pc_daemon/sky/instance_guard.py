@@ -58,9 +58,10 @@ class InstanceGuard:
             return True
         except Exception:
             try:
-                os.kill(pid, 0)
-                return True
-            except OSError:
+                from .desktop_guards import is_process_alive_safe
+
+                return is_process_alive_safe(pid, expected_create_time=create_time if create_time > 0.0 else None)
+            except Exception:
                 return False
 
     def read_metadata(self) -> Dict[str, Any]:

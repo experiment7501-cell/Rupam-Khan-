@@ -270,6 +270,83 @@ from .sky_orchestrator import (
     open_wal_sqlite,
     sqlite_immediate_tx,
 )
+from .desktop_guards import (
+    CREATE_NO_WINDOW,
+    DesktopSecurityState,
+    DesktopSecurityStateProbe,
+    INPUT,
+    MOUSEEVENTF_VIRTUALDESK,
+    UipiCheckResult,
+    ensure_per_monitor_v2_dpi_awareness,
+    evaluate_uipi_policy,
+    get_virtual_desktop_bounds_win32,
+    inspect_target_uipi,
+    is_point_in_virtual_bounds,
+    is_process_alive_safe,
+    is_window_hung,
+    normalize_virtual_desktop_coord,
+    send_input_mouse_virtual,
+    wait_until,
+)
+from .winrt_ocr_backend import (
+    DefaultWinRtOcrBackend,
+    OCR_MAX_IMAGE_DIMENSION,
+    OcrLine,
+    OcrWord,
+    WinRtOcrBackend,
+    WinRtOcrResult,
+    back_project_ocr_rect,
+    compute_ocr_downscale_dimensions,
+)
+from .cdp_browser_engine import (
+    CdpBrowserEngine,
+    CdpResult,
+    DEFAULT_CDP_PORT,
+    DEFAULT_CONSENT_TIMEOUT_SEC,
+    StdlibLoopbackWebSocketCdpConnection,
+    build_managed_browser_launch_argv,
+    compute_quad_centroid,
+    is_real_page_target,
+    is_strict_loopback_ws_url,
+    parse_devtools_active_port_file,
+    redact_dom_tree_passwords,
+)
+from .durable_job_engine import (
+    DurableJobEngine,
+    DurableJobRecord,
+    JOB_CANCELLED,
+    JOB_COMPLETED,
+    JOB_FAILED,
+    JOB_INTERRUPTED_RECOVERABLE,
+    JOB_PAUSED_DESKTOP_LOCKED,
+    JOB_PAUSED_FOR_APPROVAL,
+    JOB_QUEUED,
+    JOB_RUNNING,
+    configure_wal_connection,
+    kill_process_tree_by_pid,
+)
+from .procedural_memory import (
+    ProceduralMemoryStore,
+    ProceduralRecipe,
+    normalize_goal_key,
+)
+from .conditional_watchers import (
+    ConditionalWatcherManager,
+    inspect_active_downloads,
+    is_partial_download_file,
+    verify_file_readable_with_retry,
+)
+from .execution_ladder import (
+    FourTierExecutionLadder,
+    LadderExecutionResult,
+    SafetyGateDecision,
+    TIER_0_NATIVE,
+    TIER_1_UIA_CDP,
+    TIER_2_WINRT_OCR,
+    TIER_3_VISION_SOM,
+    compute_state_fingerprint,
+    evaluate_pc_safety_gate,
+)
 
 __all__ = [
     "AbortToken",

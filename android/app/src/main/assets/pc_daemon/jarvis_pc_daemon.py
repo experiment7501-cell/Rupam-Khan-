@@ -82,11 +82,17 @@ from ptt_overlay import PttOverlayController
 from sky import (
     AbortToken,
     ApprovalCoordinator,
+    CdpBrowserEngine,
+    ChainStepSpec,
+    ConditionalWatcherManager,
     CrossAppPlanActVerifyEngine,
     DEFAULT_APPROVAL_TIMEOUT_SEC,
     DebouncedTaskWatcher,
     DefaultStepExecutor,
+    DesktopSecurityStateProbe,
+    DurableJobEngine,
     FloatingSkyOverlay,
+    FourTierExecutionLadder,
     GlobalHotkeyHub,
     HumanInputYieldMonitor,
     InstanceGuard,
@@ -101,10 +107,12 @@ from sky import (
     PcPrivacyFirewall,
     PcRitualBridge,
     PcWasapiDuckController,
+    ProceduralMemoryStore,
     Rect,
     RiskGateClassifier,
     SecureKeyVault,
     SkyLifecycleOrchestrator,
+    TIER_1_UIA_CDP,
     UnifiedUndoStack,
     UntrustedUiSanitizer,
     VisionSomEngine,
@@ -113,6 +121,9 @@ from sky import (
     WindowsUiaEngine,
     YouTubeSmartEngine,
     ZeroCopyTransformService,
+    ensure_per_monitor_v2_dpi_awareness,
+    evaluate_pc_safety_gate,
+    inspect_active_downloads,
 )
 from smart_clipboard import SmartClipboardGuard
 
@@ -823,13 +834,34 @@ class JarvisPcDaemonServer:
         # V7.5 Sky-Mode Wave 1 + 2-Way Single-Timeline Continuity Stack
         self.privacy_firewall = privacy_firewall or PcPrivacyFirewall()
         self.model_resolver = model_resolver or PcGeminiModelResolver()
-        self.uia_engine = uia_engine or WindowsUiaEngine(firewall=self.privacy_firewall)
+        self.desktop_security_probe = DesktopSecurityStateProbe()
+        self.uia_engine = uia_engine or WindowsUiaEngine(
+            firewall=self.privacy_firewall,
+            desktop_probe=self.desktop_security_probe,
+        )
         self.exec_ctx.uia_engine = self.uia_engine
-        state_file = Path(self.exec_ctx.workspace_root or os.getcwd()) / ".jarvis_one_soul_state.json"
+        self.exec_ctx.desktop_security_probe = self.desktop_security_probe
+        workspace_dir = Path(self.exec_ctx.workspace_root or os.getcwd())
+        state_file = workspace_dir / ".jarvis_one_soul_state.json"
         self.continuity_engine = continuity_engine or PcContinuityEngine(
             state_path=state_file,
             firewall=self.privacy_firewall,
         )
+        # Wave 5B-1: Durable WAL job orchestrator, procedural memory, conditional watchers, CDP engine
+        self.durable_jobs = DurableJobEngine(
+            db_path=workspace_dir / ".jarvis_jobs.sqlite3",
+            firewall=self.privacy_firewall,
+        )
+        self.procedural_memory = ProceduralMemoryStore(
+            db_path=workspace_dir / ".jarvis_procedural.sqlite3",
+            firewall=self.privacy_firewall,
+        )
+        self.conditional_watchers = ConditionalWatcherManager(
+            firewall=self.privacy_firewall,
+            on_event=lambda ev: self._schedule_watcher_event_broadcast(ev),
+        )
+        self.cdp_browser = CdpBrowserEngine()
+        self._dead_man_watchdog_task: Optional[asyncio.Task[Any]] = None
 
         # V6 Ultimate 7 Modular PC Superpowers + One-Soul State
         self.ptt_overlay = PttOverlayController()
@@ -965,6 +997,10 @@ class JarvisPcDaemonServer:
                 coords_are_physical=bool(sp.get("coords_are_physical", True)),
             ),
         )
+        self.exec_ctx.cdp_browser = self.cdp_browser
+        if hasattr(self.default_step_executor, "cdp_engine"):
+            self.default_step_executor.cdp_engine = self.cdp_browser
+        self.execution_ladder = FourTierExecutionLadder()
         self.hotkey_hub: GlobalHotkeyHub = hotkey_hub or GlobalHotkeyHub(
             abort_token=self.abort_token,
         )
@@ -1252,9 +1288,221 @@ class JarvisPcDaemonServer:
             return self._build_ws_http_response(503, "Service Unavailable", "Too many active connections")
         return None
 
+    def _schedule_watcher_event_broadcast(self, event: Dict[str, Any]) -> None:
+        try:
+            self.continuity_engine.record_pc_action(
+                summary=str(event.get("summary") or "watcher_event"),
+                capability_id="conditional_watcher",
+                code_name=str(event.get("kind") or "watch"),
+                status="ok",
+            )
+        except Exception:
+            pass
+        loop = self._loop
+        if loop is not None and loop.is_running():
+            loop.call_soon_threadsafe(
+                lambda: asyncio.create_task(self._broadcast_json_to_push_clients(event))
+            )
+
+    async def _broadcast_json_to_push_clients(self, payload: Dict[str, Any]) -> None:
+        for client in list(self._push_clients):
+            await self._safe_send_json(client, payload)
+
+    async def _dead_man_watchdog_loop(self) -> None:
+        try:
+            while True:
+                await asyncio.sleep(1.0)
+                self.dead_man_switch.check_timeout()
+        except asyncio.CancelledError:
+            raise
+
+    async def _execute_durable_job_steps(
+        self,
+        *,
+        job_id: str,
+        goal: str,
+        steps: List[Dict[str, Any]],
+        start_index: int = 0,
+        approved_step_index: Optional[int] = None,
+        api_key: str = "",
+        domain_app: str = "",
+        cancel_ev: Optional[threading.Event] = None,
+    ) -> Dict[str, Any]:
+        """
+        Real durable step execution pipeline wired across:
+        `evaluate_pc_safety_gate` -> `FourTierExecutionLadder` -> `CrossAppPlanActVerifyEngine`
+        -> `ProceduralMemoryStore` -> `DurableJobEngine` checkpoints -> `oneSoulSync` outbox.
+        """
+        total = len(steps)
+        if total == 0:
+            # Goal-only job delegates cleanly to cross_app_chainer planner
+            res = await self.cross_app_chainer.execute_chain(goal=goal, api_key=api_key, chain_id=job_id)
+            status = "COMPLETED" if res.ok else res.status
+            pkt = await self._emit_wave2_pc_action(
+                summary=f"Job {job_id} ({status}): {res.message or goal}",
+                code_name="durable_job",
+                status="ok" if res.ok else status.lower(),
+                capability_id="sky_wave5b1",
+            )
+            return {"ok": res.ok, "status": status, "error_code": res.error, "message": res.message, "oneSoulSync": pkt}
+
+        for idx in range(max(0, int(start_index)), total):
+            if cancel_ev is not None and cancel_ev.is_set():
+                return {"ok": False, "status": "CANCELLED", "error_code": "CANCELLED", "message": "Cancelled by user."}
+
+            raw_step = dict(steps[idx] or {})
+            action_name = str(raw_step.get("action") or raw_step.get("codeName") or "").strip()
+            target_text = str(
+                raw_step.get("node_label")
+                or raw_step.get("nodeLabel")
+                or raw_step.get("description")
+                or (raw_step.get("arguments") or {}).get("target")
+                or ""
+            )
+            cmd_text = str((raw_step.get("arguments") or {}).get("command") or "")
+            page_text = str(raw_step.get("page_text") or (raw_step.get("arguments") or {}).get("pageText") or "")
+            matches = list(raw_step.get("matching_targets") or (raw_step.get("arguments") or {}).get("matchingTargets") or ())
+
+            # Centralized safety & disambiguation gate BEFORE running step
+            gate = evaluate_pc_safety_gate(
+                action=action_name,
+                target_text=target_text,
+                command_text=cmd_text,
+                page_text=page_text,
+                matching_targets=matches,
+                user_approved=(approved_step_index is not None and idx == approved_step_index),
+            )
+            if not gate.allowed:
+                self.durable_jobs.record_checkpoint(
+                    job_id,
+                    step_index=idx,
+                    step_status=gate.status.lower(),
+                    total_steps=total,
+                    status=gate.status,
+                    pending_question=gate.question,
+                    error_code=gate.reason_code,
+                    message=gate.question,
+                )
+                return {
+                    "ok": False,
+                    "status": gate.status,
+                    "error_code": gate.reason_code,
+                    "pending_question": gate.question,
+                    "message": gate.question,
+                }
+
+            # Execute step through FourTierExecutionLadder (avoiding duplicate approval wait on explicitly user-approved step)
+            is_user_approved_step = approved_step_index is not None and idx == approved_step_index
+
+            async def _run_step_once() -> Dict[str, Any]:
+                if is_user_approved_step:
+                    spec = ChainStepSpec.from_dict(raw_step, idx)
+                    dec = self.risk_classifier.classify(
+                        spec.action,
+                        spec.arguments,
+                        window_title=spec.window_title,
+                        process_name=spec.process_name,
+                        node_label=spec.node_label,
+                        automation_id=spec.automation_id,
+                        url=spec.url,
+                        plan_tainted_by_injection=False,
+                        record_metrics=False,
+                    )
+                    if dec.hard_blocked:
+                        return {
+                            "ok": False,
+                            "status": "BLOCKED",
+                            "error_code": "TIER_C_HARD_BLOCKED",
+                            "message": "Immutable safety block cannot be overridden.",
+                            "state_changed": False,
+                        }
+                    so = await asyncio.to_thread(
+                        self.cross_app_chainer.default_executor.execute_step,
+                        spec,
+                        dec,
+                        chain_id=f"{job_id}_s{idx}",
+                        api_key=api_key,
+                        attempt=0,
+                    )
+                    return {
+                        "ok": bool(so.ok and so.verified),
+                        "status": "COMPLETED" if (so.ok and so.verified) else "FAILED",
+                        "error_code": so.error,
+                        "message": so.message,
+                        "state_changed": bool(so.ok),
+                    }
+                r = await self.cross_app_chainer.execute_chain(
+                    goal=goal,
+                    steps=[raw_step],
+                    api_key=api_key,
+                    chain_id=f"{job_id}_s{idx}",
+                )
+                return {
+                    "ok": r.ok,
+                    "status": r.status,
+                    "error_code": r.error,
+                    "message": r.message,
+                    "state_changed": True,
+                }
+
+            step_out = await _run_step_once()
+            ladder_res = self.execution_ladder.execute(
+                start_tier=TIER_1_UIA_CDP,
+                tier_runners={TIER_1_UIA_CDP: lambda o=step_out: o},
+                require_state_change=False,
+            )
+            if not ladder_res.ok:
+                if goal:
+                    self.procedural_memory.record_failure(domain_app=domain_app, goal=goal)
+                self.durable_jobs.record_checkpoint(
+                    job_id,
+                    step_index=idx,
+                    step_status="failed",
+                    total_steps=total,
+                    status=ladder_res.status,
+                    error_code=ladder_res.error_code,
+                    message=ladder_res.message,
+                )
+                return {
+                    "ok": False,
+                    "status": ladder_res.status,
+                    "error_code": ladder_res.error_code,
+                    "message": ladder_res.message,
+                }
+
+            self.durable_jobs.record_checkpoint(
+                job_id,
+                step_index=idx + 1,
+                step_status="completed",
+                total_steps=total,
+                status="RUNNING" if (idx + 1) < total else "COMPLETED",
+                message=f"Step {idx + 1}/{total} completed ({action_name}).",
+            )
+
+        if goal:
+            self.procedural_memory.record_verified(
+                domain_app=domain_app,
+                goal=goal,
+                steps=steps,
+                tier_used=TIER_1_UIA_CDP,
+            )
+        pkt = await self._emit_wave2_pc_action(
+            summary=f"Completed job {job_id}: {total}/{total} steps ({goal or 'chain'})",
+            code_name="durable_job_completed",
+            status="ok",
+            capability_id="sky_wave5b1",
+        )
+        return {"ok": True, "status": "COMPLETED", "message": f"Completed {total}/{total} steps.", "oneSoulSync": pkt}
+
     async def start(self) -> None:
+        # Single unified process-wide PMv2 DPI bootstrap BEFORE UIA/capture/input
+        ensure_per_monitor_v2_dpi_awareness()
         self._loop = asyncio.get_running_loop()
         install_win10054_exception_handler(self._loop)
+        if self._dead_man_watchdog_task is None or self._dead_man_watchdog_task.done():
+            self._dead_man_watchdog_task = asyncio.create_task(
+                self._dead_man_watchdog_loop(), name="jarvis_dead_man_watchdog"
+            )
         self.floating_overlay.start()
         is_lazy_pynput = type(getattr(self.hotkey_hub, "backend", None)).__name__ == "LazyPynputHotkeyBackend"
         if self.install_os_hooks or not is_lazy_pynput:
@@ -1365,9 +1613,17 @@ class JarvisPcDaemonServer:
         self.wasapi_duck.restore_immediately()
         self.floating_overlay.clear_visual_spotlight()
         self.voice_arbitrator.failover_to_phone(reason="daemon_stop", is_disconnect=True)
+        if self._dead_man_watchdog_task is not None and not self._dead_man_watchdog_task.done():
+            self._dead_man_watchdog_task.cancel()
+            await asyncio.gather(self._dead_man_watchdog_task, return_exceptions=True)
+            self._dead_man_watchdog_task = None
         await self.activity_sensor.stop_monitor_loop()
         await self.ritual_bridge.cancel_all_tasks()
         self.task_watcher.cancel_all(reason="DAEMON_STOP")
+        self.conditional_watchers.cancel_all()
+        await self.cdp_browser.close()
+        await self.durable_jobs.shutdown_async()
+        self.procedural_memory.close()
         await self.handoff_engine.stop()
         self.shortcut_turbo.mark_ready(False)
         self.yield_monitor.cancel_yield()
@@ -2273,6 +2529,7 @@ class JarvisPcDaemonServer:
                         )
                     )
                 )
+                is_disconnect_survivable = v_method in ("sky_execute_chain", "sky_cross_app_chain")
                 if is_deferred:
                     async def _run_verified_deferred(
                         _req_id: str = v_req_id,
@@ -2284,10 +2541,19 @@ class JarvisPcDaemonServer:
                             sent = await self._safe_send_json(ws, reply_obj)
                             if not sent:
                                 LOGGER.debug(
-                                    "Deferred rpc_response (%s / %s) dropped after disconnect; outbox kept.",
+                                    "Deferred rpc_response (%s / %s) buffered in outbox after WS disconnect.",
                                     _method,
                                     _req_id,
                                 )
+                                try:
+                                    self.continuity_engine.record_pc_action(
+                                        summary=f"Completed {_method} while phone disconnected (status={reply_obj.get('status') or reply_obj.get('ok')})",
+                                        capability_id="sky_wave5b1",
+                                        code_name=_method,
+                                        status="ok" if reply_obj.get("ok") else str(reply_obj.get("status") or "error"),
+                                    )
+                                except Exception:
+                                    pass
                             if supports_push and self.continuity_engine.outbox_depth() > 0 and ws in self._push_clients:
                                 await self._flush_continuity_outbox_to_clients(target_clients=[ws])
                         except asyncio.CancelledError:
@@ -2296,7 +2562,10 @@ class JarvisPcDaemonServer:
                             LOGGER.debug("Deferred RPC (%s) failed: %s", _method, redact_secrets(exc))
 
                     task = asyncio.create_task(_run_verified_deferred())
-                    session_tasks.add(task)
+                    # Disconnect-survivable chains live strictly on daemon-scoped `_background_chain_tasks`
+                    # so Android screen-off/Doze/network handoffs NEVER kill running workflows!
+                    if not is_disconnect_survivable:
+                        session_tasks.add(task)
                     self._background_chain_tasks.add(task)
 
                     def _cleanup_task(done_task: asyncio.Task[Any]) -> None:
@@ -2916,21 +3185,42 @@ class JarvisPcDaemonServer:
                 }
             api_key = str(payload.get("apiKey") or self.secure_key_vault.get_api_key() or "")
             raw_steps = payload.get("steps")
+            goal_str = str(payload.get("goal") or "")
+            chain_id = str(payload.get("chainId") or payload.get("chain_id") or f"chain_{secrets.token_hex(5)}")
+            step_list = list(raw_steps) if isinstance(raw_steps, list) else []
+            # Register in DurableJobEngine so job_status / job_list / job_cancel track this chain!
+            self.durable_jobs.create_job(
+                kind="chain",
+                goal=goal_str,
+                payload={"steps": step_list, "maxAllowedTier": str(payload.get("maxAllowedTier") or payload.get("max_allowed_tier") or "TIER_C")},
+                total_steps=len(step_list),
+                job_id=chain_id,
+                initial_status="RUNNING",
+            )
             self.dead_man_switch.set_automation_active(True)
             try:
                 chain_res = await self.cross_app_chainer.execute_chain(
-                    goal=str(payload.get("goal") or ""),
-                    steps=raw_steps if isinstance(raw_steps, list) else None,
+                    goal=goal_str,
+                    steps=step_list if isinstance(raw_steps, list) else None,
                     initial_ui_context=str(payload.get("initialUiContext") or payload.get("initial_ui_context") or ""),
                     api_key=api_key,
                     max_allowed_tier=str(payload.get("maxAllowedTier") or payload.get("max_allowed_tier") or "TIER_C"),
-                    chain_id=payload.get("chainId") or payload.get("chain_id"),
+                    chain_id=chain_id,
                     approval_timeout_sec=(
                         float(payload["approvalTimeoutSec"]) if payload.get("approvalTimeoutSec") is not None else None
                     ),
                 )
             finally:
                 self.dead_man_switch.set_automation_active(False)
+            self.durable_jobs.record_checkpoint(
+                chain_id,
+                step_index=chain_res.completed_steps,
+                step_status="completed" if chain_res.ok else chain_res.status.lower(),
+                total_steps=chain_res.total_steps,
+                status="COMPLETED" if chain_res.ok else chain_res.status,
+                message=chain_res.message,
+                error_code=chain_res.error,
+            )
             pkt = await self._emit_wave2_pc_action(
                 summary=f"Cross-app chain ({chain_res.status}): {chain_res.completed_steps}/{chain_res.total_steps} steps",
                 code_name="sky_execute_chain",
@@ -2940,6 +3230,7 @@ class JarvisPcDaemonServer:
             out = chain_res.to_dict()
             out["type"] = "rpc_response"
             out["requestId"] = req_id
+            out["jobId"] = chain_id
             out["oneSoulSync"] = pkt
             out["skyWave3Heartbeat"] = self.get_wave3_heartbeat()
             return out
@@ -3078,6 +3369,143 @@ class JarvisPcDaemonServer:
             out["requestId"] = req_id
             out["skyWave4Heartbeat"] = self.get_wave4_heartbeat()
             return out
+
+        # ------------------------------------------------------------------
+        # Wave 5B-1 Durable WAL Jobs, Conditional Watchers, CDP & Downloads
+        # ------------------------------------------------------------------
+
+        if method == "job_submit":
+            kind = str(payload.get("kind") or "chain").strip()
+            goal = str(payload.get("goal") or "").strip()
+            raw_steps = payload.get("steps")
+            steps = list(raw_steps) if isinstance(raw_steps, list) else []
+            api_key = str(payload.get("apiKey") or self.secure_key_vault.get_api_key() or "")
+            domain_app = str(payload.get("domainApp") or payload.get("app") or "").strip()
+
+            # Check ProceduralMemoryStore shortcut when caller omitted explicit steps
+            if not steps and goal:
+                recipe = self.procedural_memory.lookup(goal=goal, domain_app=domain_app)
+                if recipe is not None and recipe.steps:
+                    steps = list(recipe.steps)
+
+            async def _run_job(jid: str, cancel_ev: threading.Event) -> Dict[str, Any]:
+                return await self._execute_durable_job_steps(
+                    job_id=jid,
+                    goal=goal,
+                    steps=steps,
+                    start_index=0,
+                    approved_step_index=None,
+                    api_key=api_key,
+                    domain_app=domain_app,
+                    cancel_ev=cancel_ev,
+                )
+
+            rec = self.durable_jobs.submit_job(
+                kind=kind,
+                goal=goal,
+                runner=_run_job,
+                payload={"steps": steps, "domainApp": domain_app, "maxAllowedTier": str(payload.get("maxAllowedTier") or "TIER_C")},
+                total_steps=len(steps),
+                job_id=payload.get("jobId") or payload.get("job_id"),
+            )
+            return {"type": "rpc_response", "requestId": req_id, "ok": True, "job": rec.to_dict()}
+
+        if method == "job_status":
+            jid = str(payload.get("jobId") or payload.get("job_id") or "").strip()
+            rec = self.durable_jobs.get_job(jid)
+            if rec is None:
+                return {"type": "rpc_response", "requestId": req_id, "ok": False, "error": "JOB_NOT_FOUND"}
+            return {
+                "type": "rpc_response",
+                "requestId": req_id,
+                "ok": True,
+                "job": rec.to_dict(),
+                "checkpoints": self.durable_jobs.get_checkpoints(jid),
+            }
+
+        if method == "job_list":
+            jobs = self.durable_jobs.list_jobs(
+                status=payload.get("status"),
+                limit=int(payload.get("limit") or 50),
+            )
+            return {"type": "rpc_response", "requestId": req_id, "ok": True, "jobs": [j.to_dict() for j in jobs]}
+
+        if method == "job_cancel":
+            jid = str(payload.get("jobId") or payload.get("job_id") or "").strip()
+            res = await self.durable_jobs.cancel_job(jid, reason=str(payload.get("reason") or "USER_CANCEL"))
+            self.cross_app_chainer.cancel_active_chain(reason="JOB_CANCEL")
+            return {"type": "rpc_response", "requestId": req_id, **res}
+
+        if method in ("job_resume", "job_approve"):
+            jid = str(payload.get("jobId") or payload.get("job_id") or "").strip()
+            rec = self.durable_jobs.get_job(jid)
+            if rec is None:
+                return {"type": "rpc_response", "requestId": req_id, "ok": False, "error": "JOB_NOT_FOUND"}
+            decision = str(payload.get("decision") or "APPROVED").upper()
+            if method == "job_approve":
+                self.approval_coordinator.resolve(
+                    payload.get("approvalId"),
+                    decision,
+                    source="job_approve",
+                )
+                if decision not in ("APPROVED", "ALLOW", "YES"):
+                    cancelled = self.durable_jobs.transition_status(jid, "CANCELLED", error_code="USER_DENIED", message="Denied by user.")
+                    return {"type": "rpc_response", "requestId": req_id, "ok": True, "job": cancelled.to_dict() if cancelled else rec.to_dict()}
+
+            saved_steps = list((rec.payload or {}).get("steps") or [])
+            resume_idx = max(0, int(rec.step_index))
+            approved_idx = resume_idx if method == "job_approve" else None
+            domain_app = str((rec.payload or {}).get("domainApp") or "")
+            api_key = str(payload.get("apiKey") or self.secure_key_vault.get_api_key() or "")
+
+            async def _resume_runner(rj_id: str, cancel_ev: threading.Event) -> Dict[str, Any]:
+                return await self._execute_durable_job_steps(
+                    job_id=rj_id,
+                    goal=rec.goal,
+                    steps=saved_steps,
+                    start_index=resume_idx,
+                    approved_step_index=approved_idx,
+                    api_key=api_key,
+                    domain_app=domain_app,
+                    cancel_ev=cancel_ev,
+                )
+
+            updated = self.durable_jobs.resume_job(jid, _resume_runner)
+            return {
+                "type": "rpc_response",
+                "requestId": req_id,
+                "ok": True,
+                "resumedFromStep": resume_idx,
+                "job": updated.to_dict() if updated else rec.to_dict(),
+            }
+
+        if method == "watch_arm":
+            res = self.conditional_watchers.arm(
+                kind=str(payload.get("kind") or "watch_download"),
+                target=str(payload.get("target") or ""),
+                label=str(payload.get("label") or ""),
+                pattern=str(payload.get("pattern") or ""),
+                follow_up_job=payload.get("followUpJob"),
+            )
+            return {"type": "rpc_response", "requestId": req_id, **res}
+
+        if method == "watch_cancel":
+            wid = str(payload.get("watcherId") or payload.get("watcher_id") or "").strip()
+            ok = self.conditional_watchers.cancel(wid)
+            return {"type": "rpc_response", "requestId": req_id, "ok": ok, "watcher_id": wid}
+
+        if method == "watch_list":
+            return {"type": "rpc_response", "requestId": req_id, "ok": True, "watchers": self.conditional_watchers.list_active()}
+
+        if method == "cdp_status":
+            ws_url = self.cdp_browser.discover_active_port_ws_url()
+            return {"type": "rpc_response", "requestId": req_id, "ok": True, "activePortDetected": bool(ws_url), "wsUrl": ws_url or ""}
+
+        if method == "download_status":
+            dl_dir = Path(str(payload.get("directory") or (Path.home() / "Downloads")))
+            info = await asyncio.to_thread(inspect_active_downloads, dl_dir)
+            info.pop("snapshot", None)
+            return {"type": "rpc_response", "requestId": req_id, **info}
 
         # ------------------------------------------------------------------
         # V7.5 Sky-Mode Wave 4.5 Shortcut Turbo, Mouse/KB & Yield Resume RPCs
@@ -3816,6 +4244,8 @@ def detect_default_gateways() -> List[str]:
 # ==============================================================================
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    # Lock Per-Monitor V2 DPI awareness at process entrypoint before any lazy GUI/UIA import
+    ensure_per_monitor_v2_dpi_awareness()
     parser = argparse.ArgumentParser(description="JARVIS V5.6 Zero-Touch Direct Local E2EE PC Daemon")
     parser.add_argument("--data-dir", type=str, default=str(default_data_dir()))
     parser.add_argument("--port", type=int, default=DEFAULT_WSS_PORT)

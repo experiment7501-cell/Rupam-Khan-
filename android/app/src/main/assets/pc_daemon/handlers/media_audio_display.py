@@ -337,11 +337,21 @@ def handle_display_toggle_night_light(ctx: ExecutionContext, args: Dict[str, Any
         if uia_engine is not None:
             try:
                 import os
-                import time
+                try:
+                    from sky.desktop_guards import wait_until
+                except ImportError:
+                    from pc_daemon.sky.desktop_guards import wait_until
 
                 os.startfile("ms-settings:nightlight")  # type: ignore[attr-defined]
-                time.sleep(0.45)
-                snap = uia_engine.inspect_window()
+                _, snap = wait_until(
+                    lambda: (
+                        (s := uia_engine.inspect_window())
+                        if getattr(s := uia_engine.inspect_window(), "ok", False) and getattr(s, "nodes", ())
+                        else None
+                    ),
+                    timeout_s=2.5,
+                    poll_interval_s=0.1,
+                )
                 if getattr(snap, "ok", False):
                     target_node = None
                     for node in getattr(snap, "nodes", ()) or ():

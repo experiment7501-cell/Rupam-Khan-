@@ -115,14 +115,18 @@ class DefaultDisplayPlatformAdapter:
         try:
             import ctypes
             from ctypes import wintypes
-
-            user32 = ctypes.windll.user32
-            shcore = getattr(ctypes.windll, "shcore", None)
             try:
-                if shcore is not None:
-                    shcore.SetProcessDpiAwareness(2)  # PROCESS_PER_MONITOR_DPI_AWARE
-            except Exception:
-                pass
+                from sky.desktop_guards import ensure_per_monitor_v2_dpi_awareness
+            except ImportError:
+                from pc_daemon.sky.desktop_guards import ensure_per_monitor_v2_dpi_awareness
+
+            ensure_per_monitor_v2_dpi_awareness()
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+            shcore = None
+            try:
+                shcore = ctypes.WinDLL("shcore", use_last_error=True)
+            except OSError:
+                shcore = None
 
             monitors: List[MonitorDescriptor] = []
 
@@ -152,7 +156,7 @@ class DefaultDisplayPlatformAdapter:
                     try:
                         # MDT_EFFECTIVE_DPI = 0
                         shcore.GetDpiForMonitor(hmon, 0, ctypes.byref(dpi_x), ctypes.byref(dpi_y))
-                    except Exception:
+                    except (AttributeError, OSError):
                         pass
                 idx = len(monitors) + 1
                 monitors.append(

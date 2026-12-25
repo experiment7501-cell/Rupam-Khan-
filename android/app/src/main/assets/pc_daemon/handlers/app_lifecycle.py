@@ -128,6 +128,7 @@ def handle_app_restart_graceful(ctx: ExecutionContext, args: Dict[str, Any]) -> 
     if not argv:
         return ExecutionResult(ok=False, message=f"App '{raw}' is not allowlisted for restart.", error="APP_NOT_ALLOWLISTED")
     stopped_count = 0
+    stop_errors: List[str] = []
     if psutil is not None and not ctx.dry_run_os_effects:
         for proc in psutil.process_iter(attrs=["pid", "name"]):
             pname = str(proc.info.get("name") or "").lower()
@@ -135,13 +136,20 @@ def handle_app_restart_graceful(ctx: ExecutionContext, args: Dict[str, Any]) -> 
                 try:
                     proc.terminate()
                     stopped_count += 1
-                except psutil.Error:
-                    pass
+                except psutil.Error as exc:
+                    stop_errors.append(f"{proc.pid}:{type(exc).__name__}")
+    if stop_errors and stopped_count == 0:
+        return ExecutionResult(
+            ok=False,
+            message=f"Could not stop running '{alias}' instance(s): {', '.join(stop_errors[:3])}.",
+            error="TERMINATE_FAILED",
+            data={"app": alias, "stoppedCount": 0, "stopErrors": stop_errors},
+        )
     launch = handle_app_launch_by_name(ctx, {"app": alias})
     return ExecutionResult(
         ok=launch.ok,
-        message=f"Restarted '{alias}' (stopped {stopped_count} instance(s)).",
-        data={"app": alias, "stoppedCount": stopped_count, **launch.data},
+        message=f"Restarted '{alias}' (stopped {stopped_count} instance(s))." if launch.ok else launch.message,
+        data={"app": alias, "stoppedCount": stopped_count, "stopErrors": stop_errors, **launch.data},
         error=launch.error,
     )
 
@@ -149,33 +157,55 @@ def handle_app_restart_graceful(ctx: ExecutionContext, args: Dict[str, Any]) -> 
 def handle_app_terminate_process(ctx: ExecutionContext, args: Dict[str, Any]) -> ExecutionResult:
     target_name = str(args.get("name") or args.get("process") or "").strip().lower()
     target_pid = int(args.get("pid") or 0)
+    if not target_name and target_pid <= 0:
+        return ExecutionResult(ok=False, message="Target process name or PID is required.", error="MISSING_TARGET")
     if target_name in PROTECTED_SYSTEM_PROCS:
         return ExecutionResult(ok=False, message=f"Refused to terminate protected OS process '{target_name}'.", error="PROTECTED_PROCESS", blocked_by_safety=True)
     if target_pid == os.getpid():
         return ExecutionResult(ok=False, message="Refused to terminate active JARVIS daemon PID.", error="SELF_PROTECTED")
     terminated: List[int] = []
-    if not ctx.dry_run_os_effects and psutil is not None:
+    errors: List[str] = []
+    if not ctx.dry_run_os_effects:
+        if psutil is None:
+            return ExecutionResult(ok=False, message="psutil is unavailable to terminate processes safely.", error="PSUTIL_UNAVAILABLE")
         if target_pid > 0:
             try:
                 p = psutil.Process(target_pid)
-                if p.name().lower() not in PROTECTED_SYSTEM_PROCS:
-                    p.terminate()
-                    terminated.append(target_pid)
+                if p.name().lower() in PROTECTED_SYSTEM_PROCS:
+                    return ExecutionResult(ok=False, message=f"Refused to terminate protected OS PID {target_pid}.", error="PROTECTED_PROCESS", blocked_by_safety=True)
+                p.terminate()
+                terminated.append(target_pid)
             except psutil.Error as exc:
                 return ExecutionResult(ok=False, message=f"Could not terminate PID {target_pid}: {exc}", error="TERMINATE_FAILED")
         elif target_name:
+            matched = 0
             for p in psutil.process_iter(attrs=["pid", "name"]):
                 pname = str(p.info.get("name") or "").lower()
                 if target_name in pname and pname not in PROTECTED_SYSTEM_PROCS and p.pid != os.getpid():
+                    matched += 1
                     try:
                         p.terminate()
                         terminated.append(p.pid)
-                    except psutil.Error:
-                        pass
+                    except psutil.Error as exc:
+                        errors.append(f"{p.pid}:{type(exc).__name__}")
+            if matched == 0:
+                return ExecutionResult(
+                    ok=False,
+                    message=f"No running process matching '{target_name}'.",
+                    error="PROCESS_NOT_FOUND",
+                    data={"terminatedPids": [], "dryRun": False},
+                )
+            if not terminated:
+                return ExecutionResult(
+                    ok=False,
+                    message=f"Failed to terminate '{target_name}': {', '.join(errors[:3])}.",
+                    error="TERMINATE_FAILED",
+                    data={"terminatedPids": [], "errors": errors, "dryRun": False},
+                )
     return ExecutionResult(
         ok=True,
-        message=f"Processed terminate request for '{target_name or target_pid}' (terminated={len(terminated)}).",
-        data={"terminatedPids": terminated, "dryRun": ctx.dry_run_os_effects},
+        message=f"Terminated '{target_name or target_pid}' (terminated={len(terminated)}).",
+        data={"terminatedPids": terminated, "errors": errors, "dryRun": ctx.dry_run_os_effects},
     )
 
 

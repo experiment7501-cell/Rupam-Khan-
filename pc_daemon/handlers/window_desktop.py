@@ -34,14 +34,20 @@ def _find_window_hwnd(ctx: ExecutionContext, title_query: str) -> Tuple[int, str
     return 0, ""
 
 
-def _win32_show_window(ctx: ExecutionContext, hwnd: int, cmd: int) -> bool:
-    if sys.platform == "win32" and not ctx.dry_run_os_effects and hwnd:
+def _win32_show_window(ctx: ExecutionContext, hwnd: int, cmd: int) -> Tuple[bool, str]:
+    if sys.platform == "win32" and not ctx.dry_run_os_effects:
+        if not hwnd:
+            return (False, "WINDOW_NOT_FOUND")
         try:
-            ctypes.windll.user32.ShowWindow(hwnd, cmd)
-            return True
-        except Exception:
-            return False
-    return True
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+            res = user32.ShowWindow(int(hwnd), int(cmd))
+            err = int(ctypes.get_last_error())
+            if res == 0 and err != 0:
+                return (False, f"SHOW_WINDOW_FAILED:{err}")
+            return (True, "")
+        except Exception as exc:
+            return (False, f"SHOW_WINDOW_ERROR:{type(exc).__name__}")
+    return (True, "")
 
 
 def handle_window_list_open(ctx: ExecutionContext, args: Dict[str, Any]) -> ExecutionResult:
@@ -66,8 +72,16 @@ def handle_window_focus_by_title(ctx: ExecutionContext, args: Dict[str, Any]) ->
         return ExecutionResult(ok=False, message=f"No open window matching '{query}'.", error="WINDOW_NOT_FOUND")
     if sys.platform == "win32" and not ctx.dry_run_os_effects and hwnd:
         try:
-            ctypes.windll.user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-            ctypes.windll.user32.SetForegroundWindow(hwnd)
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+            user32.ShowWindow(int(hwnd), 9)  # SW_RESTORE
+            focused = bool(user32.SetForegroundWindow(int(hwnd)))
+            if not focused:
+                return ExecutionResult(
+                    ok=False,
+                    message=f"Windows refused focus for '{matched_title}'.",
+                    error="SET_FOREGROUND_FAILED",
+                    data={"hwnd": hwnd, "title": matched_title},
+                )
         except Exception as exc:
             return ExecutionResult(ok=False, message="Failed to focus window.", error=str(exc))
     ctx.active_window_title = matched_title
@@ -77,21 +91,33 @@ def handle_window_focus_by_title(ctx: ExecutionContext, args: Dict[str, Any]) ->
 def handle_window_minimize(ctx: ExecutionContext, args: Dict[str, Any]) -> ExecutionResult:
     query = str(args.get("title") or "").strip()
     hwnd, title = _find_window_hwnd(ctx, query)
-    _win32_show_window(ctx, hwnd, 6)  # SW_MINIMIZE
+    if query and not title:
+        return ExecutionResult(ok=False, message=f"No open window matching '{query}'.", error="WINDOW_NOT_FOUND")
+    ok, err = _win32_show_window(ctx, hwnd, 6)  # SW_MINIMIZE
+    if not ok:
+        return ExecutionResult(ok=False, message=f"Failed to minimize window '{title or query}'.", error=err, data={"hwnd": hwnd})
     return ExecutionResult(ok=True, message=f"Minimized window '{title or ctx.active_window_title}'.", data={"hwnd": hwnd, "state": "minimized"})
 
 
 def handle_window_maximize(ctx: ExecutionContext, args: Dict[str, Any]) -> ExecutionResult:
     query = str(args.get("title") or "").strip()
     hwnd, title = _find_window_hwnd(ctx, query)
-    _win32_show_window(ctx, hwnd, 3)  # SW_MAXIMIZE
+    if query and not title:
+        return ExecutionResult(ok=False, message=f"No open window matching '{query}'.", error="WINDOW_NOT_FOUND")
+    ok, err = _win32_show_window(ctx, hwnd, 3)  # SW_MAXIMIZE
+    if not ok:
+        return ExecutionResult(ok=False, message=f"Failed to maximize window '{title or query}'.", error=err, data={"hwnd": hwnd})
     return ExecutionResult(ok=True, message=f"Maximized window '{title or ctx.active_window_title}'.", data={"hwnd": hwnd, "state": "maximized"})
 
 
 def handle_window_restore(ctx: ExecutionContext, args: Dict[str, Any]) -> ExecutionResult:
     query = str(args.get("title") or "").strip()
     hwnd, title = _find_window_hwnd(ctx, query)
-    _win32_show_window(ctx, hwnd, 9)  # SW_RESTORE
+    if query and not title:
+        return ExecutionResult(ok=False, message=f"No open window matching '{query}'.", error="WINDOW_NOT_FOUND")
+    ok, err = _win32_show_window(ctx, hwnd, 9)  # SW_RESTORE
+    if not ok:
+        return ExecutionResult(ok=False, message=f"Failed to restore window '{title or query}'.", error=err, data={"hwnd": hwnd})
     return ExecutionResult(ok=True, message=f"Restored window '{title or ctx.active_window_title}'.", data={"hwnd": hwnd, "state": "restored"})
 
 
@@ -115,10 +141,23 @@ def handle_window_move_monitor(ctx: ExecutionContext, args: Dict[str, Any]) -> E
 def handle_window_close_graceful(ctx: ExecutionContext, args: Dict[str, Any]) -> ExecutionResult:
     query = str(args.get("title") or "").strip()
     hwnd, title = _find_window_hwnd(ctx, query)
-    if sys.platform == "win32" and not ctx.dry_run_os_effects and hwnd:
+    if query and not title:
+        return ExecutionResult(ok=False, message=f"No open window matching '{query}'.", error="WINDOW_NOT_FOUND")
+    if sys.platform == "win32" and not ctx.dry_run_os_effects:
+        if not hwnd:
+            return ExecutionResult(ok=False, message="No valid target window handle to close.", error="WINDOW_NOT_FOUND")
         try:
             wm_close = 0x0010
-            ctypes.windll.user32.PostMessageW(hwnd, wm_close, 0, 0)
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+            posted = bool(user32.PostMessageW(int(hwnd), wm_close, 0, 0))
+            if not posted:
+                err = int(ctypes.get_last_error())
+                return ExecutionResult(
+                    ok=False,
+                    message=f"PostMessageW(WM_CLOSE) failed for '{title or hwnd}' (winerr={err}).",
+                    error="WM_CLOSE_FAILED",
+                    data={"hwnd": hwnd, "closed": False, "winError": err},
+                )
         except Exception as exc:
             return ExecutionResult(ok=False, message="Failed to post WM_CLOSE.", error=str(exc))
     else:

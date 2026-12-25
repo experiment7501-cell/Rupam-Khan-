@@ -431,40 +431,42 @@ class DefaultWin32InputBackend:
         if not self._is_windows():
             return {"ok": True, "dryRun": True, "op": op_l, "args": dict(kwargs)}
         try:
-            import ctypes
-            user32 = ctypes.windll.user32
+            from .desktop_guards import (
+                MOUSEEVENTF_HWHEEL,
+                MOUSEEVENTF_LEFTDOWN,
+                MOUSEEVENTF_LEFTUP,
+                MOUSEEVENTF_MIDDLEDOWN,
+                MOUSEEVENTF_MIDDLEUP,
+                MOUSEEVENTF_RIGHTDOWN,
+                MOUSEEVENTF_RIGHTUP,
+                MOUSEEVENTF_WHEEL,
+                send_input_mouse_virtual,
+            )
+
+            x = int(kwargs["x"]) if "x" in kwargs else None
+            y = int(kwargs["y"]) if "y" in kwargs else None
             if op_l in ("mouse_move", "move"):
-                user32.SetCursorPos(int(kwargs.get("x", 0)), int(kwargs.get("y", 0)))
-            elif op_l in ("left_click", "click", "double_click"):
-                if "x" in kwargs and "y" in kwargs:
-                    user32.SetCursorPos(int(kwargs["x"]), int(kwargs["y"]))
-                user32.mouse_event(0x0002, 0, 0, 0, 0)
-                user32.mouse_event(0x0004, 0, 0, 0, 0)
-                if op_l == "double_click":
-                    user32.mouse_event(0x0002, 0, 0, 0, 0)
-                    user32.mouse_event(0x0004, 0, 0, 0, 0)
-            elif op_l == "right_click":
-                if "x" in kwargs and "y" in kwargs:
-                    user32.SetCursorPos(int(kwargs["x"]), int(kwargs["y"]))
-                user32.mouse_event(0x0008, 0, 0, 0, 0)
-                user32.mouse_event(0x0010, 0, 0, 0, 0)
-            elif op_l == "middle_click":
-                if "x" in kwargs and "y" in kwargs:
-                    user32.SetCursorPos(int(kwargs["x"]), int(kwargs["y"]))
-                user32.mouse_event(0x0020, 0, 0, 0, 0)
-                user32.mouse_event(0x0040, 0, 0, 0, 0)
-            elif op_l in ("mouse_scroll", "scroll", "scroll_vertical"):
-                dy = int(kwargs.get("dy", -120))
-                user32.mouse_event(0x0800, 0, 0, dy, 0)
-            elif op_l == "scroll_horizontal":
-                dx = int(kwargs.get("dx", 120))
-                user32.mouse_event(0x01000, 0, 0, dx, 0)
-            elif op_l in ("mouse_drag", "drag"):
-                user32.SetCursorPos(int(kwargs.get("x1", 0)), int(kwargs.get("y1", 0)))
-                user32.mouse_event(0x0002, 0, 0, 0, 0)
-                user32.SetCursorPos(int(kwargs.get("x2", 0)), int(kwargs.get("y2", 0)))
-                user32.mouse_event(0x0004, 0, 0, 0, 0)
-            return {"ok": True, "op": op_l}
+                return send_input_mouse_virtual(x or 0, y or 0, button_flags=())
+            if op_l in ("left_click", "click"):
+                return send_input_mouse_virtual(x, y, button_flags=(MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP))
+            if op_l == "double_click":
+                return send_input_mouse_virtual(
+                    x, y, button_flags=(MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP)
+                )
+            if op_l == "right_click":
+                return send_input_mouse_virtual(x, y, button_flags=(MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP))
+            if op_l == "middle_click":
+                return send_input_mouse_virtual(x, y, button_flags=(MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP))
+            if op_l in ("mouse_scroll", "scroll", "scroll_vertical"):
+                return send_input_mouse_virtual(None, None, button_flags=(MOUSEEVENTF_WHEEL,), mouse_data=int(kwargs.get("dy", -120)))
+            if op_l == "scroll_horizontal":
+                return send_input_mouse_virtual(None, None, button_flags=(MOUSEEVENTF_HWHEEL,), mouse_data=int(kwargs.get("dx", 120)))
+            if op_l in ("mouse_drag", "drag"):
+                r1 = send_input_mouse_virtual(int(kwargs.get("x1", 0)), int(kwargs.get("y1", 0)), button_flags=(MOUSEEVENTF_LEFTDOWN,))
+                if not r1.get("ok"):
+                    return r1
+                return send_input_mouse_virtual(int(kwargs.get("x2", 0)), int(kwargs.get("y2", 0)), button_flags=(MOUSEEVENTF_LEFTUP,))
+            return {"ok": False, "error": f"UNSUPPORTED_MOUSE_OP:{op_l}"}
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
 
@@ -820,18 +822,31 @@ class WindowsShortcutTurbo:
         return {}
 
     def _check_elevated(self, hwnd: int = 0) -> bool:
-        if self.integrity_backend is None:
-            return False
-        try:
-            fn = getattr(self.integrity_backend, "get_window_integrity", None) or getattr(
-                self.integrity_backend, "inspect_window", None
-            )
-            if fn is None:
-                return False
-            st = fn(int(hwnd or 0))
-            return bool(getattr(st, "is_elevated", False))
-        except Exception:
-            return False
+        if self.integrity_backend is not None:
+            try:
+                fn = getattr(self.integrity_backend, "get_window_integrity", None) or getattr(
+                    self.integrity_backend, "inspect_window", None
+                )
+                if fn is not None:
+                    st = fn(int(hwnd or 0))
+                    if bool(getattr(st, "is_elevated", False)):
+                        return True
+            except Exception:
+                return True
+        if hwnd:
+            try:
+                import sys
+
+                if sys.platform == "win32":
+                    from .desktop_guards import DesktopSecurityStateProbe, inspect_target_uipi
+
+                    if DesktopSecurityStateProbe().probe().is_blocked:
+                        return True
+                    if not inspect_target_uipi(int(hwnd)).allowed:
+                        return True
+            except Exception:
+                return True
+        return False
 
     def _compute_fingerprint(self, state: Dict[str, Any]) -> str:
         parts = (

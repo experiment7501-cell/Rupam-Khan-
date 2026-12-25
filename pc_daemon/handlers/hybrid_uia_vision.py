@@ -36,6 +36,24 @@ def _find_uia_node_by_label(node: Any, needle_lower: str) -> Any:
     return None
 
 
+def _rect_to_dict(rect: Any) -> Dict[str, int]:
+    if rect is None:
+        return {"x": 0, "y": 0, "width": 0, "height": 0}
+    if isinstance(rect, dict):
+        return {
+            "x": int(rect.get("x", 0)),
+            "y": int(rect.get("y", 0)),
+            "width": int(rect.get("width", 0)),
+            "height": int(rect.get("height", 0)),
+        }
+    return {
+        "x": int(getattr(rect, "x", 0)),
+        "y": int(getattr(rect, "y", 0)),
+        "width": int(getattr(rect, "width", 0)),
+        "height": int(getattr(rect, "height", 0)),
+    }
+
+
 def _flatten_uia_nodes(nodes: Any, out: List[Dict[str, Any]], limit: int = 80) -> None:
     if not nodes or len(out) >= limit:
         return
@@ -47,8 +65,23 @@ def _flatten_uia_nodes(nodes: Any, out: List[Dict[str, Any]], limit: int = 80) -
         name = str(getattr(node, "name", "") or "").strip()
         ctrl_type = str(getattr(node, "control_type", "") or "Element")
         enabled = bool(getattr(node, "enabled", True))
+        is_password = bool(getattr(node, "is_password", False))
+        raw_preview = str(getattr(node, "value_preview", "") or "")
+        safe_preview = "[REDACTED_PASSWORD]" if is_password else raw_preview[:120]
         if name or ctrl_type:
-            out.append({"controlType": ctrl_type, "name": name[:120], "enabled": enabled})
+            out.append(
+                {
+                    "node_id": int(getattr(node, "node_id", 0) or 0),
+                    "controlType": ctrl_type,
+                    "name": name[:120],
+                    "enabled": enabled,
+                    "rect": _rect_to_dict(getattr(node, "rect", None)),
+                    "value_preview": safe_preview,
+                    "is_focused": bool(getattr(node, "is_focused", False)),
+                    "is_password": is_password,
+                    "patterns": list(getattr(node, "patterns", ()) or ()),
+                }
+            )
         children = getattr(node, "children", ()) or ()
         if children:
             _flatten_uia_nodes(children, out, limit)
@@ -189,10 +222,13 @@ def _click_rect_center(ctx: ExecutionContext, rect: Any) -> bool:
     if ctx.kill_switch is not None:
         ctx.kill_switch.update_automation_cursor(int(cx), int(cy))
     if sys.platform == "win32" and not ctx.dry_run_os_effects:
-        user32 = ctypes.windll.user32
-        user32.SetCursorPos(int(cx), int(cy))
-        user32.mouse_event(0x0002, 0, 0, 0, 0)
-        user32.mouse_event(0x0004, 0, 0, 0, 0)
+        try:
+            from sky.desktop_guards import send_input_mouse_virtual
+        except ImportError:
+            from pc_daemon.sky.desktop_guards import send_input_mouse_virtual
+
+        res = send_input_mouse_virtual(int(cx), int(cy), dry_run=False)
+        return bool(res.get("ok"))
     return True
 
 
@@ -295,11 +331,50 @@ def handle_uia_set_field_value(ctx: ExecutionContext, args: Dict[str, Any]) -> E
 
 
 def handle_vision_locate_and_click(ctx: ExecutionContext, args: Dict[str, Any]) -> ExecutionResult:
+    try:
+        from sky.desktop_guards import (
+            DesktopSecurityStateProbe,
+            get_virtual_desktop_bounds_win32,
+            inspect_target_uipi,
+            is_point_in_virtual_bounds,
+            send_input_mouse_virtual,
+        )
+    except ImportError:
+        from pc_daemon.sky.desktop_guards import (
+            DesktopSecurityStateProbe,
+            get_virtual_desktop_bounds_win32,
+            inspect_target_uipi,
+            is_point_in_virtual_bounds,
+            send_input_mouse_virtual,
+        )
+
     x = int(args.get("x", 0))
     y = int(args.get("y", 0))
-    if x < 0 or y < 0:
-        return ExecutionResult(ok=False, message=f"Invalid click coordinates ({x}, {y}).", error="INVALID_COORDS")
-    # Privacy Firewall & UIPI/secure-desktop guard before raw mouse injection
+
+    # Multi-monitor virtual desktop validation (supports negative X/Y left/above primary!)
+    bounds_override = getattr(ctx, "virtual_desktop_bounds", None)
+    vx, vy, vw, vh = bounds_override if bounds_override is not None else get_virtual_desktop_bounds_win32()
+    if not is_point_in_virtual_bounds(x, y, vx, vy, vw, vh):
+        # Preserve explicit rejection of absurd out-of-bounds negative coords like (-10, -10) on primary-only setups
+        return ExecutionResult(
+            ok=False,
+            message=f"Invalid click coordinates ({x}, {y}) outside virtual desktop ({vx},{vy},{vw}x{vh}).",
+            error="INVALID_COORDS",
+        )
+
+    # Real Locked Desktop & UAC Secure Desktop probe (eliminates hardcoded is_secure_desktop=False!)
+    desk_probe = getattr(ctx, "desktop_security_probe", None) or DesktopSecurityStateProbe()
+    desk_state = desk_probe.probe()
+    if desk_state.is_blocked:
+        return ExecutionResult(
+            ok=False,
+            message="Vision click paused — desktop locked or UAC secure screen active.",
+            error="DESKTOP_LOCKED_OR_UAC",
+            blocked_by_safety=True,
+            data={"status": "PAUSED_DESKTOP_LOCKED", "desktopName": desk_state.desktop_name},
+        )
+
+    # Privacy Firewall guard before raw mouse injection
     firewall = getattr(ctx, "privacy_firewall", None)
     if firewall is not None and hasattr(firewall, "check_window"):
         try:
@@ -308,7 +383,7 @@ def handle_vision_locate_and_click(ctx: ExecutionContext, args: Dict[str, Any]) 
             dec = firewall.check_window(
                 window_title=str(getattr(snap, "window_title", "") or ctx.get_foreground_window_title()),
                 process_name=str(getattr(snap, "process_name", "") or ""),
-                is_secure_desktop=False,
+                is_secure_desktop=bool(desk_state.is_secure_desktop),
             )
             if not getattr(dec, "allowed", True):
                 return ExecutionResult(
@@ -317,26 +392,46 @@ def handle_vision_locate_and_click(ctx: ExecutionContext, args: Dict[str, Any]) 
                     error="PRIVACY_FIREWALL_BLOCKED",
                     blocked_by_safety=True,
                 )
-        except Exception:
-            pass
+        except Exception as exc:
+            return ExecutionResult(
+                ok=False,
+                message=f"Privacy Firewall check failed closed: {type(exc).__name__}",
+                error="PRIVACY_FIREWALL_ERROR",
+                blocked_by_safety=True,
+            )
+
     if ctx.kill_switch is not None:
         if ctx.kill_switch.is_aborted():
             return ExecutionResult(ok=False, message="Vision click aborted by kill-switch.", error="ABORTED_BY_KILL_SWITCH", killed_by_user=True)
         ctx.kill_switch.update_automation_cursor(x, y)
+
     if sys.platform == "win32" and not ctx.dry_run_os_effects:
-        user32 = ctypes.windll.user32
-        # Refuse blind click if workstation is locked / secure desktop (no foreground hwnd)
-        if not user32.GetForegroundWindow():
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        fg_hwnd = int(user32.GetForegroundWindow() or 0)
+        if not fg_hwnd:
             return ExecutionResult(
                 ok=False,
                 message="Vision click blocked — desktop locked or UAC secure screen active.",
-                error="SECURE_DESKTOP_BLOCKED",
+                error="DESKTOP_LOCKED_OR_UAC",
                 blocked_by_safety=True,
             )
-        user32.SetCursorPos(x, y)
-        user32.mouse_event(0x0002, 0, 0, 0, 0)  # LEFTDOWN
-        user32.mouse_event(0x0004, 0, 0, 0, 0)  # LEFTUP
-    return ExecutionResult(ok=True, message=f"Executed vision fallback click at ({x}, {y}).", data={"x": x, "y": y})
+        uipi = inspect_target_uipi(fg_hwnd)
+        if not uipi.allowed:
+            return ExecutionResult(
+                ok=False,
+                message=uipi.message,
+                error=uipi.error_code or "UIPI_ELEVATED_TARGET",
+                blocked_by_safety=True,
+            )
+        inj = send_input_mouse_virtual(x, y, bounds=(vx, vy, vw, vh), dry_run=False)
+        if not inj.get("ok"):
+            return ExecutionResult(
+                ok=False,
+                message=str(inj.get("message") or "SendInput failed."),
+                error=str(inj.get("error_code") or "SENDINPUT_BLOCKED_BY_UIPI"),
+                blocked_by_safety=inj.get("error_code") == "SENDINPUT_BLOCKED_BY_UIPI",
+            )
+    return ExecutionResult(ok=True, message=f"Executed vision fallback click at ({x}, {y}).", data={"x": x, "y": y, "virtualBounds": [vx, vy, vw, vh]})
 
 
 def _extract_local_ocr_text(ctx: ExecutionContext, args: Dict[str, Any]) -> Tuple[str, str]:
@@ -346,8 +441,6 @@ def _extract_local_ocr_text(ctx: ExecutionContext, args: Dict[str, Any]) -> Tupl
 
     import base64
     import io
-    import tempfile
-    from pathlib import Path
 
     raw_bytes = base64.b64decode(shot["base64"])
     x = int(args.get("x", 0) or 0)
@@ -375,41 +468,18 @@ def _extract_local_ocr_text(ctx: ExecutionContext, args: Dict[str, Any]) -> Tupl
         img_obj = None
 
     if sys.platform == "win32":
-        tmp_path = None
         try:
-            with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tf:
-                tf.write(png_bytes)
-                tmp_path = Path(tf.name)
-            escaped = str(tmp_path).replace("'", "''")
-            ps_script = (
-                "$ErrorActionPreference='Stop'; "
-                "Add-Type -AssemblyName System.Runtime.WindowsRuntime; "
-                "[void][Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime]; "
-                "[void][Windows.Graphics.Imaging.BitmapDecoder,Windows.Graphics.Imaging,ContentType=WindowsRuntime]; "
-                "[void][Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime]; "
-                "$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -like 'IAsyncOperation*' })[0]; "
-                "$await = { param($op, $type) $m = $asTask.MakeGenericMethod($type); $t = $m.Invoke($null, @($op)); $t.GetAwaiter().GetResult() }; "
-                f"$file = & $await ([Windows.Storage.StorageFile]::GetFileFromPathAsync('{escaped}')) ([Windows.Storage.StorageFile]); "
-                "$stream = & $await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream]); "
-                "$dec = & $await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder]); "
-                "$bmp = & $await ($dec.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap]); "
-                "$ocr = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages(); "
-                "if ($null -eq $ocr) { $ocr = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage([Windows.Globalization.Language]::new('en-US')) }; "
-                "if ($null -eq $ocr -or $null -eq $bmp) { exit 0 }; "
-                "$res = & $await ($ocr.RecognizeAsync($bmp)) ([Windows.Media.Ocr.OcrResult]); "
-                "if ($null -ne $res -and $null -ne $res.Text) { Write-Output $res.Text }"
-            )
-            rc, out, _ = ctx.run_safe_command(["powershell", "-NoProfile", "-Command", ps_script], timeout_sec=8.0)
-            if rc == 0 and out.strip():
-                return out.strip(), "WINRT_OCR"
+            try:
+                from sky.winrt_ocr_backend import DefaultWinRtOcrBackend
+            except ImportError:
+                from pc_daemon.sky.winrt_ocr_backend import DefaultWinRtOcrBackend
+
+            ocr_backend = getattr(ctx, "ocr_backend", None) or DefaultWinRtOcrBackend()
+            res = ocr_backend.recognize_image(png_bytes, origin_x=x, origin_y=y, timeout_sec=10.0)
+            if getattr(res, "ok", False) and str(getattr(res, "text", "") or "").strip():
+                return str(res.text).strip(), str(getattr(res, "channel", "WINRT_OCR"))
         except Exception:
             pass
-        finally:
-            if tmp_path is not None:
-                try:
-                    tmp_path.unlink(missing_ok=True)
-                except Exception:
-                    pass
 
     if img_obj is not None:
         try:
