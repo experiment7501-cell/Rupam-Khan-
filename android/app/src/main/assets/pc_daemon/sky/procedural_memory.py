@@ -22,9 +22,10 @@ import re
 import sqlite3
 import threading
 import time
+import weakref
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
-from .durable_job_engine import configure_wal_connection
+from .durable_job_engine import _close_sqlite_holder, configure_wal_connection
 from .pc_privacy_firewall import PcPrivacyFirewall
 
 LOGGER = logging.getLogger("jarvis.pc_daemon.sky.procedural_memory")
@@ -93,25 +94,50 @@ class ProceduralMemoryStore:
         self.max_recipes = max(10, int(max_recipes))
         self._clock_ms_fn = clock_ms_fn or (lambda: int(time.time() * 1000))
         self._write_lock = threading.Lock()
-        self._conn = configure_wal_connection(self.db_path)
-        self._init_schema()
+        self._closed = False
+        self._db_holder: Dict[str, Any] = {"conn": None, "closed": False}
+        self._conn: Optional[sqlite3.Connection] = None
+        self._finalizer = weakref.finalize(self, _close_sqlite_holder, self._db_holder, self._write_lock)
+
+    def _ensure_conn_locked(self) -> Optional[sqlite3.Connection]:
+        if self._closed or self._db_holder.get("closed"):
+            return None
+        conn = self._db_holder.get("conn")
+        if conn is None:
+            conn = configure_wal_connection(self.db_path)
+            self._db_holder["conn"] = conn
+            self._conn = conn
+            self._init_schema_locked(conn)
+        return conn
+
+    def _ensure_conn(self) -> Optional[sqlite3.Connection]:
+        with self._write_lock:
+            return self._ensure_conn_locked()
+
+    @property
+    def has_open_connection(self) -> bool:
+        with self._write_lock:
+            return self._db_holder.get("conn") is not None and not self._db_holder.get("closed")
 
     def _run_write_txn(self, fn: Callable[[sqlite3.Connection], Any]) -> Any:
         with self._write_lock:
-            self._conn.execute("BEGIN IMMEDIATE")
+            conn = self._ensure_conn_locked()
+            if conn is None:
+                return None
+            conn.execute("BEGIN IMMEDIATE")
             try:
-                res = fn(self._conn)
-                self._conn.execute("COMMIT")
+                res = fn(conn)
+                conn.execute("COMMIT")
                 return res
             except BaseException:
                 try:
-                    self._conn.execute("ROLLBACK")
+                    conn.execute("ROLLBACK")
                 except sqlite3.Error:
                     pass
                 raise
 
-    def _init_schema(self) -> None:
-        self._conn.execute(
+    def _init_schema_locked(self, conn: sqlite3.Connection) -> None:
+        conn.execute(
             """
             CREATE TABLE IF NOT EXISTS procedural_recipes (
                 goal_key TEXT PRIMARY KEY,
@@ -127,7 +153,7 @@ class ProceduralMemoryStore:
             )
             """
         )
-        self._conn.execute(
+        conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_proc_app ON procedural_recipes(domain_app, last_verified_at_ms DESC)"
         )
 
@@ -247,7 +273,11 @@ class ProceduralMemoryStore:
         precondition_checker: Optional[Callable[[Dict[str, Any]], bool]] = None,
     ) -> Optional[ProceduralRecipe]:
         key = normalize_goal_key(goal, domain_app)
-        row = self._conn.execute("SELECT * FROM procedural_recipes WHERE goal_key = ?", (key,)).fetchone()
+        with self._write_lock:
+            conn = self._ensure_conn_locked()
+            if conn is None:
+                return None
+            row = conn.execute("SELECT * FROM procedural_recipes WHERE goal_key = ?", (key,)).fetchone()
         if row is None:
             return None
         now_ms = int(self._clock_ms_fn())
@@ -281,12 +311,8 @@ class ProceduralMemoryStore:
         )
 
     def close(self) -> None:
-        with self._write_lock:
-            try:
-                self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
-            except sqlite3.Error:
-                pass
-            try:
-                self._conn.close()
-            except sqlite3.Error:
-                pass
+        self._closed = True
+        self._conn = None
+        _close_sqlite_holder(self._db_holder, self._write_lock)
+        if getattr(self, "_finalizer", None) is not None and self._finalizer.alive:
+            self._finalizer.detach()

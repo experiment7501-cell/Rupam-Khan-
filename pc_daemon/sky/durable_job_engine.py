@@ -31,6 +31,7 @@ import subprocess
 import sys
 import threading
 import time
+import weakref
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from .pc_privacy_firewall import PcPrivacyFirewall
@@ -61,6 +62,26 @@ def configure_wal_connection(db_path: Path) -> sqlite3.Connection:
     conn.execute("PRAGMA foreign_keys=ON;")
     conn.execute("PRAGMA wal_autocheckpoint=1000;")
     return conn
+
+
+def _close_sqlite_holder(holder: Dict[str, Any], lock: threading.Lock) -> None:
+    """Safely checkpoints WAL and closes a lazily opened SQLite connection without retaining self."""
+    with lock:
+        if holder.get("closed"):
+            return
+        holder["closed"] = True
+        conn = holder.get("conn")
+        holder["conn"] = None
+        if conn is None:
+            return
+        try:
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+        except sqlite3.Error as exc:
+            LOGGER.debug("WAL checkpoint on close skipped: %s", exc)
+        try:
+            conn.close()
+        except sqlite3.Error:
+            pass
 
 
 def kill_process_tree_by_pid(pid: int, *, timeout_sec: float = 3.0) -> bool:
@@ -166,29 +187,50 @@ class DurableJobEngine:
         self._child_pids: Dict[str, List[int]] = {}
         self._unacked_events: List[Dict[str, Any]] = []
         self._closed = False
+        self._db_holder: Dict[str, Any] = {"conn": None, "closed": False}
+        self._conn: Optional[sqlite3.Connection] = None
+        self._finalizer = weakref.finalize(self, _close_sqlite_holder, self._db_holder, self._write_lock)
 
-        self._conn = configure_wal_connection(self.db_path)
-        self._init_schema_and_recover()
+    def _ensure_conn_locked(self) -> Optional[sqlite3.Connection]:
+        if self._closed or self._db_holder.get("closed"):
+            return None
+        conn = self._db_holder.get("conn")
+        if conn is None:
+            conn = configure_wal_connection(self.db_path)
+            self._db_holder["conn"] = conn
+            self._conn = conn
+            self._init_schema_and_recover_locked(conn)
+        return conn
+
+    def _ensure_conn(self) -> Optional[sqlite3.Connection]:
+        with self._write_lock:
+            return self._ensure_conn_locked()
+
+    @property
+    def has_open_connection(self) -> bool:
+        with self._write_lock:
+            return self._db_holder.get("conn") is not None and not self._db_holder.get("closed")
 
     def _run_write_txn(self, fn: Callable[[sqlite3.Connection], Any]) -> Any:
         with self._write_lock:
-            if self._closed:
+            conn = self._ensure_conn_locked()
+            if conn is None:
                 return None
-            self._conn.execute("BEGIN IMMEDIATE")
+            conn.execute("BEGIN IMMEDIATE")
             try:
-                result = fn(self._conn)
-                self._conn.execute("COMMIT")
+                result = fn(conn)
+                conn.execute("COMMIT")
                 return result
             except BaseException:
                 try:
-                    self._conn.execute("ROLLBACK")
+                    conn.execute("ROLLBACK")
                 except sqlite3.Error:
                     pass
                 raise
 
-    def _init_schema_and_recover(self) -> None:
+    def _init_schema_and_recover_locked(self, conn: sqlite3.Connection) -> None:
         # Run additive DDL outside active BEGIN IMMEDIATE transactions
-        self._conn.execute(
+        conn.execute(
             """
             CREATE TABLE IF NOT EXISTS jobs (
                 job_id TEXT PRIMARY KEY,
@@ -209,7 +251,7 @@ class DurableJobEngine:
             )
             """
         )
-        self._conn.execute(
+        conn.execute(
             """
             CREATE TABLE IF NOT EXISTS job_checkpoints (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -224,17 +266,18 @@ class DurableJobEngine:
             )
             """
         )
-        self._conn.execute(
+        conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_jobs_status_updated ON jobs(status, updated_at_ms DESC)"
         )
-        self._conn.execute(
+        conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_job_ckpt_job ON job_checkpoints(job_id, step_index)"
         )
 
         # Recover any orphaned RUNNING jobs from a prior crash/restart
         now_ms = int(time.time() * 1000)
-        self._run_write_txn(
-            lambda c: c.execute(
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.execute(
                 """
                 UPDATE jobs
                    SET status = ?, error_code = 'DAEMON_RESTARTED',
@@ -244,30 +287,47 @@ class DurableJobEngine:
                 """,
                 (JOB_INTERRUPTED_RECOVERABLE, now_ms, JOB_RUNNING),
             )
-        )
-        self._prune_retention()
+            conn.execute("COMMIT")
+        except BaseException:
+            try:
+                conn.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            raise
+        self._prune_retention_locked(conn)
+
+    def _prune_retention_locked(self, conn: sqlite3.Connection) -> None:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            row = conn.execute("SELECT COUNT(*) FROM jobs").fetchone()
+            total = int(row[0]) if row else 0
+            if total > self.max_retained_jobs:
+                excess = total - self.max_retained_jobs
+                conn.execute(
+                    """
+                    DELETE FROM jobs
+                     WHERE job_id IN (
+                        SELECT job_id FROM jobs
+                         WHERE status IN ('COMPLETED', 'FAILED', 'CANCELLED')
+                         ORDER BY updated_at_ms ASC
+                         LIMIT ?
+                     )
+                    """,
+                    (excess,),
+                )
+            conn.execute("COMMIT")
+        except BaseException:
+            try:
+                conn.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            raise
 
     def _prune_retention(self) -> None:
-        def _prune(c: sqlite3.Connection) -> None:
-            row = c.execute("SELECT COUNT(*) FROM jobs").fetchone()
-            total = int(row[0]) if row else 0
-            if total <= self.max_retained_jobs:
-                return
-            excess = total - self.max_retained_jobs
-            c.execute(
-                """
-                DELETE FROM jobs
-                 WHERE job_id IN (
-                    SELECT job_id FROM jobs
-                     WHERE status IN ('COMPLETED', 'FAILED', 'CANCELLED')
-                     ORDER BY updated_at_ms ASC
-                     LIMIT ?
-                 )
-                """,
-                (excess,),
-            )
-
-        self._run_write_txn(_prune)
+        with self._write_lock:
+            conn = self._ensure_conn_locked()
+            if conn is not None:
+                self._prune_retention_locked(conn)
 
     def _row_to_record(self, row: sqlite3.Row) -> DurableJobRecord:
         try:
@@ -491,14 +551,22 @@ class DurableJobEngine:
         return rec
 
     def get_job(self, job_id: str) -> Optional[DurableJobRecord]:
-        row = self._conn.execute("SELECT * FROM jobs WHERE job_id = ?", (str(job_id),)).fetchone()
-        return self._row_to_record(row) if row is not None else None
+        with self._write_lock:
+            conn = self._ensure_conn_locked()
+            if conn is None:
+                return None
+            row = conn.execute("SELECT * FROM jobs WHERE job_id = ?", (str(job_id),)).fetchone()
+            return self._row_to_record(row) if row is not None else None
 
     def get_checkpoints(self, job_id: str) -> List[Dict[str, Any]]:
-        rows = self._conn.execute(
-            "SELECT * FROM job_checkpoints WHERE job_id = ? ORDER BY step_index ASC, id ASC",
-            (str(job_id),),
-        ).fetchall()
+        with self._write_lock:
+            conn = self._ensure_conn_locked()
+            if conn is None:
+                return []
+            rows = conn.execute(
+                "SELECT * FROM job_checkpoints WHERE job_id = ? ORDER BY step_index ASC, id ASC",
+                (str(job_id),),
+            ).fetchall()
         out: List[Dict[str, Any]] = []
         for r in rows:
             try:
@@ -519,17 +587,21 @@ class DurableJobEngine:
 
     def list_jobs(self, *, status: Optional[str] = None, limit: int = 50) -> List[DurableJobRecord]:
         cap = max(1, min(200, int(limit)))
-        if status:
-            rows = self._conn.execute(
-                "SELECT * FROM jobs WHERE status = ? ORDER BY updated_at_ms DESC LIMIT ?",
-                (str(status), cap),
-            ).fetchall()
-        else:
-            rows = self._conn.execute(
-                "SELECT * FROM jobs ORDER BY updated_at_ms DESC LIMIT ?",
-                (cap,),
-            ).fetchall()
-        return [self._row_to_record(r) for r in rows]
+        with self._write_lock:
+            conn = self._ensure_conn_locked()
+            if conn is None:
+                return []
+            if status:
+                rows = conn.execute(
+                    "SELECT * FROM jobs WHERE status = ? ORDER BY updated_at_ms DESC LIMIT ?",
+                    (str(status), cap),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM jobs ORDER BY updated_at_ms DESC LIMIT ?",
+                    (cap,),
+                ).fetchall()
+            return [self._row_to_record(r) for r in rows]
 
     def _launch_job_task(
         self,
@@ -650,15 +722,8 @@ class DurableJobEngine:
         self.close()
 
     def close(self) -> None:
-        with self._write_lock:
-            if self._closed:
-                return
-            self._closed = True
-            try:
-                self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
-            except sqlite3.Error as exc:
-                LOGGER.debug("WAL checkpoint on close skipped: %s", exc)
-            try:
-                self._conn.close()
-            except sqlite3.Error:
-                pass
+        self._closed = True
+        self._conn = None
+        _close_sqlite_holder(self._db_holder, self._write_lock)
+        if getattr(self, "_finalizer", None) is not None and self._finalizer.alive:
+            self._finalizer.detach()

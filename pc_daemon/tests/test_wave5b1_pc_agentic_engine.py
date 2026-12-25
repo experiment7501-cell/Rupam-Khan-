@@ -440,8 +440,9 @@ class Wave5B1CdpBrowserTests(unittest.TestCase):
         asyncio.run(_run())
 
     def test_managed_profile_fallback_and_password_redaction_and_errors(self) -> None:
-        argv = build_managed_browser_launch_argv("chrome.exe", port=9225, profile_dir=Path("C:/Jarvis/Profile"))
-        self.assertIn("--user-data-dir=C:/Jarvis/Profile", argv)
+        profile_path = Path("C:/Jarvis/Profile")
+        argv = build_managed_browser_launch_argv("chrome.exe", port=9225, profile_dir=profile_path)
+        self.assertIn(f"--user-data-dir={os.path.normpath(str(profile_path))}", argv)
         self.assertIn("--remote-debugging-port=9225", argv)
 
         redacted = redact_dom_tree_passwords([{"role": "textbox", "inputType": "password", "value": "hunter2"}])
@@ -866,6 +867,25 @@ class Wave5B1ProductionAuditIntegrationTests(unittest.TestCase):
                     await srv.stop()
 
         asyncio.run(_run())
+
+    def test_daemon_init_opens_zero_sqlite_handles_before_first_use(self) -> None:
+        from jarvis_pc_daemon import JarvisPcDaemonServer
+
+        with tempfile.TemporaryDirectory() as td:
+            ws = Path(td)
+            srv = JarvisPcDaemonServer(
+                config={"deviceId": "pc_lazy", "deviceName": "LazyPC", "token": "tok_lazy_1234567890", "wssPort": 0, "udpPort": 0},
+                workspace_root=ws,
+                dry_run_os_effects=True,
+                install_os_hooks=False,
+                enable_udp_discovery=False,
+                enable_mdns=False,
+            )
+            # Zero open SQLite handles or files immediately after __init__ (prevents Windows WinError 32!)
+            self.assertFalse(srv.durable_jobs.has_open_connection)
+            self.assertFalse(srv.procedural_memory.has_open_connection)
+            self.assertFalse((ws / ".jarvis_jobs.sqlite3").exists())
+            self.assertFalse((ws / ".jarvis_procedural.sqlite3").exists())
 
 
 if __name__ == "__main__":
