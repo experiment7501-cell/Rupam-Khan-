@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="920" viewBox="0 0 1200 920" role="img" aria-label="JARVIS AI Assistant V7.5 System Architecture and Zero-Trust Privacy Flow">
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="920" viewBox="0 0 1200 920" role="img" aria-label="Jovin System Architecture and Zero-Trust Privacy Flow">
   <defs>
     <linearGradient id="archBg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#111718"/>
@@ -41,7 +41,7 @@
   <rect x="10" y="10" width="1180" height="900" rx="32" fill="none" stroke="#FAF7F2" stroke-opacity="0.06" stroke-width="1"/>
 
   <!-- Header -->
-  <text x="600" y="58" text-anchor="middle" fill="#FAF7F2" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="28" font-weight="800" letter-spacing="-0.4">JARVIS V7.5 — System Architecture &amp; Privacy Flow</text>
+  <text x="600" y="58" text-anchor="middle" fill="#FAF7F2" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="28" font-weight="800" letter-spacing="-0.4">Jovin — System Architecture &amp; Privacy Flow</text>
   <text x="600" y="88" text-anchor="middle" fill="#B5C8C6" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="16.5" font-weight="500">Multimodal Inputs · On-Device Arbitration · Dynamic Gemini Engine · Dual Android &amp; Windows Execution</text>
   <line x1="60" y1="108" x2="1140" y2="108" stroke="#2C4240" stroke-width="1.2"/>
 
