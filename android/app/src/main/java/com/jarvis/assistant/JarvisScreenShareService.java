@@ -512,6 +512,16 @@ public class JarvisScreenShareService extends Service {
     }
 
     @Override
+    public void onTimeout(int startId) {
+        stopScreenCapture("FGS timeout");
+    }
+
+    @Override
+    public void onTimeout(int startId, int fgsType) {
+        stopScreenCapture("FGS timeout");
+    }
+
+    @Override
     public void onDestroy() {
         boolean wasRunning = running;
         running = false;

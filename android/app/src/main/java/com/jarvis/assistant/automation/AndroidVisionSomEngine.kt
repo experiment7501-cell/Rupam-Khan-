@@ -43,7 +43,8 @@ class AndroidVisionSomEngine(
         .readTimeout(10, TimeUnit.SECONDS)
         .writeTimeout(10, TimeUnit.SECONDS)
         .addInterceptor(com.jarvis.assistant.privacy.NetworkUrlPolicy.okHttpInterceptor())
-        .build()
+        .build(),
+    private val screenshotRateLimiter: ScreenshotRateLimiter = ScreenshotRateLimiter()
 ) {
 
     suspend fun locateTargetWithVision(
@@ -72,6 +73,14 @@ class AndroidVisionSomEngine(
         ).take(2)
         if (candidates.isEmpty()) {
             return VisionSomTapTarget(false, reason = "NO_VISION_MODEL_RESOLVED")
+        }
+
+        val waitMs = screenshotRateLimiter.remainingWaitMs()
+        if (waitMs > 0L) {
+            kotlinx.coroutines.delay(waitMs)
+        }
+        if (!screenshotRateLimiter.tryAcquire()) {
+            return VisionSomTapTarget(false, reason = "SCREENSHOT_RATE_LIMITED")
         }
 
         val rawBitmap = captureRamBitmap(service)

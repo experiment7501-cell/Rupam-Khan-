@@ -1005,6 +1005,16 @@ public class JarvisVoiceService extends Service {
     }
 
     @Override
+    public void onTimeout(int startId) {
+        stopHandsFreeService();
+    }
+
+    @Override
+    public void onTimeout(int startId, int fgsType) {
+        stopHandsFreeService();
+    }
+
+    @Override
     public void onDestroy() {
         if (activeServiceInstance == this) {
             activeServiceInstance = null;

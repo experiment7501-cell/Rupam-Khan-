@@ -1080,6 +1080,9 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                         }
                         return
                     }
+                    if (MacroSafetyGate.isVoiceKillSwitch(text)) {
+                        com.jarvis.assistant.automation.TaskEpochCoordinator.abortAndPivot(reason = "voice_stop_intent")
+                    }
                     if (macroState.value.isActive && MacroSafetyGate.isVoiceKillSwitch(text)) {
                         macroOrchestrator.cancelActiveMacro("Cancelled by voice command")
                         showToast("Macro stopped.")
@@ -1917,7 +1920,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                                     functionDeclarations = reconnectBuilt.second,
                                     webSearchEnabled = sSnap.webSearchEnabled,
                                     voiceName = reconnectBuilt.third,
-                                    enableAffectiveDialog = true
+                                    enableAffectiveDialog = false
                                 )
                             }
                         }
@@ -2944,7 +2947,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 functionDeclarations = prep.declarations,
                 webSearchEnabled = currentSettings.webSearchEnabled,
                 voiceName = prep.lockedVoice,
-                enableAffectiveDialog = true
+                enableAffectiveDialog = false
             )
         }
     }

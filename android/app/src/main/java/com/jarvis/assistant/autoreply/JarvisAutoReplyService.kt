@@ -68,6 +68,27 @@ class JarvisAutoReplyService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onTimeout(startId: Int) {
+        stopFromTimeout()
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopFromTimeout()
+    }
+
+    private fun stopFromTimeout() {
+        isRunning = false
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+        }
+        stopSelf()
+    }
+
     override fun onDestroy() {
         isRunning = false
         scope.cancel()

@@ -304,12 +304,15 @@ class NativeAudioEngine(private val appContext: Context) {
             } else {
                 releaseHardwareEffects()
             }
-            val routeProfile = resolvePlaybackRouteProfile(
+            val routeProfile = BluetoothAudioRouter.resolveUnifiedCommProfile(
                 isHeadsetConnected = initialHeadset,
                 hardwareAecAttached = hardwareAecAttached.get(),
                 hardwareCallAecMode = devCallAecMode
             )
             activeRouteProfile = routeProfile
+            if (initialHeadset && devCallAecMode) {
+                bindPreferredBluetoothInputDevice(record)
+            }
 
             val track = createConfiguredAudioTrack(routeProfile)
             if (track == null || track.state != AudioTrack.STATE_INITIALIZED) {
@@ -685,6 +688,17 @@ class NativeAudioEngine(private val appContext: Context) {
                     audioRecord?.let { rec ->
                         if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
                             rec.startRecording()
+                            if (activeRouteProfile.isHeadsetOrEarbudsConnected &&
+                                isHardwareCallAecModeEnabled(appContext)
+                            ) {
+                                audioTrack?.let { tr ->
+                                    val primer = BluetoothAudioRouter.buildSilencePrimerPcm()
+                                    runCatching {
+                                        if (tr.playState != AudioTrack.PLAYSTATE_PLAYING) tr.play()
+                                        tr.write(primer, 0, primer.size, AudioTrack.WRITE_NON_BLOCKING)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -818,7 +832,12 @@ class NativeAudioEngine(private val appContext: Context) {
                                         silenceDurationMs = vapSilenceDurationMs,
                                         utteranceDurationMs = vapSpeechDurationMs
                                     )
-                                    if (vapDecision.shouldDispatchAudioStreamEnd) {
+                                    if (vapDecision.shouldDispatchAudioStreamEnd &&
+                                        BluetoothAudioRouter.shouldDispatchAudioStreamEndForPause(
+                                            micMutedOrPausedOrClosed = isOutboundMicSuppressed(),
+                                            silenceDurationMs = vapSilenceDurationMs
+                                        )
+                                    ) {
                                         audioStreamEndSentForUtterance = true
                                         uplinkSpeechActive.set(false)
                                         vapSpeechDurationMs = 0L
@@ -1186,7 +1205,7 @@ class NativeAudioEngine(private val appContext: Context) {
         val bufferSizeBytes = max(minRecBuf * 2, CAPTURE_CHUNK_BYTES * 6)
         // Default: wideband VOICE_RECOGNITION (fallback MIC) on MODE_NORMAL.
         // Optional Dev Vault Hardware Call-AEC Mode: VOICE_COMMUNICATION first.
-        val sources = if (useHardwareCallAec && !isHeadset) {
+        val sources = if (useHardwareCallAec) {
             intArrayOf(
                 MediaRecorder.AudioSource.VOICE_COMMUNICATION,
                 MediaRecorder.AudioSource.VOICE_RECOGNITION,
@@ -1334,6 +1353,9 @@ class NativeAudioEngine(private val appContext: Context) {
                             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
                                 if (!audioFocusTransientLost.getAndSet(true)) {
                                     uplinkSpeechActive.set(false)
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                        runCatching { am.clearCommunicationDevice() }
+                                    }
                                     onAudioStreamEndNeededCallback?.invoke("audio_focus_loss_transient")
                                 }
                             }
@@ -1343,6 +1365,9 @@ class NativeAudioEngine(private val appContext: Context) {
                             AudioManager.AUDIOFOCUS_LOSS -> {
                                 audioFocusTransientLost.set(true)
                                 uplinkSpeechActive.set(false)
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                    runCatching { am.clearCommunicationDevice() }
+                                }
                                 onAudioStreamEndNeededCallback?.invoke("audio_focus_loss_permanent")
                                 onAudioFocusPermanentLossCallback?.invoke()
                             }
@@ -1365,6 +1390,39 @@ class NativeAudioEngine(private val appContext: Context) {
         }
     }
 
+    private fun bindPreferredBluetoothInputDevice(record: AudioRecord) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        val am = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        runCatching {
+            val activeOut = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                am.communicationDevice?.let { d ->
+                    AudioDeviceCandidate(
+                        id = d.id,
+                        type = d.type,
+                        productName = d.productName?.toString().orEmpty(),
+                        address = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) d.address else ""
+                    )
+                }
+            } else null
+            val inputs = am.getDevices(AudioManager.GET_DEVICES_INPUTS)
+            val inputCandidates = inputs.map { d ->
+                AudioDeviceCandidate(
+                    id = d.id,
+                    type = d.type,
+                    productName = d.productName?.toString().orEmpty(),
+                    address = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) d.address else ""
+                )
+            }
+            val matched = BluetoothAudioRouter.findMatchingBluetoothInput(activeOut, inputCandidates)
+            if (matched != null) {
+                val inputInfo = inputs.firstOrNull { it.id == matched.id }
+                if (inputInfo != null) {
+                    record.setPreferredDevice(inputInfo)
+                }
+            }
+        }
+    }
+
     @androidx.annotation.RequiresApi(Build.VERSION_CODES.S)
     private fun applyApi31CommunicationDeviceSafe(am: AudioManager, isHeadset: Boolean) {
         val hasBtConnect = ContextCompat.checkSelfPermission(
@@ -1384,39 +1442,59 @@ class NativeAudioEngine(private val appContext: Context) {
         }.getOrDefault(false)
 
         if (isHeadset && wiredHeadphonesOnly) {
-            // 3.5mm output-only headphones are absent from availableCommunicationDevices:
-            // leave default wired routing active instead of forcing speakerphone or crashing.
             cancelPendingBtFallback()
             runCatching { am.clearCommunicationDevice() }
             return
         }
 
-        val btTarget = if (isHeadset && hasBtConnect) {
-            available.firstOrNull {
-                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
-                    it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+        val candidates = if (isHeadset) {
+            available.map {
+                AudioDeviceCandidate(
+                    id = it.id,
+                    type = it.type,
+                    productName = it.productName?.toString().orEmpty(),
+                    address = it.address
+                )
             }
-        } else null
-        val wiredTarget = if (isHeadset) {
-            available.firstOrNull {
-                it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
-                    it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+        } else {
+            available.filter { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }.map {
+                AudioDeviceCandidate(
+                    id = it.id,
+                    type = it.type,
+                    productName = it.productName?.toString().orEmpty(),
+                    address = it.address
+                )
             }
-        } else null
+        }
 
-        val target = btTarget ?: wiredTarget ?: speakerDevice ?: return
-        val isBluetoothTarget = target.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
-            target.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+        val selectedCand = BluetoothAudioRouter.selectBestCommunicationDevice(candidates, hasBtConnect)
+        val target = selectedCand?.let { sel -> available.firstOrNull { it.id == sel.id } } ?: speakerDevice ?: return
+        val isBluetoothTarget = BluetoothAudioRouter.isBluetoothCommType(target.type)
 
-        val accepted = try {
+        // Avoid redundant setCommunicationDevice glitches when already routed to the exact same device ID
+        val currentId = runCatching { am.communicationDevice?.id }.getOrNull()
+        if (!BluetoothAudioRouter.shouldCallSetCommunicationDevice(currentId, selectedCand)) {
+            if (isBluetoothTarget) {
+                btDeviceConfirmedAtMs = System.currentTimeMillis()
+                cancelPendingBtFallback()
+            }
+            return
+        }
+
+        var accepted = try {
             am.setCommunicationDevice(target)
         } catch (iae: IllegalArgumentException) {
             JarvisPipelineDiagnostics.recordError(
                 "NativeAudioEngine",
-                "setCommunicationDevice IllegalArgumentException for type=${target.type}; falling back",
+                "setCommunicationDevice IllegalArgumentException for type=${target.type}; retrying once after clear",
                 iae
             )
             false
+        }
+        if (!accepted) {
+            // Clean single retry via clearCommunicationDevice()
+            runCatching { am.clearCommunicationDevice() }
+            accepted = runCatching { am.setCommunicationDevice(target) }.getOrDefault(false)
         }
         if (!accepted) {
             runCatching { am.clearCommunicationDevice() }
@@ -1822,7 +1900,7 @@ class NativeAudioEngine(private val appContext: Context) {
                     runCatching { newRec?.startRecording() }
                 }
 
-                val nextProfile = resolvePlaybackRouteProfile(
+                val nextProfile = BluetoothAudioRouter.resolveUnifiedCommProfile(
                     isHeadsetConnected = isHeadset,
                     hardwareAecAttached = hardwareAecAttached.get(),
                     hardwareCallAecMode = devCallAecMode
@@ -1853,7 +1931,7 @@ class NativeAudioEngine(private val appContext: Context) {
                 }
             }
         } else {
-            activeRouteProfile = resolvePlaybackRouteProfile(
+            activeRouteProfile = BluetoothAudioRouter.resolveUnifiedCommProfile(
                 isHeadsetConnected = isHeadset,
                 hardwareAecAttached = hardwareAecAttached.get(),
                 hardwareCallAecMode = devCallAecMode

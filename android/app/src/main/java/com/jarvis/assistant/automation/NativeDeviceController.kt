@@ -112,6 +112,27 @@ class NativeDeviceController(private val appContext: Context) {
      * active Screen Sharing (Android 10-16 Background Activity Launch exemption via AccessibilityService
      * + Android 14+ MODE_BACKGROUND_ACTIVITY_START_ALLOWED).
      */
+    val dynamicDirectory: DynamicDeviceDirectory by lazy {
+        DynamicDeviceDirectory(
+            backend = RealDynamicDeviceBackend(
+                appContext = appContext,
+                audioAecModeProvider = {
+                    if (com.jarvis.assistant.voice.NativeAudioEngine.isHardwareCallAecModeEnabled(appContext)) "HW" else "SW"
+                }
+            )
+        )
+    }
+
+    fun getDeviceLiveContextJson(): JSONObject = dynamicDirectory.getDeviceLiveContext().toJson()
+
+    fun resolveContactDynamicJson(
+        query: String,
+        aliases: List<com.jarvis.assistant.data.ContactAliasRecord> = emptyList()
+    ): JSONObject = dynamicDirectory.resolveContactDynamic(query, aliases).toJson()
+
+    fun resolveAppOrIntentDynamicJson(rawQuery: String): JSONObject =
+        dynamicDirectory.resolveAppOrIntentDynamic(rawQuery).toJson()
+
     private fun startActivityBackgroundSafe(intent: Intent) {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val a11y = JarvisAccessibilityService.getInstance()
@@ -122,12 +143,8 @@ class NativeDeviceController(private val appContext: Context) {
             }.getOrDefault(false)
             if (startedViaA11y) return
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            val opts = ActivityOptions.makeBasic().apply {
-                setPendingIntentBackgroundActivityStartMode(
-                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
-                )
-            }
+        val opts = DynamicDeviceDirectory.createBalSafeActivityOptions()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && opts != null) {
             runCatching { appContext.startActivity(intent, opts.toBundle()) }
                 .onFailure { appContext.startActivity(intent) }
         } else {
@@ -450,10 +467,17 @@ class NativeDeviceController(private val appContext: Context) {
         }
         val clamped = levelPercent.coerceIn(0, 100)
         val max = am.getStreamMaxVolume(stream)
+        val before = runCatching { am.getStreamVolume(stream) }.getOrDefault(-1)
         val target = ((clamped / 100f) * max).toInt().coerceIn(0, max)
         return try {
             am.setStreamVolume(stream, target, AudioManager.FLAG_SHOW_UI)
-            true to "Set ${streamName.ifBlank { "media" }} volume to $clamped%."
+            val after = runCatching { am.getStreamVolume(stream) }.getOrDefault(target)
+            if (before >= 0 && before != target && after == before) {
+                false to "BG_AUDIO_HARDENING_BLOCKED: Background mein system ne volume change block kar diya."
+            } else {
+                val actualPct = if (max > 0) ((after * 100f) / max).toInt().coerceIn(0, 100) else clamped
+                true to "Set ${streamName.ifBlank { "media" }} volume to $actualPct%."
+            }
         } catch (e: Exception) {
             false to "Could not change volume: ${e.message ?: "DND restriction"}"
         }

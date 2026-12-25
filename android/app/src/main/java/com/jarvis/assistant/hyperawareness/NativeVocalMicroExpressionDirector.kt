@@ -216,9 +216,6 @@ object NativeVocalMicroExpressionDirector {
                 if (SURPRISE_OR_EXCITE_REGEX.containsMatchIn(userText) && stage >= 4) {
                     candidates.add(NativeVocalMicroExpression.PLAYFUL_MOCK_SHOCK_YELL)
                 }
-                if (stage >= 2) {
-                    candidates.add(NativeVocalMicroExpression.CONSPIRATORIAL_WHISPER_TEASE)
-                }
                 candidates.add(NativeVocalMicroExpression.CELEBRATORY_LAUGH_CHEER)
                 candidates.add(NativeVocalMicroExpression.GENUINE_WARM_CHUCKLE)
                 candidates.add(NativeVocalMicroExpression.AUDIBLE_SMILE_IN_VOICE)

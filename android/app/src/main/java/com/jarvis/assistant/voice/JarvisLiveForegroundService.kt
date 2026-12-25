@@ -284,6 +284,16 @@ class JarvisLiveForegroundService : Service() {
         stopSelf()
     }
 
+    override fun onTimeout(startId: Int) {
+        onControlAction?.invoke(ACTION_STOP)
+        stopSelfSafe()
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        onControlAction?.invoke(ACTION_STOP)
+        stopSelfSafe()
+    }
+
     override fun onDestroy() {
         running = false
         liveVoiceSessionActive = false

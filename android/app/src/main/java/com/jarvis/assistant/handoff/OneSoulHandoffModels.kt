@@ -25,6 +25,9 @@ object OneSoulWireTypes {
     const val SKY_APPROVAL_RESOLVED = "sky_approval_resolved"
     const val SKY_CHAIN_PROGRESS = "sky_chain_progress"
     const val KILL_SWITCH_TRIGGERED = "kill_switch_triggered"
+    const val CONDITIONAL_WATCHER_EVENT = "conditional_watcher_event"
+    const val PC_JOB_EVENT = "pc_job_event"
+    const val PC_JOB_PROGRESS = "pc_job_progress"
 
     val ALL_CANONICAL_INBOUND: Set<String> = setOf(
         ONE_SOUL_SYNC,
@@ -40,7 +43,10 @@ object OneSoulWireTypes {
         SKY_APPROVAL_RESOLVED,
         SKY_CHAIN_PROGRESS,
         KILL_SWITCH_TRIGGERED,
-        "KILL_SWITCH_TRIGGERED"
+        "KILL_SWITCH_TRIGGERED",
+        CONDITIONAL_WATCHER_EVENT,
+        PC_JOB_EVENT,
+        PC_JOB_PROGRESS
     )
 }
 
@@ -170,6 +176,17 @@ data class ChainProgressState(
 )
 
 @Keep
+data class PcJobEventState(
+    val jobId: String,
+    val status: String, // PAUSED_FOR_APPROVAL | PAUSED_DESKTOP_LOCKED | COMPLETED | FAILED | CANCELLED | RUNNING
+    val summary: String,
+    val approvalId: String = "",
+    val stepIndex: Int = 0,
+    val eventId: String = "",
+    val updatedAtMs: Long = 0L
+)
+
+@Keep
 data class HandoffRuntimeState(
     val tunnelConnected: Boolean = false,
     val pcActivity: PcActivitySnapshotState = PcActivitySnapshotState(),
@@ -183,7 +200,9 @@ data class HandoffRuntimeState(
     val lastTaskWatcherSummary: String = "",
     val lastPatternProposalSummary: String = "",
     val activePatternProposalId: String = "",
-    val activePatternProposalExpiresMs: Long = 0L
+    val activePatternProposalExpiresMs: Long = 0L,
+    val lastPcJobEvent: PcJobEventState? = null,
+    val recentWatcherAlerts: List<String> = emptyList()
 )
 
 /**

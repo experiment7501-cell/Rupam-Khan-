@@ -108,6 +108,29 @@ class SentinelGuardService : Service(), SensorEventListener {
         return START_STICKY
     }
 
+    override fun onTimeout(startId: Int) {
+        stopFromTimeout()
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopFromTimeout()
+    }
+
+    private fun stopFromTimeout() {
+        chargerDisconnectGraceJob?.cancel()
+        unregisterMotionSensors()
+        unregisterSafeSystemReceivers()
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+        }
+        stopSelf()
+    }
+
     override fun onDestroy() {
         chargerDisconnectGraceJob?.cancel()
         unregisterMotionSensors()

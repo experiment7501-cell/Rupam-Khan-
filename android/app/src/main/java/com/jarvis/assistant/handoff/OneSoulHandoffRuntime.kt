@@ -119,6 +119,8 @@ class OneSoulHandoffRuntime private constructor(private val appContext: Context)
 
     private val seenTurnIds = ConcurrentHashMap.newKeySet<String>()
     private val ackedHandoffIds = ConcurrentHashMap.newKeySet<String>()
+    private val seenPcJobEventKeys = ConcurrentHashMap.newKeySet<String>()
+    private val seenWatcherEventKeys = ConcurrentHashMap.newKeySet<String>()
     private val outboxQueue = ArrayDeque<String>()
 
     private val _state = MutableStateFlow(HandoffRuntimeState())
@@ -678,6 +680,13 @@ class OneSoulHandoffRuntime private constructor(private val appContext: Context)
                     com.jarvis.assistant.sky.SkyVoiceEndpointState.fromJson(envelope)
                 )
             }
+            OneSoulWireTypes.CONDITIONAL_WATCHER_EVENT -> {
+                handleConditionalWatcherEvent(envelope)
+            }
+            OneSoulWireTypes.PC_JOB_EVENT,
+            OneSoulWireTypes.PC_JOB_PROGRESS -> {
+                handlePcJobEvent(envelope)
+            }
             "sky_visual_spotlight" -> {
                 // Visual spotlight HUD is Windows PC-only; Android automation runs 100% overlay-free.
                 false
@@ -685,6 +694,151 @@ class OneSoulHandoffRuntime private constructor(private val appContext: Context)
             else -> false
         }
     }
+
+    internal fun handleConditionalWatcherEvent(envelope: JSONObject): Boolean {
+        val watcherId = envelope.optString("watcher_id", envelope.optString("id", "")).trim()
+        val eventKind = envelope.optString("kind", envelope.optString("event_type", "alert")).trim()
+        val summary = envelope.optString("summary", envelope.optString("message", "PC watcher alert.")).trim()
+        val ts = envelope.optLong("timestamp_ms", 0L)
+        val dedupKey = "${watcherId}|${eventKind}|${ts}|${summary.take(40)}"
+        if (!seenWatcherEventKeys.add(dedupKey)) return true
+        val now = clockMs()
+        publishState { cur ->
+            val updated = (listOf(summary) + cur.recentWatcherAlerts).distinct().take(10)
+            cur.copy(recentWatcherAlerts = updated, lastTaskWatcherSummary = summary)
+        }
+        proactiveArbiter.submit(
+            ProactiveAnnouncement(
+                id = "cw_${watcherId.ifBlank { UUID.randomUUID().toString() }}",
+                priority = ProactiveEventPriority.TASK_WATCHER,
+                spokenText = summary,
+                createdAtMs = now,
+                expiresAtMs = now + 60_000L,
+                openFollowUpMic = false,
+                metadataKind = "conditional_watcher"
+            )
+        )
+        return true
+    }
+
+    internal fun handlePcJobEvent(envelope: JSONObject): Boolean {
+        val jobObj = envelope.optJSONObject("job") ?: envelope
+        val jobId = jobObj.optString("job_id", jobObj.optString("jobId", envelope.optString("job_id", ""))).trim()
+        val status = jobObj.optString("status", envelope.optString("status", "")).trim().uppercase()
+        if (jobId.isEmpty() || status.isEmpty()) return false
+        val stepIndex = jobObj.optInt("step_index", jobObj.optInt("stepIndex", envelope.optInt("step_index", 0)))
+        val approvalId = jobObj.optString("approval_id", jobObj.optString("approvalId", envelope.optString("approval_id", ""))).trim()
+        val summary = jobObj.optString("pending_question", "").trim()
+            .ifBlank { jobObj.optString("summary", "").trim() }
+            .ifBlank { jobObj.optString("message", "").trim() }
+            .ifBlank { envelope.optString("summary", envelope.optString("message", "PC job $status")).trim() }
+        val updatedTs = jobObj.optLong("updated_at_ms", envelope.optLong("timestamp_ms", 0L))
+        val eventId = envelope.optString("event_id", "${jobId}:${status}:${stepIndex}:${approvalId}:${updatedTs}").trim()
+        if (!seenPcJobEventKeys.add(eventId)) return true
+        val now = clockMs()
+        val rec = PcJobEventState(
+            jobId = jobId,
+            status = status,
+            summary = summary,
+            approvalId = approvalId,
+            stepIndex = stepIndex,
+            eventId = eventId,
+            updatedAtMs = if (updatedTs > 0L) updatedTs else now
+        )
+        publishState { cur ->
+            val nextApproval = if (status == "PAUSED_FOR_APPROVAL" && approvalId.isNotBlank()) {
+                PendingPcApproval(
+                    approvalId = approvalId,
+                    chainId = jobId,
+                    summary = summary,
+                    tier = "TIER_C",
+                    expiresAtMs = now + DEFAULT_APPROVAL_TTL_MS,
+                    createdAtMs = now
+                )
+            } else if (status in setOf("COMPLETED", "FAILED", "CANCELLED") &&
+                cur.pendingPcApproval?.chainId == jobId
+            ) {
+                null
+            } else {
+                cur.pendingPcApproval
+            }
+            cur.copy(lastPcJobEvent = rec, pendingPcApproval = nextApproval)
+        }
+        val spoken = when (status) {
+            "PAUSED_FOR_APPROVAL" -> "PC ka kaam aapki permission ke liye ruka hai: $summary. Approve kar doon?"
+            "PAUSED_DESKTOP_LOCKED" -> "PC lock hai, isliye kaam ruka hua hai. Unlock karte hi resume kar doonga."
+            "COMPLETED" -> "PC ka kaam poora ho gaya: $summary."
+            "FAILED" -> "PC par ye kaam poora nahi ho paya: $summary."
+            "CANCELLED" -> "PC ka kaam cancel kar diya."
+            else -> ""
+        }
+        if (spoken.isNotBlank()) {
+            proactiveArbiter.submit(
+                ProactiveAnnouncement(
+                    id = "job_${eventId}",
+                    priority = if (status == "PAUSED_FOR_APPROVAL") {
+                        ProactiveEventPriority.TIER_C_APPROVAL
+                    } else {
+                        ProactiveEventPriority.TASK_WATCHER
+                    },
+                    spokenText = spoken,
+                    createdAtMs = now,
+                    expiresAtMs = now + 60_000L,
+                    openFollowUpMic = status == "PAUSED_FOR_APPROVAL",
+                    metadataKind = "pc_job_$status",
+                    approvalId = approvalId
+                )
+            )
+        }
+        return true
+    }
+
+    fun requestPcJobRpc(method: String, payload: JSONObject = JSONObject()): Boolean {
+        val activeTunnel = tunnel ?: return false
+        val env = JSONObject().apply {
+            put("type", "rpc_request")
+            put("requestId", "job_${UUID.randomUUID().toString().replace("-", "").take(12)}")
+            put("method", method)
+            val keys = payload.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                put(k, payload.opt(k))
+            }
+        }
+        return activeTunnel.sendPushEnvelope(env)
+    }
+
+    fun requestPcJobStatus(jobId: String): Boolean =
+        requestPcJobRpc("job_status", JSONObject().put("jobId", jobId))
+
+    fun requestPcJobList(status: String = "", limit: Int = 20): Boolean =
+        requestPcJobRpc(
+            "job_list",
+            JSONObject().apply {
+                if (status.isNotBlank()) put("status", status)
+                put("limit", limit.coerceIn(1, 50))
+            }
+        )
+
+    fun requestPcJobApprove(jobId: String, approvalId: String, decision: String = "APPROVED"): Boolean =
+        requestPcJobRpc(
+            "job_approve",
+            JSONObject()
+                .put("jobId", jobId)
+                .put("approvalId", approvalId)
+                .put("decision", decision.uppercase())
+        )
+
+    fun requestPcJobResume(jobId: String): Boolean =
+        requestPcJobRpc("job_resume", JSONObject().put("jobId", jobId))
+
+    fun requestPcJobCancel(jobId: String, reason: String = "USER_CANCEL"): Boolean =
+        requestPcJobRpc(
+            "job_cancel",
+            JSONObject()
+                .put("jobId", jobId)
+                .put("reason", reason)
+        )
 
     internal fun mergeInboundOneSoulSync(envelope: JSONObject): Boolean {
         val origin = envelope.optString("origin_device", "").lowercase()

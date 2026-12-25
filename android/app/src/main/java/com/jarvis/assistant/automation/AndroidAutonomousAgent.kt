@@ -198,6 +198,7 @@ class AndroidAutonomousAgent(
     private val planner: AgentActionPlanner = GeminiAgentActionPlanner(),
     private val visionEngine: AndroidVisionSomEngine = AndroidVisionSomEngine(),
     private val skillCache: ProceduralSkillCache = ProceduralSkillCache(),
+    private val proceduralMemory: ProceduralMemoryStore? = null,
     private val clockMs: () -> Long = { System.currentTimeMillis() }
 ) {
     private val gestureEngine: UniversalGestureEngine =
@@ -240,7 +241,8 @@ class AndroidAutonomousAgent(
         maxSteps: Int = 5,
         taskEpoch: Long = 0L,
         allowExtendedSteps: Boolean = false,
-        optionalGuideHints: List<String> = emptyList()
+        optionalGuideHints: List<String> = emptyList(),
+        expectedPackage: String = ""
     ): AutonomousAgentOutcome {
         JarvisPipelineDiagnostics.recordAndroidAutonomousGoalRun()
         val cleanGoal = goal.trim()
@@ -258,7 +260,12 @@ class AndroidAutonomousAgent(
         val history = mutableListOf<String>()
         val executedActions = mutableListOf<PlannedAgentAction>()
         var zeroLieRetries = 0
-        val cachedSteps = skillCache.lookup(cleanGoal, appHint)
+        val walCachedSteps = if (expectedPackage.isNotBlank()) {
+            proceduralMemory?.lookup(expectedPackage, cleanGoal)?.decodeSteps()
+        } else {
+            null
+        }
+        val cachedSteps = walCachedSteps?.takeIf { it.isNotEmpty() } ?: skillCache.lookup(cleanGoal, appHint)
         val stepLimit = maxSteps.coerceIn(1, 8)
 
         for (step in 0 until stepLimit) {
@@ -278,7 +285,7 @@ class AndroidAutonomousAgent(
                     stepsExecuted = step
                 )
             }
-            val before = backend.captureSnapshot()
+            val before = withContext(Dispatchers.Default) { backend.captureSnapshot() }
             if (before.blockReason == "ACCESSIBILITY_OFFLINE") {
                 TaskEpochCoordinator.completeEpoch(effEpoch)
                 return AutonomousAgentOutcome(
@@ -288,11 +295,33 @@ class AndroidAutonomousAgent(
                     stepsExecuted = step
                 )
             }
-            if (before.privacyBlocked) {
+            val beforeObs = toMultiWindowObservation(before)
+            val situation = AndroidOodaRuntime.orientSituation(beforeObs, expectedPackage = expectedPackage)
+            if (before.privacyBlocked ||
+                situation.type == SituationType.DEVICE_LOCKED ||
+                situation.type == SituationType.SENSITIVE_OR_SECURE_SCREEN
+            ) {
                 return AutonomousAgentOutcome(
                     ok = false,
-                    status = "BLOCKED",
-                    message = "Is sensitive screen pe automation block rakhi hai.",
+                    status = situation.status.ifBlank { "BLOCKED" },
+                    message = situation.humanGuidance.ifBlank { "Is sensitive screen pe automation block rakhi hai." },
+                    stepsExecuted = step
+                )
+            }
+            if (situation.type == SituationType.SYSTEM_PERMISSION_OR_CHOOSER) {
+                return AutonomousAgentOutcome(
+                    ok = true,
+                    status = "AWAITING_CONFIRMATION",
+                    message = situation.humanGuidance.ifBlank { "Screen par system permission dialog dikh raha hai. Allow kar doon?" },
+                    stepsExecuted = step
+                )
+            }
+            // Strict Dynamic Foreground App-Lock: NEVER click/type inside an unrelated app!
+            if (situation.type == SituationType.WRONG_FOREGROUND_APP) {
+                return AutonomousAgentOutcome(
+                    ok = false,
+                    status = "WRONG_FOREGROUND_APP",
+                    message = "Abhi '${before.packageName}' khula hai, '${expectedPackage}' saamne nahi hai — isliye suraksha se ruk gaya hoon.",
                     stepsExecuted = step
                 )
             }
@@ -361,7 +390,9 @@ class AndroidAutonomousAgent(
                 }
 
             if (planned.action == "done") {
-                skillCache.putVerified(cleanGoal, appHint.ifBlank { before.packageName }, executedActions)
+                val targetPkg = expectedPackage.ifBlank { appHint.ifBlank { before.packageName } }
+                skillCache.putVerified(cleanGoal, targetPkg, executedActions)
+                proceduralMemory?.saveVerified(targetPkg, cleanGoal, executedActions, "TIER_1_A11Y", clockMs())
                 return AutonomousAgentOutcome(true, "COMPLETED", "Kaam complete ho gaya.", stepsExecuted = step)
             }
 
@@ -401,9 +432,16 @@ class AndroidAutonomousAgent(
             history.add(actionSig)
             if (res.ok) {
                 executedActions.add(planned)
-                val after = backend.captureSnapshot()
+                val after = withContext(Dispatchers.Default) { backend.captureSnapshot() }
                 JarvisPipelineDiagnostics.recordAndroidPostActionVerification()
-                val changed = UniversalScreenGrounder.hasScreenChanged(before.fingerprint, after.fingerprint)
+                val afterObs = toMultiWindowObservation(after)
+                val deltaVerif = AndroidOodaRuntime.verifyPostActionDelta(
+                    actionLabel = planned.action,
+                    dispatchedOk = res.ok,
+                    before = beforeObs,
+                    after = afterObs
+                )
+                val changed = deltaVerif.verified || UniversalScreenGrounder.hasScreenChanged(before.fingerprint, after.fingerprint)
                 if (changed) {
                     TaskEpochCoordinator.recordVerifiedStep(
                         epoch = effEpoch,
@@ -415,7 +453,9 @@ class AndroidAutonomousAgent(
                     zeroLieRetries++
                     JarvisPipelineDiagnostics.recordAndroidZeroLieRetry()
                     if (cachedSteps != null) {
+                        val decayPkg = expectedPackage.ifBlank { appHint.ifBlank { before.packageName } }
                         skillCache.invalidate(cleanGoal, appHint)
+                        proceduralMemory?.recordOutcome(decayPkg, cleanGoal, success = false, nowMs = clockMs())
                     }
                     if (zeroLieRetries > 2) {
                         TaskEpochCoordinator.completeEpoch(effEpoch)
@@ -550,6 +590,56 @@ class AndroidAutonomousAgent(
             return PlannedAgentAction(action = "scroll", direction = "down", rationale = "tier2_a11y_scroll")
         }
         return null
+    }
+
+    private fun toMultiWindowObservation(snap: GroundedScreenSnapshot): MultiWindowObservation {
+        val nodes = snap.elements.map { el ->
+            ObservedNode(
+                nodeId = el.id,
+                windowId = 1,
+                packageName = snap.packageName,
+                className = el.className,
+                semanticRole = when {
+                    el.isEditable -> "input"
+                    el.isClickable -> "button"
+                    el.isScrollable -> "list"
+                    else -> "text"
+                },
+                rawText = if (el.isPassword) ObservedNode.REDACTED_PASSWORD else el.text,
+                isShowingHintText = false,
+                contentDesc = if (el.isPassword) "" else el.contentDescription,
+                hintText = "",
+                viewId = el.viewId,
+                bounds = ScreenRect(el.left, el.top, el.right, el.bottom),
+                clickable = el.isClickable,
+                editable = el.isEditable,
+                scrollable = el.isScrollable,
+                checked = false,
+                selected = false,
+                enabled = true,
+                focused = false,
+                isPassword = el.isPassword
+            )
+        }
+        val appWin = ObservedWindow(
+            windowId = 1,
+            type = ObservedWindowType.APPLICATION,
+            packageName = snap.packageName,
+            bounds = ScreenRect(0, 0, snap.widthPx, snap.heightPx),
+            isActive = true,
+            isFocused = true,
+            isDataSensitiveStripped = snap.blockReason == "SENSITIVE_OR_SECURE_SCREEN",
+            nodes = nodes
+        )
+        return MultiWindowObservation(
+            windows = listOf(appWin),
+            screenWidth = snap.widthPx,
+            screenHeight = snap.heightPx,
+            rawNodeCount = nodes.size,
+            prunedNodeCount = nodes.size,
+            capturedAtMs = clockMs(),
+            screenshotBlankOrSecure = snap.blockReason == "SENSITIVE_OR_SECURE_SCREEN"
+        )
     }
 
     companion object {

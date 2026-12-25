@@ -53,12 +53,15 @@ class NativeToolExecutor(
     }
     private val automationDispatcher = automationExecutor.asCoroutineDispatcher()
 
+    private val mutatingDedupGuard = MutatingToolDedupGuard()
+
     private val persistentAutonomousAgent: AndroidAutonomousAgent by lazy {
         val skillFile = java.io.File(appContext.filesDir, "jarvis_android_skills.json")
         AndroidAutonomousAgent(
             gestureEngine = sharedGestureEngine,
             planner = GeminiAgentActionPlanner(appContext = appContext),
-            skillCache = ProceduralSkillCache(persistenceFile = skillFile)
+            skillCache = ProceduralSkillCache(persistenceFile = skillFile),
+            proceduralMemory = AndroidSqliteProceduralMemoryDb.getInstance(appContext)
         )
     }
 
@@ -70,6 +73,17 @@ class NativeToolExecutor(
     }
 
     suspend fun execute(toolName: String, args: JSONObject): JSONObject {
+        val cleanLower = toolName.trim().lowercase(Locale.ROOT)
+        if (!mutatingDedupGuard.shouldAllow(cleanLower, args.toString())) {
+            return GroundedToolResult.wrapToolJsonIfNeeded(
+                toolName,
+                JSONObject()
+                    .put("ok", false)
+                    .put("status", "FAILED")
+                    .put("errorCode", "DUPLICATE_MUTATING_CALL_BLOCKED")
+                    .put("message", "Duplicate '$toolName' call ignored within safety window.")
+            )
+        }
         val rawResult = executeInternal(toolName, args)
         return GroundedToolResult.wrapToolJsonIfNeeded(toolName, rawResult)
     }
@@ -83,7 +97,12 @@ class NativeToolExecutor(
             "pc_automation_goal",
             "pc_confirm_tier_b",
             "pc_kill_switch",
-            "pc_companion_execute"
+            "pc_companion_execute",
+            "pc_job_status",
+            "pc_job_list",
+            "pc_job_approve",
+            "pc_job_resume",
+            "pc_job_cancel"
         )
         if (cleanName.startsWith("pc_") && cleanName.lowercase() !in reservedPcTools) {
             val rawCap = cleanName.removePrefix("pc_")
@@ -763,6 +782,14 @@ class NativeToolExecutor(
                     }
                     .take(3)
                     .map { "${it.appName}: ${it.steps}" }
+                val expectedPkg = if (appHint.isNotBlank()) {
+                    val res = deviceController.dynamicDirectory.resolveAppOrIntentDynamic(appHint)
+                    res.selectedApp?.packageName.orEmpty().ifBlank {
+                        if (appHint.contains('.')) appHint else ""
+                    }
+                } else {
+                    ""
+                }
                 when (
                     val leased = VisionFrameArbitrator.withAutomationLease(
                         reason = "Autonomous goal: ${goal.take(40)}"
@@ -774,7 +801,8 @@ class NativeToolExecutor(
                                 apiKey = resolvedApiKey,
                                 taskEpoch = taskEpoch,
                                 allowExtendedSteps = args.optBoolean("allow_extended_steps", false),
-                                optionalGuideHints = optionalHints
+                                optionalGuideHints = optionalHints,
+                                expectedPackage = expectedPkg
                             )
                         }
                     }
@@ -1135,6 +1163,26 @@ class NativeToolExecutor(
                 }
             }
 
+            "get_device_live_context" -> {
+                withContext(Dispatchers.IO) {
+                    deviceController.getDeviceLiveContextJson()
+                }
+            }
+
+            "resolve_contact_dynamic" -> {
+                val query = args.optString("query", args.optString("name", "")).trim()
+                withContext(Dispatchers.IO) {
+                    deviceController.resolveContactDynamicJson(query, vault.contactAliases.value)
+                }
+            }
+
+            "resolve_app_or_intent_dynamic" -> {
+                val query = args.optString("query", args.optString("app_name", args.optString("goal", ""))).trim()
+                withContext(Dispatchers.IO) {
+                    deviceController.resolveAppOrIntentDynamicJson(query)
+                }
+            }
+
             "get_device_status" -> {
                 val base = deviceController.getDeviceStatusJson()
                 runCatching {
@@ -1142,6 +1190,7 @@ class NativeToolExecutor(
                     base.put("unifiedContext", unified)
                     base.put("userPresenceState", unified.optString("userPresenceState", ""))
                     base.put("activeAppName", unified.optString("activeAppName", ""))
+                    base.put("liveContext", deviceController.getDeviceLiveContextJson())
                 }
                 base
             }
@@ -1386,6 +1435,69 @@ class NativeToolExecutor(
                     PcAutomationOrchestrator.releaseKillSwitch(appContext)
                     JSONObject().put("ok", true).put("message", "PC Automation Kill-Switch released.")
                 }
+            }
+
+            "pc_job_status", "job_status" -> {
+                val jobId = args.optString("job_id", args.optString("jobId", "")).trim()
+                val rt = com.jarvis.assistant.handoff.OneSoulHandoffRuntime.getInstance(appContext)
+                if (jobId.isEmpty()) {
+                    JSONObject().put("ok", false).put("errorCode", "MISSING_JOB_ID").put("message", "Job ID nahi mila.")
+                } else {
+                    val sent = rt.requestPcJobStatus(jobId)
+                    JSONObject()
+                        .put("ok", sent)
+                        .put("jobId", jobId)
+                        .apply {
+                            rt.state.value.lastPcJobEvent?.takeIf { it.jobId == jobId }?.let { ev ->
+                                put("lastKnownStatus", ev.status)
+                                put("lastKnownSummary", ev.summary)
+                            }
+                        }
+                        .put("message", if (sent) "PC se job '$jobId' ka status manga hai." else "PC tunnel abhi offline hai.")
+                }
+            }
+
+            "pc_job_list", "job_list" -> {
+                val status = args.optString("status", "").trim()
+                val rt = com.jarvis.assistant.handoff.OneSoulHandoffRuntime.getInstance(appContext)
+                val sent = rt.requestPcJobList(status)
+                JSONObject()
+                    .put("ok", sent)
+                    .put("message", if (sent) "PC se jobs ki list mangi hai." else "PC tunnel abhi offline hai.")
+            }
+
+            "pc_job_approve", "job_approve" -> {
+                val jobId = args.optString("job_id", args.optString("jobId", "")).trim()
+                val approvalId = args.optString("approval_id", args.optString("approvalId", "")).trim()
+                val decision = args.optString("decision", "APPROVED").trim().uppercase(Locale.ROOT)
+                val rt = com.jarvis.assistant.handoff.OneSoulHandoffRuntime.getInstance(appContext)
+                val sent = jobId.isNotEmpty() && rt.requestPcJobApprove(jobId, approvalId, decision)
+                JSONObject()
+                    .put("ok", sent)
+                    .put("jobId", jobId)
+                    .put("decision", decision)
+                    .put("message", if (sent) "PC job '$jobId' ke liye $decision bhej diya." else "PC tunnel offline hai ya job ID missing hai.")
+            }
+
+            "pc_job_resume", "job_resume" -> {
+                val jobId = args.optString("job_id", args.optString("jobId", "")).trim()
+                val rt = com.jarvis.assistant.handoff.OneSoulHandoffRuntime.getInstance(appContext)
+                val sent = jobId.isNotEmpty() && rt.requestPcJobResume(jobId)
+                JSONObject()
+                    .put("ok", sent)
+                    .put("jobId", jobId)
+                    .put("message", if (sent) "PC job '$jobId' resume bhej diya." else "PC tunnel offline hai ya job ID missing hai.")
+            }
+
+            "pc_job_cancel", "job_cancel" -> {
+                val jobId = args.optString("job_id", args.optString("jobId", "")).trim()
+                val reason = args.optString("reason", "USER_CANCEL").trim()
+                val rt = com.jarvis.assistant.handoff.OneSoulHandoffRuntime.getInstance(appContext)
+                val sent = jobId.isNotEmpty() && rt.requestPcJobCancel(jobId, reason)
+                JSONObject()
+                    .put("ok", sent)
+                    .put("jobId", jobId)
+                    .put("message", if (sent) "PC job '$jobId' cancel karne bhej diya." else "PC tunnel offline hai ya job ID missing hai.")
             }
 
             "pc_companion_execute" -> {

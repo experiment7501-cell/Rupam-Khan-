@@ -461,6 +461,14 @@ class CommitmentReminderPlaybackService : Service() {
         stopSelf()
     }
 
+    override fun onTimeout(startId: Int) {
+        stopPlaybackAndSelf()
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopPlaybackAndSelf()
+    }
+
     override fun onDestroy() {
         activeVoiceHandle?.cancel()
         activeVoiceHandle = null
