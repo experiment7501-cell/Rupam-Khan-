@@ -500,6 +500,66 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     private val _autonomousCommInitialTab = MutableStateFlow(0)
     val autonomousCommInitialTab: StateFlow<Int> = _autonomousCommInitialTab.asStateFlow()
 
+    private val _showAccessibilityDisclosure = MutableStateFlow(false)
+    val showAccessibilityDisclosure: StateFlow<Boolean> = _showAccessibilityDisclosure.asStateFlow()
+
+    private val _eyeFreeVoiceModeEnabled = MutableStateFlow(
+        com.jarvis.assistant.voice.EyeFreeAccessibilityNarrator.isManualEyeFreeEnabled(appContext)
+    )
+    val eyeFreeVoiceModeEnabled: StateFlow<Boolean> = _eyeFreeVoiceModeEnabled.asStateFlow()
+
+    private val _learnedAppHintsCount = MutableStateFlow(
+        runCatching { com.jarvis.assistant.memory.ProceduralMemoryStore.getInstance(appContext).count() }.getOrDefault(0)
+    )
+    val learnedAppHintsCount: StateFlow<Int> = _learnedAppHintsCount.asStateFlow()
+
+    fun requestOpenAccessibilitySettings() {
+        val a11yActive = com.jarvis.assistant.JarvisAccessibilityService.isConnected(appContext) ||
+            permissionsHealth.value.accessibilityEnabled
+        if (com.jarvis.assistant.ui.onboarding.AccessibilityDisclosureConsentStore.shouldShowDisclosureBeforeSettings(a11yActive)) {
+            com.jarvis.assistant.ui.onboarding.AccessibilityDisclosureConsentStore.recordShown()
+            _showAccessibilityDisclosure.value = true
+        } else {
+            deviceController.openAndroidSettingsScreen("accessibility")
+        }
+    }
+
+    fun onAccessibilityDisclosureAgreed() {
+        _showAccessibilityDisclosure.value = false
+        com.jarvis.assistant.ui.onboarding.AccessibilityDisclosureConsentStore.recordAgreed(appContext)
+        runCatching {
+            appContext.startActivity(
+                com.jarvis.assistant.ui.onboarding.AccessibilityDisclosureConsentStore.openAccessibilitySettingsIntent()
+            )
+        }.onFailure {
+            deviceController.openAndroidSettingsScreen("accessibility")
+        }
+    }
+
+    fun onAccessibilityDisclosureDeclined() {
+        _showAccessibilityDisclosure.value = false
+        com.jarvis.assistant.ui.onboarding.AccessibilityDisclosureConsentStore.recordDeclined(appContext)
+        showToast("Accessibility not enabled. Voice Q&A remains active.")
+    }
+
+    fun setEyeFreeVoiceModeEnabled(enabled: Boolean) {
+        com.jarvis.assistant.voice.EyeFreeAccessibilityNarrator.setManualEyeFreeEnabled(appContext, enabled)
+        _eyeFreeVoiceModeEnabled.value = enabled
+        showToast(if (enabled) "Eye-Free Voice Mode enabled." else "Eye-Free Voice Mode disabled.")
+    }
+
+    fun refreshLearnedAppHintsCount() {
+        _learnedAppHintsCount.value = runCatching {
+            com.jarvis.assistant.memory.ProceduralMemoryStore.getInstance(appContext).count()
+        }.getOrDefault(0)
+    }
+
+    fun clearLearnedAppHints() {
+        val removed = runCatching { toolExecutor.clearLearnedAppHints() }.getOrDefault(0)
+        _learnedAppHintsCount.value = 0
+        showToast("Cleared $removed learned app hint${if (removed == 1) "" else "s"}.")
+    }
+
     private val _liveState = MutableStateFlow(LiveSessionUiState())
     val liveState: StateFlow<LiveSessionUiState> = _liveState.asStateFlow()
 
@@ -1117,20 +1177,87 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                         }
                         return
                     }
-                    if (MacroSafetyGate.isVoiceKillSwitch(text)) {
-                        com.jarvis.assistant.automation.TaskEpochCoordinator.abortAndPivot(reason = "voice_stop_intent")
+                    // Wave 6A-2: Expire stale 45s clarification cleanly so it NEVER hijacks future turns
+                    val expiredClarificationClosure = com.jarvis.assistant.automation.SmartClarificationEngine.expireIfNeeded()
+                    if (expiredClarificationClosure != null) {
+                        liveClient.setPendingUnspokenLivePrompt(expiredClarificationClosure)
+                        liveClient.sendRealtimeText("[ASK_USER_TIMEOUT] $expiredClarificationClosure")
                     }
-                    // Wave 6A-1 P0 Confirmation: immediately intercept multilingual speech ("हां कर दो", "হ্যাঁ", "haan kar do", "cancel")
-                    if (toolExecutor.hasPendingAgentConfirmation()) {
-                        viewModelScope.launch(Dispatchers.IO) {
-                            val resolved = toolExecutor.resolvePendingAgentConfirmationByVoice(cleanIncoming)
-                            if (resolved != null) {
-                                liveClient.setPendingUnspokenLivePrompt(resolved.message)
-                                liveClient.sendRealtimeText("[AGENT_CONFIRM_OUTCOME] ${resolved.message}")
+                    val goalActiveNow = com.jarvis.assistant.automation.TaskEpochCoordinator.hasActiveGoal()
+                    val tierCPendingNow = toolExecutor.hasPendingAgentConfirmation()
+                    val clarificationPendingNow = com.jarvis.assistant.automation.SmartClarificationEngine.currentPending() != null
+                    val turnRoute = com.jarvis.assistant.automation.SpokenTurnArbitrator.arbitrate(
+                        utterance = cleanIncoming,
+                        isGoalRunning = goalActiveNow,
+                        isTierCPending = tierCPendingNow,
+                        isClarificationPending = clarificationPendingNow
+                    )
+                    when (turnRoute) {
+                        com.jarvis.assistant.automation.SpokenTurnRoute.EMERGENCY_STOP -> {
+                            com.jarvis.assistant.automation.SmartClarificationEngine.clearPending()
+                            com.jarvis.assistant.automation.TaskEpochCoordinator.abortAndPivot(reason = "voice_stop_intent")
+                            if (goalActiveNow) {
+                                com.jarvis.assistant.overlay.SystemOverlayMicroPillController.hide("voice_emergency_stop")
                             }
                         }
-                        _liveState.update { cur -> cur.copy(liveUserTranscript = mergedUserCaption) }
-                        return
+                        com.jarvis.assistant.automation.SpokenTurnRoute.TIER_C_CONFIRMATION -> {
+                            viewModelScope.launch(Dispatchers.IO) {
+                                val resolved = toolExecutor.resolvePendingAgentConfirmationByVoice(cleanIncoming)
+                                if (resolved != null) {
+                                    liveClient.setPendingUnspokenLivePrompt(resolved.message)
+                                    liveClient.sendRealtimeText("[AGENT_CONFIRM_OUTCOME] ${resolved.message}")
+                                }
+                            }
+                            _liveState.update { cur -> cur.copy(liveUserTranscript = mergedUserCaption) }
+                            return
+                        }
+                        com.jarvis.assistant.automation.SpokenTurnRoute.CLARIFICATION_REPLY -> {
+                            val fgPkg = runCatching {
+                                com.jarvis.assistant.JarvisAccessibilityService.getInstance()?.foregroundPackageName.orEmpty()
+                            }.getOrDefault("")
+                            when (val cRes = com.jarvis.assistant.automation.SmartClarificationEngine.resolveReply(cleanIncoming, fgPkg)) {
+                                is com.jarvis.assistant.automation.ClarificationResumeResult.Resolved -> {
+                                    liveClient.setPendingUnspokenLivePrompt(cRes.message)
+                                    liveClient.sendRealtimeText("[ASK_USER_RESOLVED] ${cRes.message}")
+                                }
+                                is com.jarvis.assistant.automation.ClarificationResumeResult.TimedOut -> {
+                                    liveClient.setPendingUnspokenLivePrompt(cRes.closureMessage)
+                                    liveClient.sendRealtimeText("[ASK_USER_TIMEOUT] ${cRes.closureMessage}")
+                                }
+                                com.jarvis.assistant.automation.ClarificationResumeResult.Unresolved -> Unit
+                            }
+                            _liveState.update { cur -> cur.copy(liveUserTranscript = mergedUserCaption) }
+                            return
+                        }
+                        com.jarvis.assistant.automation.SpokenTurnRoute.LIVE_STEER -> {
+                            toolExecutor.handleLiveSteeringUtterance(cleanIncoming)
+                            _liveState.update { cur -> cur.copy(liveUserTranscript = mergedUserCaption) }
+                            return
+                        }
+                        com.jarvis.assistant.automation.SpokenTurnRoute.AMBIENT_FILLER_IGNORED -> {
+                            _liveState.update { cur -> cur.copy(liveUserTranscript = mergedUserCaption) }
+                            return
+                        }
+                        com.jarvis.assistant.automation.SpokenTurnRoute.NORMAL_CHAT -> {
+                            if (com.jarvis.assistant.automation.SmartClarificationEngine.isUndoNavigationRequest(cleanIncoming)) {
+                                viewModelScope.launch(Dispatchers.IO) {
+                                    val undoRes = toolExecutor.performSafeBackUndo()
+                                    liveClient.setPendingUnspokenLivePrompt(undoRes.message)
+                                    liveClient.sendRealtimeText("[BACK_UNDO_OUTCOME] ${undoRes.message}")
+                                }
+                                _liveState.update { cur -> cur.copy(liveUserTranscript = mergedUserCaption) }
+                                return
+                            }
+                            if (com.jarvis.assistant.voice.EyeFreeAccessibilityNarrator.isPlainExplainScreenRequest(cleanIncoming)) {
+                                viewModelScope.launch(Dispatchers.IO) {
+                                    val explanation = toolExecutor.explainCurrentScreenSimply()
+                                    liveClient.setPendingUnspokenLivePrompt(explanation)
+                                    liveClient.sendRealtimeText("[SCREEN_EXPLAIN_SIMPLE] $explanation")
+                                }
+                                _liveState.update { cur -> cur.copy(liveUserTranscript = mergedUserCaption) }
+                                return
+                            }
+                        }
                     }
                     // Active goal continuity ("kya hua usko?", "hua ki nahi?", "status kya hai?")
                     if (com.jarvis.assistant.automation.ActiveGoalSession.current().goalText.isNotBlank() &&
@@ -1141,7 +1268,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                         liveClient.setPendingUnspokenLivePrompt(statusMsg)
                         liveClient.sendRealtimeText("[ACTIVE_GOAL_STATUS] $statusMsg")
                     }
-                    if (com.jarvis.assistant.automation.TaskEpochCoordinator.hasActiveGoal()) {
+                    if (goalActiveNow) {
                         toolExecutor.handleLiveSteeringUtterance(cleanIncoming)
                     }
                     if (macroState.value.isActive && MacroSafetyGate.isVoiceKillSwitch(text)) {

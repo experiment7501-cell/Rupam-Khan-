@@ -102,7 +102,7 @@ object JovinFlightRecorder {
 
     private val isoFormatter = ThreadLocal.withInitial {
         SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).apply {
-            timeZone = TimeZone.getTimeZone("UTC")
+            timeZone = TimeZone.getDefault()
         }
     }
 
@@ -114,13 +114,22 @@ object JovinFlightRecorder {
     }
 
     @JvmStatic
-    fun formatTimestampUtc(tsMs: Long): String {
+    fun formatTimestampLocal(tsMs: Long): String {
         return try {
-            isoFormatter.get()?.format(Date(tsMs)) ?: tsMs.toString()
+            val fmt = isoFormatter.get()
+            if (fmt != null) {
+                fmt.timeZone = TimeZone.getDefault()
+                fmt.format(Date(tsMs))
+            } else {
+                tsMs.toString()
+            }
         } catch (_: Throwable) {
             tsMs.toString()
         }
     }
+
+    @JvmStatic
+    fun formatTimestampUtc(tsMs: Long): String = formatTimestampLocal(tsMs)
 
     @JvmStatic
     fun ensureInitialized(context: Context) {

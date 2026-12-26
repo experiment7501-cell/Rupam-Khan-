@@ -165,6 +165,10 @@ fun SettingsSheet(
     onToggleAllTimeBgVoice: (Boolean) -> Unit = { checked ->
         onUpdateSettings { it.copy(allTimeBgVoice = checked) }
     },
+    eyeFreeVoiceModeEnabled: Boolean = false,
+    onToggleEyeFreeVoiceMode: (Boolean) -> Unit = {},
+    learnedAppHintsCount: Int = 0,
+    onClearLearnedAppHints: () -> Unit = {},
     onSaveApiKey: (String) -> Unit,
     onTestVoice: () -> Unit,
     onPreviewVoiceEngine: (VoiceEnginePreference) -> Unit = { onTestVoice() },
@@ -527,6 +531,51 @@ fun SettingsSheet(
                     tag = "settings_toggle_memory",
                     onCheckedChange = { checked -> onUpdateSettings { it.copy(memoryEnabled = checked) } }
                 )
+                HorizontalDivider(thickness = 0.8.dp, color = palette.divider)
+
+                SettingsToggleRow(
+                    label = "Eye-Free Voice Mode",
+                    subtitle = "Calm milestone narration via Live Voice for low-vision & hands-free use",
+                    checked = eyeFreeVoiceModeEnabled,
+                    tag = "settings_toggle_eye_free_voice",
+                    onCheckedChange = onToggleEyeFreeVoiceMode
+                )
+                HorizontalDivider(thickness = 0.8.dp, color = palette.divider)
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_proc_mem_row"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Learned App Hints",
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.5.sp),
+                            color = palette.ink
+                        )
+                        Text(
+                            text = "ProcMem=$learnedAppHintsCount · on-device verified UI shortcuts",
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                            color = palette.inkMuted
+                        )
+                    }
+                    ClayButtonContainer(
+                        modifier = Modifier.testTag("settings_clear_proc_mem_button"),
+                        tone = ClayTone.SOFT,
+                        cornerRadius = 11.dp,
+                        enforceMinTouchTarget = true,
+                        onClick = onClearLearnedAppHints
+                    ) {
+                        Text(
+                            text = "Clear Learned App Hints",
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.5.sp),
+                            color = palette.ink,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
                 HorizontalDivider(thickness = 0.8.dp, color = palette.divider)
 
                 SettingsToggleRow(

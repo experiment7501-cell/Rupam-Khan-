@@ -193,6 +193,10 @@ fun FlightRecorderDiagnosticsCard(
         }
     }
 
+    val learnedHintCount = remember(eventsVersion) {
+        com.jarvis.assistant.memory.ProceduralMemoryStore.currentGlobalCount()
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -213,7 +217,7 @@ fun FlightRecorderDiagnosticsCard(
                     color = palette.ink
                 )
                 Text(
-                    text = "${events.size} events · ${logcatLines.size} logcat · ${report.anomalyCount} anomalies",
+                    text = "${events.size} events · ${logcatLines.size} logcat · ${report.anomalyCount} anomalies · ProcMem=$learnedHintCount",
                     style = MaterialTheme.typography.labelSmall,
                     color = palette.inkMuted
                 )
@@ -451,6 +455,17 @@ fun FlightRecorderDiagnosticsCard(
                 JovinFlightRecorder.clearSession(clearDiskCrash = true)
                 lastCrashText = null
                 statusBadge = "Cleared"
+            }
+
+            FlightActionChip(
+                label = "Clear Learned App Hints",
+                bg = amberColor.copy(alpha = 0.14f),
+                fg = amberColor,
+                enabled = !busyAction,
+                tag = "flight_clear_proc_mem_btn"
+            ) {
+                val removed = com.jarvis.assistant.memory.ProceduralMemoryStore.getInstance(context.applicationContext).clearAll()
+                statusBadge = "Cleared $removed hint(s)"
             }
         }
 

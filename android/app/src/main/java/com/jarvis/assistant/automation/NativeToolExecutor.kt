@@ -73,6 +73,7 @@ class NativeToolExecutor(
             planner = GeminiAgentActionPlanner(appContext = appContext),
             skillCache = ProceduralSkillCache(persistenceFile = skillFile),
             proceduralMemory = AndroidSqliteProceduralMemoryDb.getInstance(appContext),
+            semanticMemory = com.jarvis.assistant.memory.ProceduralMemoryStore.getInstance(appContext),
             isCallOrLockActive = {
                 val km = appContext.getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
                 val am = appContext.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
@@ -2027,4 +2028,20 @@ class NativeToolExecutor(
             outcome
         }
     }
+
+    /** Safe navigation undo ("Wapas jao" / "Go back") backed by the 10-step breadcrumb stack. */
+    suspend fun performSafeBackUndo(): AutonomousAgentOutcome = withContext(automationDispatcher) {
+        persistentAutonomousAgent.performSafeBackUndo()
+    }
+
+    /** Plain-human 2-3 sentence summary of the current live screen for Eye-Free / elderly users. */
+    suspend fun explainCurrentScreenSimply(): String = withContext(automationDispatcher) {
+        persistentAutonomousAgent.explainCurrentScreenSimply()
+    }
+
+    fun clearLearnedAppHints(): Int =
+        com.jarvis.assistant.memory.ProceduralMemoryStore.getInstance(appContext).clearAll()
+
+    fun learnedAppHintCount(): Int =
+        com.jarvis.assistant.memory.ProceduralMemoryStore.getInstance(appContext).count()
 }

@@ -327,6 +327,11 @@ class JarvisLiveForegroundService : Service() {
         super.onDestroy()
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        com.jarvis.assistant.diagnostics.MemoryTrimCoordinator.onTrimMemory("live_fgs", level)
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {

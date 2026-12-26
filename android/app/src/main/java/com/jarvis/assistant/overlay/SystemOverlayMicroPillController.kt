@@ -111,7 +111,7 @@ object SystemOverlayMicroPillController {
         val cutoutModeLabel: String
     )
 
-    /** Lightweight native 5-bar animated waveform drawn with pure Canvas (zero battery leak). */
+    /** Lightweight native 5-bar animated waveform drawn with pure Canvas (throttled <=20fps, zero battery/buffer flood). */
     class LiveWaveformView(context: Context) : View(context) {
         private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COLOR_EMERALD_ORB
@@ -121,21 +121,43 @@ object SystemOverlayMicroPillController {
         private var phase: Float = 0f
         private var waveAnimator: ValueAnimator? = null
         private var activeColor: Int = COLOR_EMERALD_ORB
+        private var lastInvalidateAtMs: Long = 0L
+        private var pausedForMorph: Boolean = false
 
         fun setAccentColor(color: Int) {
+            if (activeColor == color) return
             activeColor = color
             barPaint.color = color
-            invalidate()
+            if (visibility == View.VISIBLE && !pausedForMorph) invalidate()
+        }
+
+        fun setPausedForMorph(paused: Boolean) {
+            pausedForMorph = paused
+            if (paused) {
+                waveAnimator?.let { runCatching { it.cancel() } }
+                waveAnimator = null
+            }
         }
 
         fun startAnimating() {
+            if (pausedForMorph || visibility != View.VISIBLE) return
             if (waveAnimator?.isRunning == true) return
             stopAnimating()
+            lastInvalidateAtMs = 0L
             waveAnimator = ValueAnimator.ofFloat(0f, (Math.PI * 2.0).toFloat()).apply {
                 duration = 1_150L
                 repeatCount = ValueAnimator.INFINITE
                 repeatMode = ValueAnimator.RESTART
                 addUpdateListener { va ->
+                    if (pausedForMorph || visibility != View.VISIBLE) {
+                        cancel()
+                        return@addUpdateListener
+                    }
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (now - lastInvalidateAtMs < WAVEFORM_MIN_FRAME_INTERVAL_MS) {
+                        return@addUpdateListener
+                    }
+                    lastInvalidateAtMs = now
                     phase = va.animatedValue as Float
                     invalidate()
                 }
@@ -149,10 +171,19 @@ object SystemOverlayMicroPillController {
             }
             waveAnimator = null
             phase = 0f
-            invalidate()
+            lastInvalidateAtMs = 0L
+            if (visibility == View.VISIBLE) invalidate()
         }
 
         fun isAnimating(): Boolean = waveAnimator?.isRunning == true
+
+        override fun onVisibilityChanged(changedView: View, visibility: Int) {
+            super.onVisibilityChanged(changedView, visibility)
+            if (visibility != View.VISIBLE) {
+                waveAnimator?.let { runCatching { it.cancel() } }
+                waveAnimator = null
+            }
+        }
 
         override fun onDetachedFromWindow() {
             stopAnimating()
@@ -181,6 +212,8 @@ object SystemOverlayMicroPillController {
             }
         }
     }
+
+    const val WAVEFORM_MIN_FRAME_INTERVAL_MS = 50L
 
     private const val AUTO_COLLAPSE_MS = 5_000L
     private const val APPEAR_DURATION_MS = 260L
@@ -417,13 +450,18 @@ object SystemOverlayMicroPillController {
     ).shouldBeVisible
 
     /**
-     * All-Display Cutout Classifier (pure JVM-testable):
-     * - `CENTER_PUNCH_HOLE`: portrait, top-center, `cutout.top > 2dp`, `cutout.width <= 48dp`
-     * - `WATERDROP_OR_TEARDROP_NOTCH`: portrait, top-center, `cutout.top <= 2dp`, `cutout.height >= 24dp`, `cutout.width <= screenW * 0.35`
-     * - `WIDE_PILL_NOTCH`: portrait, top-center, `cutout.width > 48dp`
-     * - `CORNER_CUTOUT` / `NO_CUTOUT` / `LANDSCAPE`: sleek centered pill, zero empty spacer
+     * All-Display Cutout Classifier (pure JVM-testable, SDK 34-37 safe):
+     * - If `cutoutPathBoundsTopPx > 2dp`, definitively classifies as `CENTER_PUNCH_HOLE`.
+     * - OEM-safe geometric fallback (when Motorola/OEM reports `boundingRectTop.top == 0` for a
+     *   floating punch-hole): compact & near-circular top-center cutout (`width <= 46dp`,
+     *   `height <= 46dp`, aspect ratio `0.65f..1.45f`) classifies as `CENTER_PUNCH_HOLE`!
+     * - `WATERDROP_OR_TEARDROP_NOTCH`: strictly wider bezel-attached notches (`width > 46dp`
+     *   and flush top path `<= 2dp`).
+     * - `WIDE_PILL_NOTCH`: portrait, top-center, `width > 48dp` and floating (`top > 2dp`).
+     * - `CORNER_CUTOUT` / `NO_CUTOUT` / `LANDSCAPE`: sleek centered pill, zero empty spacer.
      */
     @JvmStatic
+    @JvmOverloads
     fun classifyCutout(
         isPortrait: Boolean,
         screenWidthPx: Int,
@@ -431,7 +469,8 @@ object SystemOverlayMicroPillController {
         cutoutTopPx: Int?,
         cutoutRightPx: Int?,
         cutoutBottomPx: Int?,
-        density: Float = 3f
+        density: Float = 3f,
+        cutoutPathTopPx: Float? = null
     ): CutoutKind {
         if (!isPortrait) return CutoutKind.LANDSCAPE
         if (cutoutLeftPx == null || cutoutTopPx == null || cutoutRightPx == null || cutoutBottomPx == null) {
@@ -445,11 +484,21 @@ object SystemOverlayMicroPillController {
         val isCentered = abs(cCenterX - (safeW / 2)) <= (safeW * 0.12f)
         if (!isCentered) return CutoutKind.CORNER_CUTOUT
 
-        val dp2 = (2f * density).toInt()
+        val dp2 = 2f * density
         val dp24 = (24f * density).toInt()
+        val dp46 = (46f * density).toInt()
         val dp48 = (48f * density).toInt()
+        val aspect = cWidth.toFloat() / cHeight.toFloat()
+        val isCompactNearCircular = cWidth <= dp46 && cHeight <= dp46 && aspect in 0.65f..1.45f
+
+        if (cutoutPathTopPx != null && cutoutPathTopPx > dp2 && cWidth <= dp48) {
+            return CutoutKind.CENTER_PUNCH_HOLE
+        }
+        val effectiveTop = cutoutPathTopPx ?: cutoutTopPx.toFloat()
         return when {
-            cutoutTopPx <= dp2 && cHeight >= dp24 && cWidth <= (safeW * 0.35f) ->
+            isCompactNearCircular ->
+                CutoutKind.CENTER_PUNCH_HOLE
+            effectiveTop <= dp2 && cWidth > dp46 && cHeight >= dp24 && cWidth <= (safeW * 0.35f) ->
                 CutoutKind.WATERDROP_OR_TEARDROP_NOTCH
             cWidth > dp48 ->
                 CutoutKind.WIDE_PILL_NOTCH
@@ -467,6 +516,7 @@ object SystemOverlayMicroPillController {
     }
 
     @JvmStatic
+    @JvmOverloads
     fun computeIslandGeometry(
         isPortrait: Boolean,
         screenWidthPx: Int,
@@ -479,7 +529,9 @@ object SystemOverlayMicroPillController {
         dp8Px: Int,
         dp12Px: Int,
         dp34Px: Int,
-        dp84Px: Int
+        dp84Px: Int,
+        cutoutPathTopPx: Float? = null,
+        cutoutPathCenterYPx: Float? = null
     ): IslandGeometry {
         val safeScreenW = max(1, screenWidthPx)
         val density = max(1f, dp4Px / 4f)
@@ -490,10 +542,13 @@ object SystemOverlayMicroPillController {
             cutoutTopPx = cutoutTopPx,
             cutoutRightPx = cutoutRightPx,
             cutoutBottomPx = cutoutBottomPx,
-            density = density
+            density = density,
+            cutoutPathTopPx = cutoutPathTopPx
         )
         val expandedW = computeExpandedWidthPx(safeScreenW, density)
-        val compactDefaultW = min((192f * density).toInt(), expandedW)
+        // Widen compact pill (~216dp on >= 360dp displays) so 1-word status labels ("Listening") never clip to "List..."
+        val compactDefaultW = min((216f * density).toInt(), expandedW)
+        val dp2 = 2f * density
         val dp3 = (3f * density).toInt()
         val dp6 = (6f * density).toInt()
         val dp10 = (10f * density).toInt()
@@ -518,11 +573,19 @@ object SystemOverlayMicroPillController {
                         val capsuleH = (cHeight + dp6).coerceIn(dp32, dp36)
                         val spacerW = cWidth + dp10
                         val compactW = max(compactDefaultW, spacerW + dp84Px * 2).coerceAtMost(expandedW)
+                        val yAnchor = when {
+                            cutoutPathTopPx != null && cutoutPathTopPx > dp2 && cutoutPathCenterYPx != null ->
+                                kotlin.math.round(cutoutPathCenterYPx - capsuleH / 2f).toInt().coerceAtLeast(dp4Px)
+                            cTop <= dp2.toInt() ->
+                                max(dp4Px, cBottom - capsuleH)
+                            else ->
+                                max(dp4Px, cTop - dp3)
+                        }
                         return IslandGeometry(
                             useCutoutWrapMode = true,
                             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL,
                             xOffsetPx = cCenterX - (safeScreenW / 2),
-                            yOffsetPx = max(0, cTop - dp3),
+                            yOffsetPx = yAnchor,
                             capsuleHeightPx = capsuleH,
                             centerSpacerWidthPx = spacerW,
                             wingMinWidthPx = dp84Px,
@@ -685,6 +748,30 @@ object SystemOverlayMicroPillController {
         }
     }
 
+    /**
+     * Expanded capsule body text that NEVER duplicates the compact wing label (e.g., never
+     * shows "Listening" in both the top header wing and the expanded body).
+     */
+    @JvmStatic
+    fun resolveExpandedBodyText(state: PillState, compactLabel: String = toCompactIslandLabel(state)): String {
+        if (!state.pendingConfirmationPrompt.isNullOrBlank()) {
+            return state.pendingConfirmationPrompt.orEmpty()
+        }
+        val cleanStatus = state.statusLabel.trim()
+        val normCompact = compactLabel.trim().lowercase()
+        val normStatus = cleanStatus.lowercase()
+        val isDuplicate = normStatus.isEmpty() ||
+            normStatus == normCompact ||
+            normStatus == "$normCompact..." ||
+            normStatus == "$normCompact live..." ||
+            normStatus == "$normCompact live"
+        return if (isDuplicate) {
+            ""
+        } else {
+            cleanStatus
+        }
+    }
+
     private fun runOnMain(block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             runCatching(block).onFailure {
@@ -768,7 +855,7 @@ object SystemOverlayMicroPillController {
     }
 
     private fun buildUnifiedIslandView(ctx: Context, geometry: IslandGeometry): LinearLayout {
-        val compactW = geometry.compactTargetWidthPx.takeIf { it > 0 } ?: dp(ctx, 192)
+        val compactW = geometry.compactTargetWidthPx.takeIf { it > 0 } ?: dp(ctx, 216)
         val bg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             setColor(COLOR_PURE_OLED_BLACK)
@@ -835,6 +922,7 @@ object SystemOverlayMicroPillController {
         val label = TextView(ctx).apply {
             maxLines = 1
             isSingleLine = true
+            includeFontPadding = false
             ellipsize = TextUtils.TruncateAt.END
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -1087,12 +1175,13 @@ object SystemOverlayMicroPillController {
 
         if (shouldExpand) {
             expandedContent.visibility = View.VISIBLE
+            val bodyText = resolveExpandedBodyText(state, compactLabel)
             promptView.maxLines = if (hasConfirm) 2 else 1
-            promptView.text = when {
-                hasConfirm -> state.pendingConfirmationPrompt.orEmpty()
-                state.statusLabel.isNotBlank() -> state.statusLabel
-                state.isAgentActive -> "Working on screen..."
-                else -> "Listening live..."
+            if (bodyText.isBlank()) {
+                promptView.visibility = View.GONE
+            } else {
+                promptView.visibility = View.VISIBLE
+                promptView.text = bodyText
             }
             if (hasConfirm) {
                 allowBtn.visibility = View.VISIBLE
@@ -1109,13 +1198,13 @@ object SystemOverlayMicroPillController {
             expandedContent.visibility = View.GONE
         }
 
-        val compactW = geometry.compactTargetWidthPx.takeIf { it > 0 } ?: dp(ctx, 192)
+        val compactW = geometry.compactTargetWidthPx.takeIf { it > 0 } ?: dp(ctx, 216)
         val expandedW = geometry.expandedTargetWidthPx.takeIf { it > 0 } ?: dp(ctx, 316)
         val targetW = if (shouldExpand) expandedW else compactW
         val targetRadius = if (shouldExpand) dp(ctx, 26).toFloat() else (geometry.capsuleHeightPx / 2f).coerceAtLeast(dp(ctx, 18).toFloat())
 
         if (animateMorph && lastExpandedRendered != shouldExpand) {
-            morphCapsuleWidthAndRadiusLocked(root, geometry, targetW, targetRadius)
+            morphCapsuleWidthAndRadiusLocked(root, geometry, targetW, targetRadius, waveform, shouldAnimate)
         } else {
             val lp = root.layoutParams
             if (lp != null && lp.width != targetW) {
@@ -1192,32 +1281,62 @@ object SystemOverlayMicroPillController {
             .start()
     }
 
+    /**
+     * Zero-jank GPU-composited expand/collapse morph:
+     * Applies target layout size and corner radius EXACTLY ONCE per state transition,
+     * pauses [waveform] during the morph, and animates purely with `scaleX`, `scaleY`,
+     * `alpha`, and `translationY` — ZERO per-frame `requestLayout()`, `GradientDrawable`
+     * allocation, or `updateViewLayout()` calls so BLASTBufferQueue NEVER saturates!
+     */
     private fun morphCapsuleWidthAndRadiusLocked(
         root: LinearLayout,
         geometry: IslandGeometry,
         targetWidthPx: Int,
-        targetRadiusPx: Float
+        targetRadiusPx: Float,
+        waveform: LiveWaveformView,
+        resumeWaveformAfterMorph: Boolean
     ) {
         morphWidthAnimator?.let { runCatching { it.cancel() } }
-        val startW = root.width.takeIf { it > 0 } ?: root.layoutParams?.width ?: targetWidthPx
-        val startR = if (targetWidthPx > startW) (geometry.capsuleHeightPx / 2f) else dp(root.context, 26).toFloat()
-        morphWidthAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = MORPH_DURATION_MS
-            interpolator = ISLAND_EASING
-            addUpdateListener { va ->
-                val f = va.animatedValue as Float
-                val w = (startW + (targetWidthPx - startW) * f).toInt()
-                val r = startR + (targetRadiusPx - startR) * f
-                root.layoutParams?.let { lp ->
-                    if (lp.width != w) {
-                        lp.width = w
-                        root.requestLayout()
+        morphWidthAnimator = null
+        val prevW = root.width.takeIf { it > 0 } ?: root.layoutParams?.width ?: targetWidthPx
+        val lp = root.layoutParams
+        if (lp != null && lp.width != targetWidthPx) {
+            lp.width = targetWidthPx
+            root.layoutParams = lp
+        }
+        islandBgDrawable?.let { applyCornerRadii(it, geometry, targetRadiusPx) }
+
+        val scaleStartX = (prevW.toFloat() / targetWidthPx.coerceAtLeast(1).toFloat()).coerceIn(0.65f, 1.35f)
+        val scaleStartY = if (targetWidthPx > prevW) 0.86f else 1.08f
+        root.pivotX = targetWidthPx / 2f
+        root.pivotY = 0f
+        root.scaleX = scaleStartX
+        root.scaleY = scaleStartY
+        root.alpha = 0.88f
+        root.translationY = if (targetWidthPx > prevW) -dp(root.context, 2).toFloat() else dp(root.context, 2).toFloat()
+
+        waveform.setPausedForMorph(true)
+        root.animate().cancel()
+        root.animate()
+            .scaleX(1f)
+            .scaleY(1f)
+            .alpha(1f)
+            .translationY(0f)
+            .setDuration(MORPH_DURATION_MS)
+            .setInterpolator(ISLAND_EASING)
+            .setListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    waveform.setPausedForMorph(false)
+                    if (resumeWaveformAfterMorph && currentState.isScreenInteractive) {
+                        waveform.startAnimating()
                     }
                 }
-                islandBgDrawable?.let { applyCornerRadii(it, geometry, r) }
-            }
-            start()
-        }
+
+                override fun onAnimationCancel(animation: Animator) {
+                    waveform.setPausedForMorph(false)
+                }
+            })
+            .start()
     }
 
     private fun animateDismissAndRemoveLocked() {
@@ -1315,6 +1434,8 @@ object SystemOverlayMicroPillController {
         var screenW = ctx.resources.displayMetrics.widthPixels
         var statusBarTop = resolveFallbackStatusBarHeight(ctx)
         var cutoutRect: Rect? = null
+        var pathTopPx: Float? = null
+        var pathCenterYPx: Float? = null
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             runCatching {
@@ -1323,10 +1444,23 @@ object SystemOverlayMicroPillController {
                 val insets = metrics.windowInsets
                 val topBar = insets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top
                 if (topBar > 0) statusBarTop = topBar
-                val rects = insets.displayCutout?.boundingRects.orEmpty()
+                val displayCutout = insets.displayCutout
+                val rects = displayCutout?.boundingRects.orEmpty()
                 cutoutRect = rects
                     .filter { it.top < max(statusBarTop, dp(ctx, 40)) && it.width() > 0 && it.height() > 0 }
                     .minByOrNull { abs(it.centerX() - (screenW / 2)) }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val path = displayCutout?.cutoutPath
+                    if (path != null) {
+                        val rectF = RectF()
+                        @Suppress("DEPRECATION")
+                        path.computeBounds(rectF, true)
+                        if (!rectF.isEmpty && rectF.top < max(statusBarTop, dp(ctx, 40))) {
+                            pathTopPx = rectF.top
+                            pathCenterYPx = rectF.centerY()
+                        }
+                    }
+                }
             }
         }
 
@@ -1342,7 +1476,9 @@ object SystemOverlayMicroPillController {
             dp8Px = dp(ctx, 8),
             dp12Px = dp(ctx, 12),
             dp34Px = dp(ctx, 34),
-            dp84Px = dp(ctx, 84)
+            dp84Px = dp(ctx, 84),
+            cutoutPathTopPx = pathTopPx,
+            cutoutPathCenterYPx = pathCenterYPx
         )
     }
 

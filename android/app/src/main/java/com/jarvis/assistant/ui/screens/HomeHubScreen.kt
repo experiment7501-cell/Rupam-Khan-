@@ -138,7 +138,8 @@ fun HomeHubScreen(
     onSpeakBriefingAgain: () -> Unit = {},
     onMarkBriefingBriefed: () -> Unit = {},
     affectiveState: com.jarvis.assistant.hyperawareness.JarvisAffectiveStateRecord? = null,
-    bondStage: com.jarvis.assistant.hyperawareness.BondStage = com.jarvis.assistant.hyperawareness.BondStage.STAGE_1_CHILL_DOST
+    bondStage: com.jarvis.assistant.hyperawareness.BondStage = com.jarvis.assistant.hyperawareness.BondStage.STAGE_1_CHILL_DOST,
+    onRequestAccessibilityWithDisclosure: (() -> Unit)? = null
 ) {
     val palette = JarvisTheme.clay
     val context = LocalContext.current
@@ -420,12 +421,11 @@ fun HomeHubScreen(
                         }
                         if (!a11yReady) {
                             add("Screen Control" to {
-                                runCatching {
-                                    context.startActivity(
-                                        android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    )
-                                }.onFailure { onOpenSheet(ActiveModalSheet.SETTINGS) }
+                                if (onRequestAccessibilityWithDisclosure != null) {
+                                    onRequestAccessibilityWithDisclosure()
+                                } else {
+                                    onOpenSheet(ActiveModalSheet.SETTINGS)
+                                }
                                 Unit
                             })
                         }

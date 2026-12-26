@@ -1100,24 +1100,56 @@ object AgentSteeringMailbox {
             }
         }
 
-        if (HARD_STOP_REGEX.containsMatchIn(clean)) {
+        if (SpokenTurnArbitrator.isUnambiguousEmergencyStop(clean)) {
             val d = SteeringDirective.HardStop("voice_stop")
             if (enqueueIfSteering) post(d)
             return SteeringUtteranceResult.Enqueued(d)
+        }
+        if (SpokenTurnArbitrator.classifySteerIntent(clean) == SteerIntent.AMBIENT_FILLER) {
+            return SteeringUtteranceResult.Ignored
         }
         val switchMatch = SWITCH_GOAL_REGEX.find(clean)
         if (switchMatch != null) {
             val nextGoal = switchMatch.groupValues[1].trim()
             if (nextGoal.isNotEmpty()) {
                 val d = SteeringDirective.SwitchGoal(nextGoal)
-                if (enqueueIfSteering) post(d)
+                if (enqueueIfSteering) {
+                    post(d)
+                    com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                        domain = com.jarvis.assistant.diagnostics.FlightDomain.AGENT_BRAIN,
+                        severity = com.jarvis.assistant.diagnostics.FlightSeverity.INFO,
+                        event = "STEER_APPLIED",
+                        message = "SwitchGoal directive enqueued (${nextGoal.take(40)})"
+                    )
+                }
                 return SteeringUtteranceResult.Enqueued(d)
             }
         }
         val course = extractCourseCorrection(clean)
         if (course != null) {
             val d = SteeringDirective.CourseCorrect(course)
-            if (enqueueIfSteering) post(d)
+            if (enqueueIfSteering) {
+                post(d)
+                com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                    domain = com.jarvis.assistant.diagnostics.FlightDomain.AGENT_BRAIN,
+                    severity = com.jarvis.assistant.diagnostics.FlightSeverity.INFO,
+                    event = "STEER_APPLIED",
+                    message = "CourseCorrect directive enqueued (${course.take(40)})"
+                )
+            }
+            return SteeringUtteranceResult.Enqueued(d)
+        }
+        if (SpokenTurnArbitrator.classifySteerIntent(clean) == SteerIntent.EXPLICIT_STEER) {
+            val d = SteeringDirective.CourseCorrect(clean)
+            if (enqueueIfSteering) {
+                post(d)
+                com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                    domain = com.jarvis.assistant.diagnostics.FlightDomain.AGENT_BRAIN,
+                    severity = com.jarvis.assistant.diagnostics.FlightSeverity.INFO,
+                    event = "STEER_APPLIED",
+                    message = "Explicit steer directive enqueued (${clean.take(40)})"
+                )
+            }
             return SteeringUtteranceResult.Enqueued(d)
         }
         return SteeringUtteranceResult.Ignored

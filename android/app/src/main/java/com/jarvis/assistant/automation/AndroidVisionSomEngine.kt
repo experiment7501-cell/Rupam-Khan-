@@ -60,6 +60,18 @@ class AndroidVisionSomEngine(
     @Volatile
     private var lastCachedAtMs: Long = 0L
 
+    private val trimHook: () -> Unit = { clearCacheForMemoryTrim() }
+
+    init {
+        com.jarvis.assistant.diagnostics.MemoryTrimCoordinator.registerUiHiddenHook(trimHook)
+    }
+
+    /** Immediately drops cached Vision screenshot bytes on Android 14-17 TRIM_MEMORY_UI_HIDDEN. */
+    fun clearCacheForMemoryTrim() {
+        lastCachedJpegBytes = null
+        lastCachedAtMs = 0L
+    }
+
     suspend fun locateTargetWithVision(
         goal: String,
         activePackageName: String,

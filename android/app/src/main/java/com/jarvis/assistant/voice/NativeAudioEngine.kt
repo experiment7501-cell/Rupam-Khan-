@@ -2142,6 +2142,10 @@ class NativeAudioEngine(private val appContext: Context) {
         @JvmStatic
         fun isJarvisCommunicationModeActive(): Boolean = commModeRefCount.get() > 0
 
+        /** Alias for self-safe external call courtesy guards (single source of truth). */
+        @JvmStatic
+        fun isHoldingCommunicationMode(): Boolean = isJarvisCommunicationModeActive()
+
         /**
          * Returns `true` when an external GSM/telephony call is ringing or active so JARVIS
          * pauses continuous listening cleanly instead of hijacking routing or crashing AudioRecord.

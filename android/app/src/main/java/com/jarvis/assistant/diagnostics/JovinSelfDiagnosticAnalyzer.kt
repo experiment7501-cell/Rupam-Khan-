@@ -310,9 +310,23 @@ object JovinSelfDiagnosticAnalyzer {
             anomalies.add("Island zero-size layout (${zeroSize.size}x)")
         }
 
+        val blastSaturation = islandEvents.filter {
+            it.event == "BLAST_FRAME_SATURATION" ||
+                it.message.contains("Already acquired max frames", ignoreCase = true) ||
+                it.message.contains("BLASTBufferQueue", ignoreCase = true)
+        }
+        if (blastSaturation.isNotEmpty()) {
+            verdict = SubsystemVerdict.RED
+            anomalies.add("BLASTBufferQueue max-frame saturation (${blastSaturation.size}x)")
+        }
+
         val wmErrors = islandEvents.filter {
             it.severity == FlightSeverity.ERROR || it.severity == FlightSeverity.ANOMALY
-        }.filter { it.event != "ISLAND_TEXT_CLIP" && it.event != "ISLAND_ZERO_SIZE" }
+        }.filter {
+            it.event != "ISLAND_TEXT_CLIP" &&
+                it.event != "ISLAND_ZERO_SIZE" &&
+                it.event != "BLAST_FRAME_SATURATION"
+        }
         if (wmErrors.isNotEmpty()) {
             verdict = SubsystemVerdict.RED
             anomalies.add("Overlay/WindowManager error: ${wmErrors.last().event}")
