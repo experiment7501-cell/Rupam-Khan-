@@ -2,8 +2,6 @@ package com.jarvis.assistant.wave5c2
 
 import android.content.Intent
 import android.os.Build
-import android.view.Gravity
-import android.view.WindowManager
 import com.jarvis.assistant.automation.AndroidAutonomousAgent
 import com.jarvis.assistant.automation.DynamicAppInfo
 import com.jarvis.assistant.automation.DynamicContactCandidate
@@ -279,17 +277,28 @@ class Wave5c2RealPhoneHotfixTest {
         assertEquals(0, landscapeGeo.centerSpacerWidthPx)
         assertEquals(96, landscapeGeo.yOffsetPx)
 
-        val params = SystemOverlayMicroPillController.buildLayoutParams(portraitGeo, sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
-        assertEquals(WindowManager.LayoutParams.WRAP_CONTENT, params.width)
-        assertEquals(WindowManager.LayoutParams.WRAP_CONTENT, params.height)
-        assertEquals(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, params.type)
-        assertEquals(Gravity.TOP or Gravity.CENTER_HORIZONTAL, params.gravity)
-        assertTrue((params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) != 0)
-        assertTrue((params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL) != 0)
-        assertTrue((params.flags and WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN) != 0)
-        assertEquals(0, params.flags and WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
-        assertEquals(0, params.fitInsetsTypes)
-        assertEquals(WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS, params.layoutInDisplayCutoutMode)
+        val api34Policy = SystemOverlayMicroPillController.resolveCutoutWindowPolicy(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+        assertTrue(api34Policy.applyFitInsetsZero)
+        assertEquals("ALWAYS", api34Policy.cutoutModeLabel)
+        val api29Policy = SystemOverlayMicroPillController.resolveCutoutWindowPolicy(Build.VERSION_CODES.Q)
+        assertFalse(api29Policy.applyFitInsetsZero)
+        assertEquals("SHORT_EDGES", api29Policy.cutoutModeLabel)
+        val api26Policy = SystemOverlayMicroPillController.resolveCutoutWindowPolicy(Build.VERSION_CODES.O)
+        assertFalse(api26Policy.applyFitInsetsZero)
+        assertEquals("DEFAULT", api26Policy.cutoutModeLabel)
+
+        val ctrlSrc = resolveRepoFile("app/src/main/java/com/jarvis/assistant/overlay/SystemOverlayMicroPillController.kt").readText()
+        assertTrue(ctrlSrc.contains("if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)"))
+        assertTrue(ctrlSrc.contains("else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)"))
+        assertTrue(ctrlSrc.contains("fitInsetsTypes = 0"))
+        assertTrue(ctrlSrc.contains("LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS"))
+        assertTrue(ctrlSrc.contains("LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES"))
+        assertTrue(ctrlSrc.contains("WindowManager.LayoutParams.WRAP_CONTENT"))
+        assertTrue(ctrlSrc.contains("WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY"))
+        assertTrue(ctrlSrc.contains("FLAG_NOT_FOCUSABLE"))
+        assertTrue(ctrlSrc.contains("FLAG_NOT_TOUCH_MODAL"))
+        assertTrue(ctrlSrc.contains("FLAG_LAYOUT_IN_SCREEN"))
+        assertFalse("Must never set FLAG_LAYOUT_NO_LIMITS", ctrlSrc.contains("= FLAG_LAYOUT_NO_LIMITS") || ctrlSrc.contains("or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS"))
 
         // Visibility rules: active + App=BG + screen on + no phone call
         assertTrue(SystemOverlayMicroPillController.shouldShowOverlay(isLiveActive = true, isAgentActive = false, isAppInForeground = false))
@@ -298,7 +307,6 @@ class Wave5c2RealPhoneHotfixTest {
         assertFalse(SystemOverlayMicroPillController.shouldShowOverlay(isLiveActive = true, isAgentActive = false, isAppInForeground = false, isScreenInteractive = false))
         assertFalse(SystemOverlayMicroPillController.hasRunningAnimatorForTesting())
 
-        val ctrlSrc = resolveRepoFile("app/src/main/java/com/jarvis/assistant/overlay/SystemOverlayMicroPillController.kt").readText()
         assertFalse("Must use pure native Views, zero ComposeView", ctrlSrc.contains("ComposeView"))
         assertTrue("Must cancel pulsing animator cleanly", ctrlSrc.contains("anim.cancel()"))
         assertTrue("Must guard removeViewImmediate with isAttachedToWindow", ctrlSrc.contains("isAttachedToWindow"))

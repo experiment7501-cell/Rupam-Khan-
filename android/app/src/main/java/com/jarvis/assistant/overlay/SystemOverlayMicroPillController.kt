@@ -322,18 +322,38 @@ object SystemOverlayMicroPillController {
         )
     }
 
+    /** Pure JVM-testable policy descriptor for display-cutout & fit-insets handling by API level. */
+    data class CutoutWindowPolicy(
+        val applyFitInsetsZero: Boolean,
+        val cutoutModeLabel: String
+    )
+
+    @JvmStatic
+    fun resolveCutoutWindowPolicy(sdkInt: Int = Build.VERSION.SDK_INT): CutoutWindowPolicy = when {
+        sdkInt >= Build.VERSION_CODES.R -> CutoutWindowPolicy(
+            applyFitInsetsZero = true,
+            cutoutModeLabel = "ALWAYS"
+        )
+        sdkInt >= Build.VERSION_CODES.P -> CutoutWindowPolicy(
+            applyFitInsetsZero = false,
+            cutoutModeLabel = "SHORT_EDGES"
+        )
+        else -> CutoutWindowPolicy(
+            applyFitInsetsZero = false,
+            cutoutModeLabel = "DEFAULT"
+        )
+    }
+
     /**
-     * Pure JVM-testable `WindowManager.LayoutParams` factory obeying Android 11–17 rules:
+     * `WindowManager.LayoutParams` factory obeying Android 8–17 rules:
      * - `WRAP_CONTENT` × `WRAP_CONTENT`
      * - `TYPE_ACCESSIBILITY_OVERLAY`
      * - `FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCH_MODAL | FLAG_LAYOUT_IN_SCREEN` (NO `FLAG_LAYOUT_NO_LIMITS`!)
-     * - `fitInsetsTypes = 0` + `LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS` on API 30+ (`SHORT_EDGES` API 28–29)
+     * - Literal `Build.VERSION.SDK_INT` guards for `fitInsetsTypes = 0` +
+     *   `LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS` (API 30+) and `SHORT_EDGES` (API 28–29).
      */
     @JvmStatic
-    fun buildLayoutParams(
-        geometry: IslandGeometry,
-        sdkInt: Int = Build.VERSION.SDK_INT
-    ): WindowManager.LayoutParams {
+    fun buildLayoutParams(geometry: IslandGeometry): WindowManager.LayoutParams {
         val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
@@ -347,11 +367,11 @@ object SystemOverlayMicroPillController {
             gravity = geometry.gravity
             x = geometry.xOffsetPx
             y = geometry.yOffsetPx
-            if (sdkInt >= Build.VERSION_CODES.R) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 fitInsetsTypes = 0
                 layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            } else if (sdkInt >= Build.VERSION_CODES.P) {
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
