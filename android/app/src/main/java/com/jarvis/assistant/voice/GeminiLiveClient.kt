@@ -619,6 +619,12 @@ class GeminiLiveClient(
         val sent = prioritySendChannel.trySend(payload.toString()).isSuccess
         if (sent) {
             writerWakeSignal.trySend(Unit)
+            com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                domain = com.jarvis.assistant.diagnostics.FlightDomain.LIVE_WS,
+                severity = com.jarvis.assistant.diagnostics.FlightSeverity.DEBUG,
+                event = "REALTIME_TEXT_SENT",
+                message = "Dispatched realtimeInput.text (${clean.length} chars)"
+            )
         }
         return sent
     }
@@ -966,6 +972,17 @@ class GeminiLiveClient(
                     cancelInFlightToolCalls(null)
                     resetToolAudioGate()
                     val wasSetup = setupComplete.getAndSet(false)
+                    com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                        domain = com.jarvis.assistant.diagnostics.FlightDomain.LIVE_WS,
+                        severity = if (code == 1011 || code == 1006) {
+                            com.jarvis.assistant.diagnostics.FlightSeverity.ERROR
+                        } else {
+                            com.jarvis.assistant.diagnostics.FlightSeverity.INFO
+                        },
+                        event = "WS_CLOSED",
+                        message = "WebSocket closed code=$code wasSetup=$wasSetup reason=${reason.take(120)}",
+                        meta = mapOf("close_code" to code.toString(), "was_setup" to wasSetup.toString())
+                    )
 
                     val lowerReason = reason.lowercase(Locale.ROOT)
                     if (code == 1011 && record1011AndShouldFailover()) {
@@ -1065,6 +1082,13 @@ class GeminiLiveClient(
                     val respErr = try { response?.body?.string()?.lowercase(Locale.ROOT).orEmpty() } catch (_: Exception) { "" }
                     val closeFallback = receivedServerClose.get()
                     val effectiveCode = if (httpCode != 0) httpCode else (closeFallback?.first ?: 0)
+                    com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                        domain = com.jarvis.assistant.diagnostics.FlightDomain.LIVE_WS,
+                        severity = com.jarvis.assistant.diagnostics.FlightSeverity.ERROR,
+                        event = "WS_FAILURE",
+                        message = "WebSocket failure code=$effectiveCode wasSetup=$wasSetup err=${t.javaClass.simpleName}",
+                        meta = mapOf("close_code" to effectiveCode.toString(), "was_setup" to wasSetup.toString())
+                    )
                     if (effectiveCode == 1011 && record1011AndShouldFailover()) {
                         resetConsecutive1011Count()
                         latestResumptionHandle = null
@@ -1588,6 +1612,12 @@ class GeminiLiveClient(
             if (resumable && newHandle.isNotEmpty()) {
                 latestResumptionHandle = newHandle
                 latestResumptionHandleAtMs = clockMs()
+                com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                    domain = com.jarvis.assistant.diagnostics.FlightDomain.LIVE_WS,
+                    severity = com.jarvis.assistant.diagnostics.FlightSeverity.DEBUG,
+                    event = "RESUMPTION_HANDLE",
+                    message = "Updated Live session resumption handle"
+                )
             }
             if (resumptionUpdate.has("lastConsumedClientMessageIndex")) {
                 val consumedIdx = resumptionUpdate.optLong("lastConsumedClientMessageIndex", -1L)
@@ -1607,6 +1637,13 @@ class GeminiLiveClient(
                 }
             }
             if (cancelIds.isNotEmpty()) {
+                com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                    domain = com.jarvis.assistant.diagnostics.FlightDomain.LIVE_WS,
+                    severity = com.jarvis.assistant.diagnostics.FlightSeverity.WARN,
+                    event = "TOOL_CALL_CANCELLED",
+                    message = "WS toolCallCancellation received for ${cancelIds.size} call(s)",
+                    meta = mapOf("count" to cancelIds.size.toString())
+                )
                 cancelInFlightToolCalls(cancelIds)
                 runCatching { onToolCallCancelledCallback?.invoke(cancelIds) }
             }
@@ -1615,6 +1652,12 @@ class GeminiLiveClient(
 
         msg.optJSONObject("goAway")?.let { goAway ->
             val timeLeft = goAway.optString("timeLeft", "").trim()
+            com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                domain = com.jarvis.assistant.diagnostics.FlightDomain.LIVE_WS,
+                severity = com.jarvis.assistant.diagnostics.FlightSeverity.WARN,
+                event = "WS_GO_AWAY",
+                message = "Server goAway (timeLeft=${timeLeft.ifBlank { "unknown" }})"
+            )
             com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
                 component = "GeminiLiveClient",
                 message = "Server goAway received (timeLeft=${timeLeft.ifBlank { "unknown" }}) — preemptive clean resumption"
@@ -1633,6 +1676,13 @@ class GeminiLiveClient(
             }
             val resumedSession = wasResumingWithHandleOnCurrentSocket.getAndSet(false)
             setupComplete.set(true)
+            com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                domain = com.jarvis.assistant.diagnostics.FlightDomain.LIVE_WS,
+                severity = com.jarvis.assistant.diagnostics.FlightSeverity.INFO,
+                event = "WS_SETUP_COMPLETE",
+                message = "Live setupComplete (model=$activeModelId, resumed=$resumedSession)",
+                meta = mapOf("model" to activeModelId, "resumed" to resumedSession.toString())
+            )
             currentlyInSpeakingState.set(false)
             reconnectAttempts.set(0)
             optionalFieldStripAttempts.set(0)
@@ -1818,6 +1868,13 @@ class GeminiLiveClient(
                 val fnName = callObj.optString("name", "")
                 val args = callObj.optJSONObject("args") ?: JSONObject()
                 if (callId.isNotEmpty() && cancelledToolCallIds.contains(callId)) continue
+                com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                    domain = com.jarvis.assistant.diagnostics.FlightDomain.LIVE_WS,
+                    severity = com.jarvis.assistant.diagnostics.FlightSeverity.INFO,
+                    event = "TOOL_CALL_RECEIVED",
+                    message = "tool=$fnName id=$callId",
+                    meta = mapOf("tool" to fnName, "call_id" to callId.take(24))
+                )
                 openToolAudioGate()
                 VoiceOutputArbiter.setToolRunning(true)
                 val job = scope.launch {

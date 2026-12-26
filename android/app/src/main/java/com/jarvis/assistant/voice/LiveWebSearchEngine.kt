@@ -370,14 +370,24 @@ class LiveWebSearchEngine(
                 val model = queue.removeFirst()
                 if (!attempted.add(model)) continue
                 totalAttempts++
+                val callStartElapsed = android.os.SystemClock.elapsedRealtime()
                 val attemptResult = executeSingleHttpCall(
                     model = model,
                     apiKey = cleanKey,
                     bodyJson = bodyString,
                     depth = depth
                 )
+                val callLatencyMs = (android.os.SystemClock.elapsedRealtime() - callStartElapsed).coerceAtLeast(0L)
                 when (attemptResult) {
                     is SearchResult.Success -> {
+                        com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                            domain = com.jarvis.assistant.diagnostics.FlightDomain.MODEL_429,
+                            severity = com.jarvis.assistant.diagnostics.FlightSeverity.INFO,
+                            event = "SEARCH_MODEL_OK",
+                            message = "LiveWebSearch OK on $model",
+                            latencyMs = callLatencyMs,
+                            meta = mapOf("model" to model, "http_status" to "200")
+                        )
                         perModelQuotaBlockedUntilMs.remove(model.lowercase(Locale.ROOT))
                         if (useDynamicResolver) {
                             GeminiModelResolver.recordModelSuccess(ModelLane.BACKGROUND, model)
@@ -399,6 +409,14 @@ class LiveWebSearchEngine(
                     }
 
                     is SearchResult.QuotaExceeded -> {
+                        com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                            domain = com.jarvis.assistant.diagnostics.FlightDomain.MODEL_429,
+                            severity = com.jarvis.assistant.diagnostics.FlightSeverity.WARN,
+                            event = "SEARCH_MODEL_429",
+                            message = "LiveWebSearch 429 on $model (cooldown 180s)",
+                            latencyMs = callLatencyMs,
+                            meta = mapOf("model" to model, "http_status" to "429")
+                        )
                         // Shared >= 180s per-model cooldown isolation across all background callers.
                         val nowAfter = nowMsProvider()
                         perModelQuotaBlockedUntilMs[model.lowercase(Locale.ROOT)] = nowAfter + QUOTA_CIRCUIT_BREAKER_MS

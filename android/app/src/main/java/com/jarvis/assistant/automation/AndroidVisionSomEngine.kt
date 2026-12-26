@@ -117,14 +117,34 @@ class AndroidVisionSomEngine(
 
             val captureResult = captureRamBitmapWithStatus(service)
             if (captureResult.errorCode == AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) {
+                com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                    domain = com.jarvis.assistant.diagnostics.FlightDomain.VISION_SOM,
+                    severity = com.jarvis.assistant.diagnostics.FlightSeverity.DEBUG,
+                    event = "VISION_RATE_LIMITED",
+                    message = "takeScreenshot throttled by Android interval guard"
+                )
                 return VisionSomTapTarget(false, reason = "SCREENSHOT_RATE_LIMITED")
             }
-            val rawSoftwareBitmap = captureResult.bitmap
-                ?: return VisionSomTapTarget(false, reason = "SCREENSHOT_FAILED")
+            val rawSoftwareBitmap = captureResult.bitmap ?: run {
+                com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                    domain = com.jarvis.assistant.diagnostics.FlightDomain.VISION_SOM,
+                    severity = com.jarvis.assistant.diagnostics.FlightSeverity.ERROR,
+                    event = "VISION_CAPTURE_FAILED",
+                    message = "takeScreenshot returned null bitmap (err=${captureResult.errorCode})",
+                    meta = mapOf("error_code" to captureResult.errorCode.toString())
+                )
+                return VisionSomTapTarget(false, reason = "SCREENSHOT_FAILED")
+            }
 
             // Critical Android FLAG_SECURE / UPI / banking check strictly on software ARGB_8888 copy.
             if (isBitmapLikelyRedactedOrBlack(rawSoftwareBitmap)) {
                 if (!rawSoftwareBitmap.isRecycled) rawSoftwareBitmap.recycle()
+                com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                    domain = com.jarvis.assistant.diagnostics.FlightDomain.VISION_SOM,
+                    severity = com.jarvis.assistant.diagnostics.FlightSeverity.WARN,
+                    event = "VISION_FLAG_SECURE_PAUSE",
+                    message = "Redacted/FLAG_SECURE screen detected; paused VisionSoM capture"
+                )
                 return VisionSomTapTarget(false, reason = "SENSITIVE_OR_SECURE_SCREEN")
             }
 
@@ -215,6 +235,17 @@ class AndroidVisionSomEngine(
                                 503 -> "SERVICE_BUSY_503"
                                 else -> "HTTP_ERROR_$code"
                             }
+                            com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                                domain = com.jarvis.assistant.diagnostics.FlightDomain.VISION_SOM,
+                                severity = if (code == 429) {
+                                    com.jarvis.assistant.diagnostics.FlightSeverity.WARN
+                                } else {
+                                    com.jarvis.assistant.diagnostics.FlightSeverity.ERROR
+                                },
+                                event = "VISION_HTTP_ERROR",
+                                message = "VisionSoM HTTP $code on $candidateModel",
+                                meta = mapOf("model" to candidateModel, "http_status" to code.toString())
+                            )
                             if (code == 429 || code == 404 || code == 503) {
                                 GeminiModelResolver.recordModelFailure(
                                     lane = com.jarvis.assistant.voice.ModelLane.BACKGROUND,

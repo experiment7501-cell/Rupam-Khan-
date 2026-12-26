@@ -103,12 +103,14 @@ object BackgroundSurvivalLocks {
                     configChangeGraceUntilMs.set(0L)
                     activeActivityTokens.add(System.identityHashCode(activity))
                     com.jarvis.assistant.overlay.SystemOverlayMicroPillController.updateForegroundState(true)
+                    com.jarvis.assistant.diagnostics.MainThreadWatchdog.setAppForeground(true)
                 }
             }
             override fun onActivityResumed(activity: android.app.Activity) {
                 if (activity.javaClass.simpleName != "AssistTriggerActivity") {
                     currentResumedActivityRef = java.lang.ref.WeakReference(activity)
                     com.jarvis.assistant.overlay.SystemOverlayMicroPillController.updateForegroundState(true)
+                    com.jarvis.assistant.diagnostics.MainThreadWatchdog.setAppForeground(true)
                 }
             }
             override fun onActivityPaused(activity: android.app.Activity) {
@@ -127,6 +129,7 @@ object BackgroundSurvivalLocks {
                     configChangeGraceUntilMs.set(0L)
                     if (activeActivityTokens.isEmpty()) {
                         com.jarvis.assistant.overlay.SystemOverlayMicroPillController.updateForegroundState(false)
+                        com.jarvis.assistant.diagnostics.MainThreadWatchdog.setAppForeground(false)
                     }
                 }
             }

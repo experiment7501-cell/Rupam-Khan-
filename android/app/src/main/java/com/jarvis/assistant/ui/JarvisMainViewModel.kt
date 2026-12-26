@@ -1636,7 +1636,21 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 }
                 liveTranscriptBubbleOrderer.commitToolAck("Running $toolName...")
                 _liveState.update { it.copy(activeToolStatus = "Running $toolName...") }
+                val toolStartElapsedMs = android.os.SystemClock.elapsedRealtime()
                 val res = toolExecutor.execute(toolName, args)
+                val toolLatencyMs = (android.os.SystemClock.elapsedRealtime() - toolStartElapsedMs).coerceAtLeast(0L)
+                com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                    domain = com.jarvis.assistant.diagnostics.FlightDomain.LIVE_WS,
+                    severity = if (toolLatencyMs > 2_000L) {
+                        com.jarvis.assistant.diagnostics.FlightSeverity.WARN
+                    } else {
+                        com.jarvis.assistant.diagnostics.FlightSeverity.INFO
+                    },
+                    event = "TOOL_RESPONSE",
+                    message = "tool=$toolName ok=${res.optBoolean("ok", false)} status=${res.optString("status", "")}",
+                    latencyMs = toolLatencyMs,
+                    meta = mapOf("tool" to toolName)
+                )
                 _liveState.update { it.copy(activeToolStatus = "") }
                 return res
             }
@@ -1696,9 +1710,16 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         }
 
         onlineConnectivityMonitor.startMonitoring()
-        liveClient.onToolCallCancelledCallback = {
+        liveClient.onToolCallCancelledCallback = { cancelledIds ->
             // Wave 6A-1: BidiGenerateContentToolCallCancellation caused by user speech must NEVER kill
             // a running background ActiveGoalSession or trigger robotic offline TTS!
+            com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                domain = com.jarvis.assistant.diagnostics.FlightDomain.LIVE_WS,
+                severity = com.jarvis.assistant.diagnostics.FlightSeverity.WARN,
+                event = "TOOL_CALL_CANCELLED",
+                message = "Server cancelled tool calls: ${cancelledIds.joinToString(",")}",
+                meta = mapOf("count" to cancelledIds.size.toString())
+            )
             com.jarvis.assistant.ui.theme.JarvisHaptics.playEyesFreeCue(
                 appContext,
                 com.jarvis.assistant.ui.theme.EyesFreeCue.LISTENING_READY

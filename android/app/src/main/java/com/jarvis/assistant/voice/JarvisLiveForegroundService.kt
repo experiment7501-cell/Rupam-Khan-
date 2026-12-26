@@ -27,6 +27,7 @@ class JarvisLiveForegroundService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        com.jarvis.assistant.diagnostics.JovinFlightRecorder.ensureInitialized(applicationContext)
         ensureChannel()
     }
 
@@ -96,6 +97,9 @@ class JarvisLiveForegroundService : Service() {
                 liveVoiceSessionActive = !playbackOnly
                 currentStatusText = status
                 running = true
+                com.jarvis.assistant.diagnostics.MainThreadWatchdog.setSessionActive(!playbackOnly)
+                com.jarvis.assistant.diagnostics.OwnProcessLogcatCollector.setSessionActive(!playbackOnly)
+                com.jarvis.assistant.diagnostics.OwnProcessLogcatCollector.setScreenInteractive(true)
                 if (!playbackOnly) {
                     acquireBoundedWakeLock()
                 } else {
@@ -285,6 +289,8 @@ class JarvisLiveForegroundService : Service() {
             statusLabel = ""
         )
         releaseBoundedWakeLock()
+        com.jarvis.assistant.diagnostics.MainThreadWatchdog.setSessionActive(false)
+        com.jarvis.assistant.diagnostics.OwnProcessLogcatCollector.setSessionActive(false)
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -311,6 +317,8 @@ class JarvisLiveForegroundService : Service() {
         liveVoiceSessionActive = false
         mediaCoexistListening = false
         micForegroundConfirmed = false
+        com.jarvis.assistant.diagnostics.MainThreadWatchdog.setSessionActive(false)
+        com.jarvis.assistant.diagnostics.OwnProcessLogcatCollector.setSessionActive(false)
         com.jarvis.assistant.overlay.SystemOverlayMicroPillController.updateState(
             isLiveActive = false,
             statusLabel = ""
