@@ -42,13 +42,23 @@ data class VisionSomTapTarget(
  */
 class AndroidVisionSomEngine(
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
-        .writeTimeout(10, TimeUnit.SECONDS)
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .writeTimeout(8, TimeUnit.SECONDS)
+        .callTimeout(12, TimeUnit.SECONDS)
         .addInterceptor(com.jarvis.assistant.privacy.NetworkUrlPolicy.okHttpInterceptor())
         .build(),
-    private val screenshotRateLimiter: ScreenshotRateLimiter = ScreenshotRateLimiter(minIntervalMs = MIN_THROTTLE_MS)
+    private val screenshotRateLimiter: ScreenshotRateLimiter = ScreenshotRateLimiter(minIntervalMs = MIN_THROTTLE_MS),
+    private val clockMs: () -> Long = { System.currentTimeMillis() }
 ) {
+    @Volatile
+    private var lastCachedJpegBytes: ByteArray? = null
+    @Volatile
+    private var lastCachedWidth: Int = 1080
+    @Volatile
+    private var lastCachedHeight: Int = 2400
+    @Volatile
+    private var lastCachedAtMs: Long = 0L
 
     suspend fun locateTargetWithVision(
         goal: String,
@@ -68,61 +78,84 @@ class AndroidVisionSomEngine(
         if (apiKey.trim().length < 16) {
             return VisionSomTapTarget(false, reason = "MISSING_API_KEY")
         }
-        if (GeminiModelResolver.isChatQuotaBlockedNow()) {
+        if (GeminiModelResolver.isChatQuotaBlockedNow(clockMs())) {
             return VisionSomTapTarget(false, reason = "QUOTA_EXCEEDED_429")
         }
         val candidates = GeminiModelResolver.resolveForegroundToolModels(
             context = service,
             apiKey = apiKey,
             forceRefresh = false
-        ).take(2)
+        ).filter { !com.jarvis.assistant.voice.ModelHealthAndQuotaTracker.isModelCoolingDownAcrossUtilityLanes(it, clockMs()) }
+            .take(2)
         if (candidates.isEmpty()) {
             return VisionSomTapTarget(false, reason = "NO_VISION_MODEL_RESOLVED")
-        }
-
-        val waitMs = screenshotRateLimiter.remainingWaitMs()
-        if (waitMs > 0L) {
-            kotlinx.coroutines.delay(waitMs)
-        }
-        if (!screenshotRateLimiter.tryAcquire()) {
-            return VisionSomTapTarget(false, reason = "SCREENSHOT_RATE_LIMITED")
-        }
-
-        val captureResult = captureRamBitmapWithStatus(service)
-        if (captureResult.errorCode == AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) {
-            return VisionSomTapTarget(false, reason = "SCREENSHOT_RATE_LIMITED")
-        }
-        val rawBitmap = captureResult.bitmap
-            ?: return VisionSomTapTarget(false, reason = "SCREENSHOT_FAILED")
-
-        // Critical Android FLAG_SECURE / UPI / banking check: Android returns onSuccess with a
-        // redacted/solid-black frame rather than a dedicated error constant.
-        if (isBitmapLikelyRedactedOrBlack(rawBitmap)) {
-            if (!rawBitmap.isRecycled) rawBitmap.recycle()
-            return VisionSomTapTarget(false, reason = "SENSITIVE_OR_SECURE_SCREEN")
         }
 
         val safeMarks = clickableHints
             .filter { it.isClickable && !it.isPassword && it.right > it.left && it.bottom > it.top }
             .take(MAX_SOM_TAGS)
-        val bitmapW = rawBitmap.width.coerceAtLeast(1)
-        val bitmapH = rawBitmap.height.coerceAtLeast(1)
-        val taggedBitmap = if (safeMarks.isNotEmpty()) {
-            annotateSomTagsOnBitmap(rawBitmap, safeMarks).also {
-                if (it !== rawBitmap && !rawBitmap.isRecycled) rawBitmap.recycle()
-            }
-        } else {
-            rawBitmap
-        }
 
-        val jpegBytes = try {
-            val out = ByteArrayOutputStream()
-            taggedBitmap.compress(Bitmap.CompressFormat.JPEG, 68, out)
-            out.toByteArray()
-        } catch (_: Exception) {
-            return VisionSomTapTarget(false, reason = "JPEG_ENCODE_FAILED")
-        } finally {
-            if (!taggedBitmap.isRecycled) taggedBitmap.recycle()
+        val now = clockMs()
+        val cachedBytes = lastCachedJpegBytes
+        val reuseCached = cachedBytes != null && (now - lastCachedAtMs) in 0L until MIN_THROTTLE_MS && safeMarks.isEmpty()
+
+        val jpegBytes: ByteArray
+        val bitmapW: Int
+        val bitmapH: Int
+        if (reuseCached && cachedBytes != null) {
+            jpegBytes = cachedBytes
+            bitmapW = lastCachedWidth
+            bitmapH = lastCachedHeight
+        } else {
+            val waitMs = screenshotRateLimiter.remainingWaitMs()
+            if (waitMs > 0L) {
+                kotlinx.coroutines.delay(waitMs)
+            }
+            if (!screenshotRateLimiter.tryAcquire()) {
+                return VisionSomTapTarget(false, reason = "SCREENSHOT_RATE_LIMITED")
+            }
+
+            val captureResult = captureRamBitmapWithStatus(service)
+            if (captureResult.errorCode == AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) {
+                return VisionSomTapTarget(false, reason = "SCREENSHOT_RATE_LIMITED")
+            }
+            val rawSoftwareBitmap = captureResult.bitmap
+                ?: return VisionSomTapTarget(false, reason = "SCREENSHOT_FAILED")
+
+            // Critical Android FLAG_SECURE / UPI / banking check strictly on software ARGB_8888 copy.
+            if (isBitmapLikelyRedactedOrBlack(rawSoftwareBitmap)) {
+                if (!rawSoftwareBitmap.isRecycled) rawSoftwareBitmap.recycle()
+                return VisionSomTapTarget(false, reason = "SENSITIVE_OR_SECURE_SCREEN")
+            }
+
+            val scaledBitmap = downscaleBitmapIfNeeded(rawSoftwareBitmap, MAX_BITMAP_EDGE_PX).also {
+                if (it !== rawSoftwareBitmap && !rawSoftwareBitmap.isRecycled) rawSoftwareBitmap.recycle()
+            }
+            bitmapW = scaledBitmap.width.coerceAtLeast(1)
+            bitmapH = scaledBitmap.height.coerceAtLeast(1)
+            val taggedBitmap = if (safeMarks.isNotEmpty()) {
+                annotateSomTagsOnBitmap(scaledBitmap, safeMarks).also {
+                    if (it !== scaledBitmap && !scaledBitmap.isRecycled) scaledBitmap.recycle()
+                }
+            } else {
+                scaledBitmap
+            }
+
+            jpegBytes = try {
+                val out = ByteArrayOutputStream()
+                taggedBitmap.compress(Bitmap.CompressFormat.JPEG, 68, out)
+                out.toByteArray()
+            } catch (_: Exception) {
+                return VisionSomTapTarget(false, reason = "JPEG_ENCODE_FAILED")
+            } finally {
+                if (!taggedBitmap.isRecycled) taggedBitmap.recycle()
+            }
+            if (safeMarks.isEmpty()) {
+                lastCachedJpegBytes = jpegBytes
+                lastCachedWidth = bitmapW
+                lastCachedHeight = bitmapH
+                lastCachedAtMs = clockMs()
+            }
         }
 
         val b64 = android.util.Base64.encodeToString(jpegBytes, android.util.Base64.NO_WRAP)
@@ -188,7 +221,11 @@ class AndroidVisionSomEngine(
                                     modelId = candidateModel,
                                     httpOrWsCode = code,
                                     detail = "VisionSoM HTTP $code",
-                                    cooldownMsOverride = if (code == 429) 60_000L else null
+                                    cooldownMsOverride = if (code == 429) {
+                                        com.jarvis.assistant.voice.ModelHealthAndQuotaTracker.DEFAULT_429_COOLDOWN_MS
+                                    } else {
+                                        null
+                                    }
                                 )
                             }
                             null
@@ -277,6 +314,8 @@ class AndroidVisionSomEngine(
     companion object {
         const val MAX_SOM_TAGS = 32
         const val MIN_THROTTLE_MS = 1_100L
+        const val MAX_BITMAP_EDGE_PX = 1_080
+        const val BLACK_FRAME_THRESHOLD_PCT = 92
         private val SENSITIVE_HINT_REGEX = Regex(
             "\\b(?:otp|pin|mpin|upi\\s+pin|password|passcode|cvv|card\\s+number|netbanking)\\b",
             RegexOption.IGNORE_CASE
@@ -288,34 +327,59 @@ class AndroidVisionSomEngine(
                 el.isPassword || SENSITIVE_HINT_REGEX.containsMatchIn("${el.text} ${el.contentDescription}")
             }
 
+        /** Downscales any oversized screenshot strictly preserving aspect ratio to <= [maxEdgePx]. */
+        fun downscaleBitmapIfNeeded(src: Bitmap, maxEdgePx: Int = MAX_BITMAP_EDGE_PX): Bitmap {
+            val w = src.width
+            val h = src.height
+            val longest = maxOf(w, h)
+            if (longest <= maxEdgePx || w <= 0 || h <= 0) return src
+            val scale = maxEdgePx.toFloat() / longest.toFloat()
+            val newW = (w * scale).toInt().coerceAtLeast(1)
+            val newH = (h * scale).toInt().coerceAtLeast(1)
+            return runCatching { Bitmap.createScaledBitmap(src, newW, newH, true) }.getOrDefault(src)
+        }
+
         /**
          * Post-capture redacted/solid-black frame detector for `FLAG_SECURE` windows:
-         * samples a deterministic grid across the bitmap and flags frames where virtually
-         * all sampled pixels are pure black / uniform dark redaction.
+         * ensures we read from a software ARGB_8888 copy (never crashing on `Config.HARDWARE`)
+         * and flags frames where `>= 92%` of sampled pixels are pure black / dark redaction.
          */
         fun isBitmapLikelyRedactedOrBlack(bitmap: Bitmap): Boolean {
-            val w = bitmap.width
-            val h = bitmap.height
-            if (w <= 0 || h <= 0) return true
-            val stepX = (w / 10).coerceAtLeast(1)
-            val stepY = (h / 10).coerceAtLeast(1)
-            var total = 0
-            var dark = 0
-            var y = stepY / 2
-            while (y < h) {
-                var x = stepX / 2
-                while (x < w) {
-                    val px = bitmap.getPixel(x, y)
-                    val r = (px shr 16) and 0xFF
-                    val g = (px shr 8) and 0xFF
-                    val b = px and 0xFF
-                    if (r <= 6 && g <= 6 && b <= 6) dark++
-                    total++
-                    x += stepX
-                }
-                y += stepY
+            val safeBmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                bitmap.config == Bitmap.Config.HARDWARE
+            ) {
+                runCatching { bitmap.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull() ?: return true
+            } else {
+                bitmap
             }
-            return total > 0 && dark * 100 >= total * 97
+            try {
+                val w = safeBmp.width
+                val h = safeBmp.height
+                if (w <= 0 || h <= 0) return true
+                val stepX = (w / 10).coerceAtLeast(1)
+                val stepY = (h / 10).coerceAtLeast(1)
+                var total = 0
+                var dark = 0
+                var y = stepY / 2
+                while (y < h) {
+                    var x = stepX / 2
+                    while (x < w) {
+                        val px = safeBmp.getPixel(x, y)
+                        val r = (px shr 16) and 0xFF
+                        val g = (px shr 8) and 0xFF
+                        val b = px and 0xFF
+                        if (r <= 6 && g <= 6 && b <= 6) dark++
+                        total++
+                        x += stepX
+                    }
+                    y += stepY
+                }
+                return total > 0 && dark * 100 >= total * BLACK_FRAME_THRESHOLD_PCT
+            } finally {
+                if (safeBmp !== bitmap && !safeBmp.isRecycled) {
+                    safeBmp.recycle()
+                }
+            }
         }
     }
 
@@ -335,15 +399,17 @@ class AndroidVisionSomEngine(
                                 val bmp = if (buf == null) {
                                     null
                                 } else {
+                                    var wrapped: Bitmap? = null
                                     try {
-                                        val wrapped = Bitmap.wrapHardwareBuffer(buf, screenshot.colorSpace)
-                                        wrapped?.copy(Bitmap.Config.ARGB_8888, false).also {
-                                            if (wrapped != null && !wrapped.isRecycled) wrapped.recycle()
-                                        }
+                                        wrapped = Bitmap.wrapHardwareBuffer(buf, screenshot.colorSpace)
+                                        wrapped?.copy(Bitmap.Config.ARGB_8888, false)
                                     } catch (_: Exception) {
                                         null
                                     } finally {
-                                        buf.close()
+                                        if (wrapped != null && !wrapped.isRecycled) {
+                                            wrapped.recycle()
+                                        }
+                                        runCatching { buf.close() }
                                     }
                                 }
                                 if (cont.isActive) cont.resume(ScreenshotCaptureResult(bitmap = bmp))

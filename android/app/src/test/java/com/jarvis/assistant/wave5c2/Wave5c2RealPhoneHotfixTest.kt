@@ -253,12 +253,13 @@ class Wave5c2RealPhoneHotfixTest {
         )
         assertTrue(portraitGeo.useCutoutWrapMode)
         assertEquals(0, portraitGeo.xOffsetPx)
-        assertEquals(6, portraitGeo.yOffsetPx)
-        assertEquals(102, portraitGeo.capsuleHeightPx)
-        assertEquals(72 + 36, portraitGeo.centerSpacerWidthPx)
+        assertEquals(9, portraitGeo.yOffsetPx)
+        assertEquals(96, portraitGeo.capsuleHeightPx)
+        assertEquals(72 + 30, portraitGeo.centerSpacerWidthPx)
         assertEquals(252, portraitGeo.wingMinWidthPx)
+        assertEquals(SystemOverlayMicroPillController.CutoutKind.CENTER_PUNCH_HOLE, portraitGeo.cutoutKind)
 
-        // Landscape automatically drops cutout spacer and sits cleanly below top inset
+        // Landscape automatically drops cutout spacer and sits cleanly at 6dp top offset
         val landscapeGeo = SystemOverlayMicroPillController.computeIslandGeometry(
             isPortrait = false,
             screenWidthPx = 2400,
@@ -275,7 +276,8 @@ class Wave5c2RealPhoneHotfixTest {
         )
         assertFalse(landscapeGeo.useCutoutWrapMode)
         assertEquals(0, landscapeGeo.centerSpacerWidthPx)
-        assertEquals(96, landscapeGeo.yOffsetPx)
+        assertEquals(18, landscapeGeo.yOffsetPx)
+        assertEquals(SystemOverlayMicroPillController.CutoutKind.LANDSCAPE, landscapeGeo.cutoutKind)
 
         val api34Policy = SystemOverlayMicroPillController.resolveCutoutWindowPolicy(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
         assertTrue(api34Policy.applyFitInsetsZero)

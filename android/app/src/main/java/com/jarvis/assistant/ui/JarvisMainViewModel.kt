@@ -905,7 +905,12 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                         liveBriefingKickoffSent.set(true)
                     }
                 }
-                if (state.isTerminalError) {
+        // Update VoiceOutputArbiter immediately on every Live transition (stops any stale offline TTS!)
+        com.jarvis.assistant.voice.VoiceOutputArbiter.onLiveConnectionState(
+            state = state,
+            userRequestedSession = voiceSessionRequested.get()
+        )
+        if (state.isTerminalError) {
                     val keepForAutoResume = state == LiveConnectionState.NETWORK_ERROR &&
                         voiceSessionRequested.get() &&
                         !onlineConnectivityMonitor.checkCurrentlyOnline()
@@ -948,11 +953,15 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                         appContext,
                         com.jarvis.assistant.ui.theme.EyesFreeCue.ERROR_OR_SAFETY_PAUSE
                     )
-                    com.jarvis.assistant.voice.OfflineEyesFreeTts.speakIfAudible(
-                        context = appContext,
-                        message = spokenErr,
-                        languageTag = langTag
-                    )
+                    if (com.jarvis.assistant.voice.VoiceOutputArbiter.shouldAllowLocalAndroidTts()) {
+                        com.jarvis.assistant.voice.OfflineEyesFreeTts.speakIfAudible(
+                            context = appContext,
+                            message = spokenErr,
+                            languageTag = langTag
+                        )
+                    } else {
+                        com.jarvis.assistant.voice.VoiceOutputArbiter.enqueuePendingLivePrompt(spokenErr)
+                    }
                 }
             }
 
@@ -1110,6 +1119,27 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     }
                     if (MacroSafetyGate.isVoiceKillSwitch(text)) {
                         com.jarvis.assistant.automation.TaskEpochCoordinator.abortAndPivot(reason = "voice_stop_intent")
+                    }
+                    // Wave 6A-1 P0 Confirmation: immediately intercept multilingual speech ("हां कर दो", "হ্যাঁ", "haan kar do", "cancel")
+                    if (toolExecutor.hasPendingAgentConfirmation()) {
+                        viewModelScope.launch(Dispatchers.IO) {
+                            val resolved = toolExecutor.resolvePendingAgentConfirmationByVoice(cleanIncoming)
+                            if (resolved != null) {
+                                liveClient.setPendingUnspokenLivePrompt(resolved.message)
+                                liveClient.sendRealtimeText("[AGENT_CONFIRM_OUTCOME] ${resolved.message}")
+                            }
+                        }
+                        _liveState.update { cur -> cur.copy(liveUserTranscript = mergedUserCaption) }
+                        return
+                    }
+                    // Active goal continuity ("kya hua usko?", "hua ki nahi?", "status kya hai?")
+                    if (com.jarvis.assistant.automation.ActiveGoalSession.current().goalText.isNotBlank() &&
+                        Regex("(?:kya\\s+hua|hua\\s+ki\\s+nahi|hua\\s+kya|what\\s+happened|did\\s+it\\s+work|status\\s+kya|progress\\s+kya|ki\\s+holo)", RegexOption.IGNORE_CASE)
+                            .containsMatchIn(cleanIncoming)
+                    ) {
+                        val statusMsg = com.jarvis.assistant.automation.ActiveGoalSession.formatStatusAnswer()
+                        liveClient.setPendingUnspokenLivePrompt(statusMsg)
+                        liveClient.sendRealtimeText("[ACTIVE_GOAL_STATUS] $statusMsg")
                     }
                     if (com.jarvis.assistant.automation.TaskEpochCoordinator.hasActiveGoal()) {
                         toolExecutor.handleLiveSteeringUtterance(cleanIncoming)
@@ -1667,13 +1697,11 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
         onlineConnectivityMonitor.startMonitoring()
         liveClient.onToolCallCancelledCallback = {
-            com.jarvis.assistant.automation.AgentSteeringMailbox.post(
-                com.jarvis.assistant.automation.SteeringDirective.HardStop("tool_call_cancelled")
-            )
-            com.jarvis.assistant.automation.TaskEpochCoordinator.abortAndPivot(reason = "tool_call_cancelled")
+            // Wave 6A-1: BidiGenerateContentToolCallCancellation caused by user speech must NEVER kill
+            // a running background ActiveGoalSession or trigger robotic offline TTS!
             com.jarvis.assistant.ui.theme.JarvisHaptics.playEyesFreeCue(
                 appContext,
-                com.jarvis.assistant.ui.theme.EyesFreeCue.ERROR_OR_SAFETY_PAUSE
+                com.jarvis.assistant.ui.theme.EyesFreeCue.LISTENING_READY
             )
         }
         liveClient.onToolProgressHeartbeatCallback = { toolName ->
@@ -1682,10 +1710,10 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             _liveState.update { cur ->
                 if (cur.isActive) cur.copy(activeToolStatus = phrase) else cur
             }
-            com.jarvis.assistant.voice.OfflineEyesFreeTts.speakIfAudible(
-                context = appContext,
-                message = phrase,
-                languageTag = lang.name.lowercase(java.util.Locale.ROOT)
+            // Wave 6A-1 Single-Voice Hard Lock: NEVER speak robotic Android TextToSpeech during Live tool heartbeats!
+            com.jarvis.assistant.overlay.SystemOverlayMicroPillController.updateState(
+                isAgentActive = com.jarvis.assistant.automation.ActiveGoalSession.current().status == "RUNNING",
+                statusLabel = phrase
             )
         }
         runCatching {
@@ -1864,11 +1892,27 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
 
+        toolExecutor.onAsyncGoalEvent = { status, message, confirmPrompt ->
+            val spoken = (confirmPrompt?.takeIf { it.isNotBlank() } ?: message).trim()
+            if (spoken.isNotEmpty()) {
+                liveClient.setPendingUnspokenLivePrompt(spoken)
+                val tag = if (status == "AWAITING_CONFIRMATION") "AGENT_CONFIRM_NEEDED" else "AGENT_OUTCOME"
+                val sent = liveClient.sendRealtimeText("[$tag] $spoken")
+                if (!sent) {
+                    com.jarvis.assistant.voice.VoiceOutputArbiter.enqueuePendingLivePrompt(spoken)
+                }
+            }
+        }
+
         com.jarvis.assistant.overlay.SystemOverlayMicroPillController.onConfirmDecision = { approved ->
             viewModelScope.launch(Dispatchers.IO) {
                 val res = toolExecutor.resolvePendingAgentConfirmation(approved)
                 if (res != null) {
-                    liveClient.sendSystemStatusUpdate("[OVERLAY_CONFIRM_RESULT] ${res.message}")
+                    liveClient.setPendingUnspokenLivePrompt(res.message)
+                    val sent = liveClient.sendRealtimeText("[OVERLAY_CONFIRM_RESULT] ${res.message}")
+                    if (!sent) {
+                        com.jarvis.assistant.voice.VoiceOutputArbiter.enqueuePendingLivePrompt(res.message)
+                    }
                 }
             }
         }
@@ -3054,6 +3098,10 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     soulPromptTokens = UnifiedJarvisSoulProvider.lastComposedV5TotalTokens
                 )
             }
+            com.jarvis.assistant.voice.VoiceOutputArbiter.onLiveConnectionState(
+                com.jarvis.assistant.data.LiveConnectionState.CONNECTING,
+                userRequestedSession = true
+            )
             liveClient.connect(
                 apiKey = currentSettings.geminiApiKey,
                 systemInstruction = prep.systemPrompt,
@@ -3067,6 +3115,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun stopLiveSession() {
+        com.jarvis.assistant.voice.VoiceOutputArbiter.onLiveSessionExplicitlyStopped()
         liveSessionLaunchJob?.cancel()
         liveSessionLaunchJob = null
         liveTurnPipelineJob?.cancel()

@@ -1,13 +1,19 @@
 package com.jarvis.assistant.overlay
 
 import android.accessibilityservice.AccessibilityService
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -16,37 +22,56 @@ import android.os.Looper
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
-import android.widget.ImageButton
+import android.view.animation.PathInterpolator
 import android.widget.LinearLayout
 import android.widget.Space
 import android.widget.TextView
 import androidx.annotation.VisibleForTesting
+import com.jarvis.assistant.MainActivity
+import com.jarvis.assistant.automation.AndroidAutonomousAgent
 import com.jarvis.assistant.automation.TaskEpochCoordinator
 import com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics
+import com.jarvis.assistant.voice.VoiceOutputArbiter
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
 
 /**
- * True Dynamic Island Camera-Cutout System-Wide Micro-Pill Controller managed strictly
+ * Unified Apple/Pixel-grade All-Notch Dynamic Island Overlay Controller managed strictly
  * by [AccessibilityService].
  *
  * Guarantees:
+ * - ONE single morphing pure OLED `#000000` capsule with ultra-subtle `0.75dp` `#26FFFFFF`
+ *   hairline stroke (zero detached second card, zero thick colored rings).
  * - Uses `accessibilityService.getSystemService(WindowManager::class.java)` + `TYPE_ACCESSIBILITY_OVERLAY`
- *   (ZERO `SYSTEM_ALERT_WINDOW` permission required; NEVER uses `applicationContext`!).
- * - On API 30+: sets `fitInsetsTypes = 0` and `LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS`
- *   (`SHORT_EDGES` on API 28–29) so the capsule wraps accurately around the front punch-hole camera.
- * - NEVER uses `FLAG_LAYOUT_NO_LIMITS` (preserves accurate touch hit-testing on Android 14–17).
- * - Symmetrical equal-width Left/Right wings flanking a dead-center camera cutout spacer so zero text,
- *   icon, or click target ever collides with the physical lens.
- * - Automatically collapses to a sleek top-center jet-black pill (no dead-zone spacer) in landscape
- *   or on corner/no-cutout displays, re-measuring live on `onConfigurationChanged`.
- * - Pure lightweight native Android Views (no Compose UI views), explicitly canceling pulsing
- *   animators on hide/detach, and TalkBack-safe with zero per-tick `announceForAccessibility` spam.
+ *   (zero `SYSTEM_ALERT_WINDOW` permission required).
+ * - Literal `Build.VERSION.SDK_INT` guards: `fitInsetsTypes = 0` + `LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS`
+ *   on API 30+, `SHORT_EDGES` on API 28–29.
+ * - Window flags: `FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCH_MODAL | FLAG_LAYOUT_IN_SCREEN | FLAG_WATCH_OUTSIDE_TOUCH`
+ *   (strictly NO `FLAG_LAYOUT_NO_LIMITS` and NO `FLAG_ALT_FOCUSABLE_IM`).
+ * - All-display cutout classifier: Center Punch-Hole, Waterdrop/Teardrop, Wide Pill,
+ *   Corner Cutout, No-Cutout, and Landscape.
+ * - Smooth spring-like inner morphs (bloom appear 260ms, expand wider 220ms, retract dismiss 180ms)
+ *   with ZERO per-frame `updateViewLayout()` jank.
+ * - Pure lightweight native Android Views including [LiveWaveformView] (5 thin rounded bars) with
+ *   all animators cleanly cancelled on hide, detach, or `ACTION_SCREEN_OFF`.
+ * - Suppresses TalkBack assertive announcements whenever Live Voice (`Puck`) is active.
  */
 object SystemOverlayMicroPillController {
+
+    enum class CutoutKind {
+        CENTER_PUNCH_HOLE,
+        WATERDROP_OR_TEARDROP_NOTCH,
+        WIDE_PILL_NOTCH,
+        CORNER_CUTOUT,
+        NO_CUTOUT,
+        LANDSCAPE
+    }
 
     data class PillState(
         val isLiveActive: Boolean = false,
@@ -65,7 +90,7 @@ object SystemOverlayMicroPillController {
                 (isLiveActive || isAgentActive || !pendingConfirmationPrompt.isNullOrBlank())
     }
 
-    /** Pure JVM-testable geometry computed for either portrait center-cutout Dynamic Island or fallback pill. */
+    /** Pure JVM-testable geometry computed across all Android display cutout types. */
     data class IslandGeometry(
         val useCutoutWrapMode: Boolean,
         val gravity: Int,
@@ -73,10 +98,104 @@ object SystemOverlayMicroPillController {
         val yOffsetPx: Int,
         val capsuleHeightPx: Int,
         val centerSpacerWidthPx: Int,
-        val wingMinWidthPx: Int
+        val wingMinWidthPx: Int,
+        val cutoutKind: CutoutKind = if (useCutoutWrapMode) CutoutKind.CENTER_PUNCH_HOLE else CutoutKind.NO_CUTOUT,
+        val topFlatBezelMerge: Boolean = false,
+        val compactTargetWidthPx: Int = 0,
+        val expandedTargetWidthPx: Int = 0
     )
 
+    /** Pure JVM-testable policy descriptor for display-cutout & fit-insets handling by API level. */
+    data class CutoutWindowPolicy(
+        val applyFitInsetsZero: Boolean,
+        val cutoutModeLabel: String
+    )
+
+    /** Lightweight native 5-bar animated waveform drawn with pure Canvas (zero battery leak). */
+    class LiveWaveformView(context: Context) : View(context) {
+        private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COLOR_EMERALD_ORB
+            style = Paint.Style.FILL
+        }
+        private val barRect = RectF()
+        private var phase: Float = 0f
+        private var waveAnimator: ValueAnimator? = null
+        private var activeColor: Int = COLOR_EMERALD_ORB
+
+        fun setAccentColor(color: Int) {
+            activeColor = color
+            barPaint.color = color
+            invalidate()
+        }
+
+        fun startAnimating() {
+            if (waveAnimator?.isRunning == true) return
+            stopAnimating()
+            waveAnimator = ValueAnimator.ofFloat(0f, (Math.PI * 2.0).toFloat()).apply {
+                duration = 1_150L
+                repeatCount = ValueAnimator.INFINITE
+                repeatMode = ValueAnimator.RESTART
+                addUpdateListener { va ->
+                    phase = va.animatedValue as Float
+                    invalidate()
+                }
+                start()
+            }
+        }
+
+        fun stopAnimating() {
+            waveAnimator?.let { anim ->
+                runCatching { anim.cancel() }
+            }
+            waveAnimator = null
+            phase = 0f
+            invalidate()
+        }
+
+        fun isAnimating(): Boolean = waveAnimator?.isRunning == true
+
+        override fun onDetachedFromWindow() {
+            stopAnimating()
+            super.onDetachedFromWindow()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            val barCount = 5
+            val density = resources.displayMetrics.density
+            val barWidth = (2.5f * density).coerceAtMost(w / (barCount * 2f))
+            val gap = (w - barCount * barWidth) / (barCount + 1).coerceAtLeast(1)
+            val minH = (h * 0.24f).coerceAtLeast(barWidth)
+            val maxH = h * 0.88f
+            for (i in 0 until barCount) {
+                val wave = ((sin(phase + i * 0.95f) + 1f) * 0.5f)
+                val barH = minH + (maxH - minH) * wave
+                val left = gap + i * (barWidth + gap)
+                val top = (h - barH) * 0.5f
+                barRect.set(left, top, left + barWidth, top + barH)
+                val r = barWidth * 0.5f
+                canvas.drawRoundRect(barRect, r, r, barPaint)
+            }
+        }
+    }
+
+    private const val AUTO_COLLAPSE_MS = 5_000L
+    private const val APPEAR_DURATION_MS = 260L
+    private const val MORPH_DURATION_MS = 220L
+    private const val DISMISS_DURATION_MS = 180L
+    private val ISLAND_EASING = PathInterpolator(0.22f, 1f, 0.36f, 1f)
+
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val autoCollapseRunnable = Runnable {
+        val cur = currentState
+        if (cur.isExpanded && cur.pendingConfirmationPrompt.isNullOrBlank()) {
+            currentState = cur.copy(isExpanded = false)
+            runOnMain { renderLocked(forceRemeasure = false) }
+        }
+    }
 
     @Volatile
     private var attachedService: AccessibilityService? = null
@@ -85,10 +204,10 @@ object SystemOverlayMicroPillController {
     private var attachedWindowManager: WindowManager? = null
 
     @Volatile
-    private var rootContainerView: LinearLayout? = null
+    private var rootIslandView: LinearLayout? = null
 
     @Volatile
-    private var capsuleRowView: LinearLayout? = null
+    private var headerRowView: LinearLayout? = null
 
     @Volatile
     private var leftWingView: LinearLayout? = null
@@ -100,22 +219,19 @@ object SystemOverlayMicroPillController {
     private var centerSpacerView: Space? = null
 
     @Volatile
-    private var statusDotView: View? = null
-
-    @Volatile
-    private var pulseDotView: View? = null
+    private var statusOrbView: View? = null
 
     @Volatile
     private var statusTextView: TextView? = null
 
     @Volatile
-    private var stopButtonView: ImageButton? = null
+    private var waveformView: LiveWaveformView? = null
 
     @Volatile
-    private var drawerView: LinearLayout? = null
+    private var expandedContentView: LinearLayout? = null
 
     @Volatile
-    private var drawerPromptView: TextView? = null
+    private var expandedPromptView: TextView? = null
 
     @Volatile
     private var allowButtonView: TextView? = null
@@ -124,19 +240,31 @@ object SystemOverlayMicroPillController {
     private var cancelButtonView: TextView? = null
 
     @Volatile
-    private var stopSessionButtonView: TextView? = null
+    private var stopButtonView: TextView? = null
 
     @Volatile
-    private var dotPulseAnimator: ObjectAnimator? = null
+    private var openJovinButtonView: TextView? = null
+
+    @Volatile
+    private var orbPulseAnimator: ObjectAnimator? = null
+
+    @Volatile
+    private var morphWidthAnimator: ValueAnimator? = null
+
+    @Volatile
+    private var islandBgDrawable: GradientDrawable? = null
 
     @Volatile
     private var currentState: PillState = PillState()
 
     @Volatile
-    private var lastAnnouncedConfirmation: String? = null
+    private var lastGeometry: IslandGeometry? = null
 
     @Volatile
-    private var lastGeometry: IslandGeometry? = null
+    private var lastExpandedRendered: Boolean = false
+
+    @Volatile
+    private var isDismissing: Boolean = false
 
     @Volatile
     var onStopRequested: (() -> Unit)? = null
@@ -148,7 +276,7 @@ object SystemOverlayMicroPillController {
     fun currentState(): PillState = currentState
 
     @JvmStatic
-    fun isOverlayAttached(): Boolean = rootContainerView != null
+    fun isOverlayAttached(): Boolean = rootIslandView != null
 
     @JvmStatic
     fun attachService(service: AccessibilityService) {
@@ -167,7 +295,7 @@ object SystemOverlayMicroPillController {
             if (service != null && attachedService != null && attachedService !== service) {
                 return@runOnMain
             }
-            cancelPulseAnimatorLocked()
+            cancelAllAnimatorsLocked()
             removeViewImmediateLocked()
             attachedWindowManager = null
             attachedService = null
@@ -176,10 +304,23 @@ object SystemOverlayMicroPillController {
     }
 
     @JvmStatic
+    fun onScreenOff() {
+        runOnMain {
+            mainHandler.removeCallbacks(autoCollapseRunnable)
+            cancelAllAnimatorsLocked()
+            waveformView?.stopAnimating()
+            if (currentState.pendingConfirmationPrompt.isNullOrBlank()) {
+                currentState = currentState.copy(isScreenInteractive = false, isExpanded = false)
+                removeViewImmediateLocked()
+            }
+        }
+    }
+
+    @JvmStatic
     fun onConfigurationChanged() {
         runOnMain {
-            if (rootContainerView != null) {
-                // Rebuild cleanly so portrait <-> landscape symmetry & cutout spacer match immediately.
+            if (rootIslandView != null) {
+                cancelAllAnimatorsLocked()
                 removeViewImmediateLocked()
                 renderLocked(forceRemeasure = true)
             }
@@ -206,7 +347,13 @@ object SystemOverlayMicroPillController {
             isPhoneCallActive = isPhoneCallActive
         )
         currentState = next
-        runOnMain { renderLocked(forceRemeasure = false) }
+        runOnMain {
+            if (!isScreenInteractive) {
+                cancelAllAnimatorsLocked()
+                waveformView?.stopAnimating()
+            }
+            renderLocked(forceRemeasure = false)
+        }
     }
 
     @JvmStatic
@@ -216,7 +363,9 @@ object SystemOverlayMicroPillController {
         statusLabel: String = currentState.statusLabel,
         pendingConfirmationPrompt: String? = currentState.pendingConfirmationPrompt
     ) {
-        val cleanPrompt = pendingConfirmationPrompt?.trim()?.takeIf { it.isNotEmpty() }?.take(88)
+        val cleanPrompt = pendingConfirmationPrompt?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            sanitizeOverlayPrompt(it)
+        }
         val shouldStayExpanded = cleanPrompt != null || (currentState.isExpanded && (isLiveActive || isAgentActive))
         val next = currentState.copy(
             isLiveActive = isLiveActive,
@@ -238,12 +387,16 @@ object SystemOverlayMicroPillController {
             statusLabel = "",
             pendingConfirmationPrompt = null
         )
-        lastAnnouncedConfirmation = null
+        mainHandler.removeCallbacks(autoCollapseRunnable)
         runOnMain {
-            cancelPulseAnimatorLocked()
-            removeViewImmediateLocked()
+            animateDismissAndRemoveLocked()
         }
     }
+
+    /** Sanitizes confirmation prompts shown on Dynamic Island (strips noisy tab/badge suffixes generically). */
+    @JvmStatic
+    fun sanitizeOverlayPrompt(raw: String): String =
+        AndroidAutonomousAgent.sanitizeConfirmationTargetLabel(raw).take(88)
 
     /** Pure JVM-testable helper determining whether the Dynamic Island should be shown. */
     @JvmStatic
@@ -264,11 +417,55 @@ object SystemOverlayMicroPillController {
     ).shouldBeVisible
 
     /**
-     * Pure JVM-testable Dynamic Island geometry calculator:
-     * - Detects genuine portrait top-center punch-hole camera cutouts.
-     * - Computes symmetrical wing widths & camera dead-zone spacer (`cutoutWidth + 12dp`).
-     * - Falls back cleanly to a compact top-center pill in landscape or corner/no-cutout screens.
+     * All-Display Cutout Classifier (pure JVM-testable):
+     * - `CENTER_PUNCH_HOLE`: portrait, top-center, `cutout.top > 2dp`, `cutout.width <= 48dp`
+     * - `WATERDROP_OR_TEARDROP_NOTCH`: portrait, top-center, `cutout.top <= 2dp`, `cutout.height >= 24dp`, `cutout.width <= screenW * 0.35`
+     * - `WIDE_PILL_NOTCH`: portrait, top-center, `cutout.width > 48dp`
+     * - `CORNER_CUTOUT` / `NO_CUTOUT` / `LANDSCAPE`: sleek centered pill, zero empty spacer
      */
+    @JvmStatic
+    fun classifyCutout(
+        isPortrait: Boolean,
+        screenWidthPx: Int,
+        cutoutLeftPx: Int?,
+        cutoutTopPx: Int?,
+        cutoutRightPx: Int?,
+        cutoutBottomPx: Int?,
+        density: Float = 3f
+    ): CutoutKind {
+        if (!isPortrait) return CutoutKind.LANDSCAPE
+        if (cutoutLeftPx == null || cutoutTopPx == null || cutoutRightPx == null || cutoutBottomPx == null) {
+            return CutoutKind.NO_CUTOUT
+        }
+        val safeW = max(1, screenWidthPx)
+        val cWidth = max(0, cutoutRightPx - cutoutLeftPx)
+        val cHeight = max(0, cutoutBottomPx - cutoutTopPx)
+        if (cWidth <= 0 || cHeight <= 0) return CutoutKind.NO_CUTOUT
+        val cCenterX = (cutoutLeftPx + cutoutRightPx) / 2
+        val isCentered = abs(cCenterX - (safeW / 2)) <= (safeW * 0.12f)
+        if (!isCentered) return CutoutKind.CORNER_CUTOUT
+
+        val dp2 = (2f * density).toInt()
+        val dp24 = (24f * density).toInt()
+        val dp48 = (48f * density).toInt()
+        return when {
+            cutoutTopPx <= dp2 && cHeight >= dp24 && cWidth <= (safeW * 0.35f) ->
+                CutoutKind.WATERDROP_OR_TEARDROP_NOTCH
+            cWidth > dp48 ->
+                CutoutKind.WIDE_PILL_NOTCH
+            else ->
+                CutoutKind.CENTER_PUNCH_HOLE
+        }
+    }
+
+    /** Computes compact & expanded widths inside the SAME unified capsule (expands wider, never shrinks). */
+    @JvmStatic
+    fun computeExpandedWidthPx(screenWidthPx: Int, density: Float = 3f): Int {
+        val marginPx = (28f * density).toInt()
+        val capPx = (316f * density).toInt()
+        return min(max(1, screenWidthPx - marginPx), capPx)
+    }
+
     @JvmStatic
     fun computeIslandGeometry(
         isPortrait: Boolean,
@@ -285,8 +482,27 @@ object SystemOverlayMicroPillController {
         dp84Px: Int
     ): IslandGeometry {
         val safeScreenW = max(1, screenWidthPx)
-        val hasCutout = cutoutLeftPx != null && cutoutTopPx != null && cutoutRightPx != null && cutoutBottomPx != null
-        if (isPortrait && hasCutout) {
+        val density = max(1f, dp4Px / 4f)
+        val kind = classifyCutout(
+            isPortrait = isPortrait,
+            screenWidthPx = safeScreenW,
+            cutoutLeftPx = cutoutLeftPx,
+            cutoutTopPx = cutoutTopPx,
+            cutoutRightPx = cutoutRightPx,
+            cutoutBottomPx = cutoutBottomPx,
+            density = density
+        )
+        val expandedW = computeExpandedWidthPx(safeScreenW, density)
+        val compactDefaultW = min((192f * density).toInt(), expandedW)
+        val dp3 = (3f * density).toInt()
+        val dp6 = (6f * density).toInt()
+        val dp10 = (10f * density).toInt()
+        val dp32 = (32f * density).toInt()
+        val dp36 = (36f * density).toInt()
+        val dp40 = (40f * density).toInt()
+        val dp52 = (52f * density).toInt()
+
+        if (kind == CutoutKind.CENTER_PUNCH_HOLE || kind == CutoutKind.WATERDROP_OR_TEARDROP_NOTCH || kind == CutoutKind.WIDE_PILL_NOTCH) {
             val cLeft = cutoutLeftPx!!
             val cTop = cutoutTopPx!!
             val cRight = cutoutRightPx!!
@@ -294,39 +510,100 @@ object SystemOverlayMicroPillController {
             val cWidth = max(0, cRight - cLeft)
             val cHeight = max(0, cBottom - cTop)
             val cCenterX = (cLeft + cRight) / 2
-            val isTopCenterPunchHole = cWidth > 0 &&
-                cHeight > 0 &&
-                cTop < max(statusBarTopInsetPx, dp34Px) &&
-                abs(cCenterX - (safeScreenW / 2)) <= (safeScreenW * 0.12f)
-            if (isTopCenterPunchHole) {
-                val capsuleH = max(cHeight + dp8Px, dp34Px)
-                return IslandGeometry(
-                    useCutoutWrapMode = true,
-                    gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL,
-                    xOffsetPx = cCenterX - (safeScreenW / 2),
-                    yOffsetPx = max(0, cTop - dp4Px),
-                    capsuleHeightPx = capsuleH,
-                    centerSpacerWidthPx = cWidth + dp12Px,
-                    wingMinWidthPx = dp84Px
-                )
+            val isTopCenter = cTop < max(statusBarTopInsetPx, dp34Px)
+
+            if (isTopCenter) {
+                when (kind) {
+                    CutoutKind.CENTER_PUNCH_HOLE -> {
+                        val capsuleH = (cHeight + dp6).coerceIn(dp32, dp36)
+                        val spacerW = cWidth + dp10
+                        val compactW = max(compactDefaultW, spacerW + dp84Px * 2).coerceAtMost(expandedW)
+                        return IslandGeometry(
+                            useCutoutWrapMode = true,
+                            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+                            xOffsetPx = cCenterX - (safeScreenW / 2),
+                            yOffsetPx = max(0, cTop - dp3),
+                            capsuleHeightPx = capsuleH,
+                            centerSpacerWidthPx = spacerW,
+                            wingMinWidthPx = dp84Px,
+                            cutoutKind = kind,
+                            topFlatBezelMerge = false,
+                            compactTargetWidthPx = compactW,
+                            expandedTargetWidthPx = expandedW
+                        )
+                    }
+                    CutoutKind.WATERDROP_OR_TEARDROP_NOTCH -> {
+                        val capsuleH = (cHeight + dp6).coerceIn(dp34Px, dp40)
+                        val spacerW = cWidth + dp12Px
+                        val compactW = max(compactDefaultW, spacerW + dp84Px * 2).coerceAtMost(expandedW)
+                        return IslandGeometry(
+                            useCutoutWrapMode = true,
+                            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+                            xOffsetPx = cCenterX - (safeScreenW / 2),
+                            yOffsetPx = 0,
+                            capsuleHeightPx = capsuleH,
+                            centerSpacerWidthPx = spacerW,
+                            wingMinWidthPx = dp84Px,
+                            cutoutKind = kind,
+                            topFlatBezelMerge = true,
+                            compactTargetWidthPx = compactW,
+                            expandedTargetWidthPx = expandedW
+                        )
+                    }
+                    CutoutKind.WIDE_PILL_NOTCH -> {
+                        val spacerW = cWidth + dp12Px
+                        val remainingWing = (expandedW - spacerW) / 2
+                        if (remainingWing < dp52) {
+                            return IslandGeometry(
+                                useCutoutWrapMode = false,
+                                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+                                xOffsetPx = 0,
+                                yOffsetPx = max(0, cBottom + dp4Px),
+                                capsuleHeightPx = dp34Px,
+                                centerSpacerWidthPx = 0,
+                                wingMinWidthPx = 0,
+                                cutoutKind = kind,
+                                topFlatBezelMerge = false,
+                                compactTargetWidthPx = compactDefaultW,
+                                expandedTargetWidthPx = expandedW
+                            )
+                        }
+                        val capsuleH = (cHeight + dp6).coerceIn(dp34Px, dp40)
+                        val compactW = max(compactDefaultW, spacerW + remainingWing * 2).coerceAtMost(expandedW)
+                        return IslandGeometry(
+                            useCutoutWrapMode = true,
+                            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+                            xOffsetPx = cCenterX - (safeScreenW / 2),
+                            yOffsetPx = max(0, cTop - dp3),
+                            capsuleHeightPx = capsuleH,
+                            centerSpacerWidthPx = spacerW,
+                            wingMinWidthPx = remainingWing.coerceAtLeast(dp52),
+                            cutoutKind = kind,
+                            topFlatBezelMerge = false,
+                            compactTargetWidthPx = compactW,
+                            expandedTargetWidthPx = expandedW
+                        )
+                    }
+                    else -> Unit
+                }
             }
         }
+
+        val yOff = if (isPortrait) max(0, statusBarTopInsetPx) + dp4Px else dp6
         return IslandGeometry(
             useCutoutWrapMode = false,
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL,
             xOffsetPx = 0,
-            yOffsetPx = max(0, statusBarTopInsetPx) + dp8Px,
+            yOffsetPx = yOff,
             capsuleHeightPx = dp34Px,
             centerSpacerWidthPx = 0,
-            wingMinWidthPx = 0
+            wingMinWidthPx = 0,
+            cutoutKind = kind,
+            topFlatBezelMerge = false,
+            compactTargetWidthPx = compactDefaultW,
+            expandedTargetWidthPx = expandedW
         )
     }
-
-    /** Pure JVM-testable policy descriptor for display-cutout & fit-insets handling by API level. */
-    data class CutoutWindowPolicy(
-        val applyFitInsetsZero: Boolean,
-        val cutoutModeLabel: String
-    )
 
     @JvmStatic
     fun resolveCutoutWindowPolicy(sdkInt: Int = Build.VERSION.SDK_INT): CutoutWindowPolicy = when {
@@ -345,18 +622,19 @@ object SystemOverlayMicroPillController {
     }
 
     /**
-     * `WindowManager.LayoutParams` factory obeying Android 8–17 rules:
+     * `WindowManager.LayoutParams` obeying Android 8–17 rules:
      * - `WRAP_CONTENT` × `WRAP_CONTENT`
      * - `TYPE_ACCESSIBILITY_OVERLAY`
-     * - `FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCH_MODAL | FLAG_LAYOUT_IN_SCREEN` (NO `FLAG_LAYOUT_NO_LIMITS`!)
-     * - Literal `Build.VERSION.SDK_INT` guards for `fitInsetsTypes = 0` +
-     *   `LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS` (API 30+) and `SHORT_EDGES` (API 28–29).
+     * - `FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCH_MODAL | FLAG_LAYOUT_IN_SCREEN | FLAG_WATCH_OUTSIDE_TOUCH`
+     * - Strictly NO `FLAG_LAYOUT_NO_LIMITS` and NO `FLAG_ALT_FOCUSABLE_IM`.
+     * - Literal `Build.VERSION.SDK_INT` guards for Gate 2 Lint `[NewApi]`.
      */
     @JvmStatic
     fun buildLayoutParams(geometry: IslandGeometry): WindowManager.LayoutParams {
         val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
         return WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -378,7 +656,6 @@ object SystemOverlayMicroPillController {
         }
     }
 
-    /** Convenience overload for legacy/unit callers computing standard non-cutout pill params. */
     @JvmStatic
     fun buildLayoutParams(statusBarTopInsetPx: Int, dp8Px: Int): WindowManager.LayoutParams {
         val fallback = IslandGeometry(
@@ -393,14 +670,14 @@ object SystemOverlayMicroPillController {
         return buildLayoutParams(fallback)
     }
 
-    /** Compact single-word label inside the left wing of the Dynamic Island capsule. */
+    /** Crisp 1-word compact label inside the left wing of the Dynamic Island capsule. */
     @JvmStatic
     fun toCompactIslandLabel(state: PillState): String {
-        if (!state.pendingConfirmationPrompt.isNullOrBlank()) return "Confirm?"
+        if (!state.pendingConfirmationPrompt.isNullOrBlank()) return "Confirm"
         val raw = state.statusLabel.lowercase()
         return when {
             raw.contains("open") -> "Opening"
-            raw.contains("confirm") -> "Confirm?"
+            raw.contains("confirm") -> "Confirm"
             raw.contains("mute") -> "Muted"
             raw.contains("speak") -> "Speaking"
             state.isAgentActive -> "Working"
@@ -425,21 +702,22 @@ object SystemOverlayMicroPillController {
     private fun renderLocked(forceRemeasure: Boolean) {
         val state = currentState
         if (!state.shouldBeVisible) {
-            lastAnnouncedConfirmation = null
-            cancelPulseAnimatorLocked()
-            removeViewImmediateLocked()
+            mainHandler.removeCallbacks(autoCollapseRunnable)
+            animateDismissAndRemoveLocked()
             return
         }
+        isDismissing = false
         val service = attachedService ?: return
         val wm = attachedWindowManager ?: return
         val geometry = resolveLiveGeometry(service, wm)
         val geometryChanged = lastGeometry != geometry
-        if (forceRemeasure && geometryChanged && rootContainerView != null) {
+        if (forceRemeasure && geometryChanged && rootIslandView != null) {
+            cancelAllAnimatorsLocked()
             removeViewImmediateLocked()
         }
-        val existing = rootContainerView
+        val existing = rootIslandView
         if (existing == null) {
-            val created = buildNativeIslandView(service, geometry)
+            val created = buildUnifiedIslandView(service, geometry)
             val params = buildLayoutParams(geometry)
             val added = runCatching {
                 wm.addView(created, params)
@@ -453,11 +731,13 @@ object SystemOverlayMicroPillController {
                 false
             }
             if (!added) return
-            rootContainerView = created
+            rootIslandView = created
             lastGeometry = geometry
-            applyStylingAndContent(service, state, geometry)
+            lastExpandedRendered = false
+            applyStylingAndContent(service, state, geometry, animateMorph = false)
+            playBloomAppearAnimation(created)
         } else {
-            applyStylingAndContent(service, state, geometry)
+            applyStylingAndContent(service, state, geometry, animateMorph = true)
             if (geometryChanged) {
                 val params = buildLayoutParams(geometry)
                 runCatching { wm.updateViewLayout(existing, params) }
@@ -466,25 +746,52 @@ object SystemOverlayMicroPillController {
         }
     }
 
-    private fun buildNativeIslandView(ctx: Context, geometry: IslandGeometry): LinearLayout {
+    private fun buildUnifiedIslandView(ctx: Context, geometry: IslandGeometry): LinearLayout {
+        val compactW = geometry.compactTargetWidthPx.takeIf { it > 0 } ?: dp(ctx, 192)
+        val bg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(COLOR_PURE_OLED_BLACK)
+            setStroke(max(1, (0.75f * ctx.resources.displayMetrics.density).toInt()), COLOR_HAIRLINE_STROKE)
+            applyCornerRadii(this, geometry, radiusPx = (geometry.capsuleHeightPx / 2f).coerceAtLeast(dp(ctx, 18).toFloat()))
+        }
+        islandBgDrawable = bg
+
+        // ONE single unified morphing #000000 capsule container
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
+            background = bg
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
             contentDescription = "Jovin active overlay"
-            elevation = dp(ctx, 8).toFloat()
+            elevation = dp(ctx, 10).toFloat()
+            clipChildren = true
+            clipToPadding = true
+            layoutParams = LinearLayout.LayoutParams(compactW, LinearLayout.LayoutParams.WRAP_CONTENT)
+            setOnTouchListener { _, event ->
+                if (event.action == MotionEvent.ACTION_OUTSIDE) {
+                    val cur = currentState
+                    if (cur.isExpanded && cur.pendingConfirmationPrompt.isNullOrBlank()) {
+                        currentState = cur.copy(isExpanded = false)
+                        runOnMain { renderLocked(forceRemeasure = false) }
+                    }
+                }
+                false
+            }
         }
 
-        val capsule = LinearLayout(ctx).apply {
+        val headerRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = geometry.capsuleHeightPx
             val sidePad = if (geometry.useCutoutWrapMode) dp(ctx, 10) else dp(ctx, 12)
-            setPadding(sidePad, dp(ctx, 3), sidePad, dp(ctx, 3))
+            setPadding(sidePad, dp(ctx, 2), sidePad, dp(ctx, 2))
             isClickable = true
             isFocusable = false
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                geometry.capsuleHeightPx
+            )
             setOnClickListener {
-                // Tap toggles expanded drawer cleanly below the camera/status-bar edge.
                 val cur = currentState
                 val nextExpanded = if (!cur.pendingConfirmationPrompt.isNullOrBlank()) true else !cur.isExpanded
                 currentState = cur.copy(isExpanded = nextExpanded)
@@ -494,27 +801,11 @@ object SystemOverlayMicroPillController {
 
         val leftWing = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = if (geometry.useCutoutWrapMode) {
-                Gravity.END or Gravity.CENTER_VERTICAL
-            } else {
-                Gravity.CENTER_VERTICAL
-            }
-            if (geometry.useCutoutWrapMode) {
-                minimumWidth = geometry.wingMinWidthPx
-                layoutParams = LinearLayout.LayoutParams(
-                    0,
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    1f
-                )
-            } else {
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                )
-            }
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
 
-        val dot = View(ctx).apply {
+        val orb = View(ctx).apply {
             layoutParams = LinearLayout.LayoutParams(dp(ctx, 7), dp(ctx, 7)).apply {
                 marginEnd = dp(ctx, 6)
             }
@@ -522,9 +813,9 @@ object SystemOverlayMicroPillController {
 
         val label = TextView(ctx).apply {
             maxLines = 1
+            isSingleLine = true
             ellipsize = TextUtils.TruncateAt.END
-            maxWidth = if (geometry.useCutoutWrapMode) dp(ctx, 82) else dp(ctx, 160)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -532,7 +823,7 @@ object SystemOverlayMicroPillController {
             )
         }
 
-        leftWing.addView(dot)
+        leftWing.addView(orb)
         leftWing.addView(label)
 
         val spacer = Space(ctx).apply {
@@ -543,168 +834,180 @@ object SystemOverlayMicroPillController {
             }
             layoutParams = LinearLayout.LayoutParams(
                 geometry.centerSpacerWidthPx,
-                max(1, geometry.capsuleHeightPx - dp(ctx, 6))
+                max(1, geometry.capsuleHeightPx - dp(ctx, 4))
             )
         }
 
         val rightWing = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = if (geometry.useCutoutWrapMode) {
-                Gravity.START or Gravity.CENTER_VERTICAL
-            } else {
-                Gravity.CENTER_VERTICAL
-            }
-            if (geometry.useCutoutWrapMode) {
-                minimumWidth = geometry.wingMinWidthPx
-                layoutParams = LinearLayout.LayoutParams(
-                    0,
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    1f
-                )
-            } else {
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    marginStart = dp(ctx, 8)
-                }
-            }
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
 
-        val pulseDot = View(ctx).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(ctx, 6), dp(ctx, 6)).apply {
-                marginStart = if (geometry.useCutoutWrapMode) dp(ctx, 4) else 0
-                marginEnd = dp(ctx, 6)
-            }
+        val waveform = LiveWaveformView(ctx).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(ctx, 26), dp(ctx, 16))
         }
+        rightWing.addView(waveform)
 
-        val stopBtn = ImageButton(ctx).apply {
-            val iconBox = if (geometry.useCutoutWrapMode) max(dp(ctx, 28), geometry.capsuleHeightPx - dp(ctx, 8)) else dp(ctx, 32)
-            layoutParams = LinearLayout.LayoutParams(iconBox, iconBox)
-            setBackgroundColor(Color.TRANSPARENT)
-            contentDescription = "Stop Jovin"
-            setImageResource(android.R.drawable.ic_menu_close_clear_cancel)
-            setPadding(dp(ctx, 6), dp(ctx, 6), dp(ctx, 6), dp(ctx, 6))
-            setOnClickListener {
-                triggerStop()
-            }
-        }
+        headerRow.addView(leftWing)
+        headerRow.addView(spacer)
+        headerRow.addView(rightWing)
 
-        rightWing.addView(pulseDot)
-        rightWing.addView(stopBtn)
-
-        capsule.addView(leftWing)
-        capsule.addView(spacer)
-        capsule.addView(rightWing)
-
-        // Expandable Drawer positioned cleanly below camera/status-bar edge (0 notification-shade conflict).
-        val drawer = LinearLayout(ctx).apply {
+        // Expanded content sits INSIDE the exact same #000000 capsule below the camera cutout!
+        val expandedContent = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             visibility = View.GONE
-            setPadding(dp(ctx, 14), dp(ctx, 10), dp(ctx, 14), dp(ctx, 12))
+            setPadding(dp(ctx, 14), dp(ctx, 6), dp(ctx, 14), dp(ctx, 14))
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = dp(ctx, 6)
-            }
+            )
         }
 
-        val drawerPrompt = TextView(ctx).apply {
+        val promptView = TextView(ctx).apply {
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
-            maxWidth = dp(ctx, 250)
             gravity = Gravity.CENTER
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(COLOR_CREAM_TEXT)
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                bottomMargin = dp(ctx, 8)
+                bottomMargin = dp(ctx, 10)
             }
         }
 
-        val actionsRow = LinearLayout(ctx).apply {
+        val buttonsRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
         }
 
-        val allowBtn = TextView(ctx).apply {
-            text = "Allow"
-            gravity = Gravity.CENTER
-            minHeight = dp(ctx, 48)
-            minWidth = dp(ctx, 84)
-            setPadding(dp(ctx, 18), dp(ctx, 8), dp(ctx, 18), dp(ctx, 8))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        val stopBtn = createActionPillButton(
+            ctx = ctx,
+            label = "Stop",
+            bgColor = COLOR_STOP_CORAL,
+            heightDp = 42,
+            minWidthDp = 116
+        ).apply {
+            contentDescription = "Stop Jovin"
+            layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 42), 1f).apply {
+                marginEnd = dp(ctx, 8)
+            }
+            setOnClickListener { triggerStop() }
+        }
+
+        val openJovinBtn = createActionPillButton(
+            ctx = ctx,
+            label = "Open Jovin",
+            bgColor = COLOR_OPEN_SURFACE,
+            heightDp = 42,
+            minWidthDp = 116
+        ).apply {
+            contentDescription = "Open Jovin app"
+            layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 42), 1f)
+            setOnClickListener { openJovinApp(ctx) }
+        }
+
+        val allowBtn = createActionPillButton(
+            ctx = ctx,
+            label = "Allow",
+            bgColor = COLOR_ALLOW_TEAL,
+            heightDp = 44,
+            minWidthDp = 116
+        ).apply {
             contentDescription = "Allow action"
+            layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 44), 1f).apply {
+                marginEnd = dp(ctx, 8)
+            }
             setOnClickListener {
                 onConfirmDecision?.invoke(true)
                 updateState(pendingConfirmationPrompt = null)
             }
         }
 
-        val cancelBtn = TextView(ctx).apply {
-            text = "Cancel"
-            gravity = Gravity.CENTER
-            minHeight = dp(ctx, 48)
-            minWidth = dp(ctx, 84)
-            setPadding(dp(ctx, 18), dp(ctx, 8), dp(ctx, 18), dp(ctx, 8))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        val cancelBtn = createActionPillButton(
+            ctx = ctx,
+            label = "Cancel",
+            bgColor = COLOR_STOP_CORAL,
+            heightDp = 44,
+            minWidthDp = 116
+        ).apply {
             contentDescription = "Cancel action"
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                marginStart = dp(ctx, 8)
-            }
+            layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 44), 1f)
             setOnClickListener {
                 onConfirmDecision?.invoke(false)
                 updateState(pendingConfirmationPrompt = null)
             }
         }
 
-        val stopSessionBtn = TextView(ctx).apply {
-            text = "Stop Session"
-            gravity = Gravity.CENTER
-            minHeight = dp(ctx, 48)
-            minWidth = dp(ctx, 140)
-            setPadding(dp(ctx, 20), dp(ctx, 8), dp(ctx, 20), dp(ctx, 8))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            contentDescription = "Stop Jovin session"
-            setOnClickListener {
-                triggerStop()
-            }
-        }
+        buttonsRow.addView(stopBtn)
+        buttonsRow.addView(openJovinBtn)
+        buttonsRow.addView(allowBtn)
+        buttonsRow.addView(cancelBtn)
 
-        actionsRow.addView(allowBtn)
-        actionsRow.addView(cancelBtn)
-        actionsRow.addView(stopSessionBtn)
+        expandedContent.addView(promptView)
+        expandedContent.addView(buttonsRow)
 
-        drawer.addView(drawerPrompt)
-        drawer.addView(actionsRow)
+        root.addView(headerRow)
+        root.addView(expandedContent)
 
-        root.addView(capsule)
-        root.addView(drawer)
-
-        capsuleRowView = capsule
+        headerRowView = headerRow
         leftWingView = leftWing
         rightWingView = rightWing
         centerSpacerView = spacer
-        statusDotView = dot
-        pulseDotView = pulseDot
+        statusOrbView = orb
         statusTextView = label
+        waveformView = waveform
+        expandedContentView = expandedContent
+        expandedPromptView = promptView
         stopButtonView = stopBtn
-        drawerView = drawer
-        drawerPromptView = drawerPrompt
+        openJovinButtonView = openJovinBtn
         allowButtonView = allowBtn
         cancelButtonView = cancelBtn
-        stopSessionButtonView = stopSessionBtn
         return root
+    }
+
+    private fun createActionPillButton(
+        ctx: Context,
+        label: String,
+        bgColor: Int,
+        heightDp: Int,
+        minWidthDp: Int
+    ): TextView {
+        return TextView(ctx).apply {
+            text = label
+            gravity = Gravity.CENTER
+            isSingleLine = true
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            minHeight = dp(ctx, heightDp)
+            minWidth = dp(ctx, minWidthDp)
+            setPadding(dp(ctx, 14), 0, dp(ctx, 14), 0)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(ctx, heightDp / 2).toFloat()
+                setColor(bgColor)
+            }
+        }
+    }
+
+    private fun openJovinApp(ctx: Context) {
+        runCatching {
+            val launch = Intent(ctx, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            ctx.startActivity(launch)
+        }
     }
 
     private fun triggerStop() {
@@ -713,145 +1016,232 @@ object SystemOverlayMicroPillController {
         hide("overlay_stop_button")
     }
 
-    private fun applyStylingAndContent(ctx: Context, state: PillState, geometry: IslandGeometry) {
-        val root = rootContainerView ?: return
-        val capsule = capsuleRowView ?: return
-        val dot = statusDotView ?: return
-        val pulseDot = pulseDotView ?: return
+    private fun applyStylingAndContent(
+        ctx: Context,
+        state: PillState,
+        geometry: IslandGeometry,
+        animateMorph: Boolean
+    ) {
+        val root = rootIslandView ?: return
+        val orb = statusOrbView ?: return
         val label = statusTextView ?: return
+        val waveform = waveformView ?: return
+        val expandedContent = expandedContentView ?: return
+        val promptView = expandedPromptView ?: return
         val stopBtn = stopButtonView ?: return
-        val drawer = drawerView ?: return
-        val drawerPrompt = drawerPromptView ?: return
+        val openJovinBtn = openJovinButtonView ?: return
         val allowBtn = allowButtonView ?: return
         val cancelBtn = cancelButtonView ?: return
-        val stopSessionBtn = stopSessionButtonView ?: return
 
         val hasConfirm = !state.pendingConfirmationPrompt.isNullOrBlank()
-        val isListeningOrConfirm = hasConfirm || (state.isLiveActive && !state.statusLabel.contains("mute", ignoreCase = true))
-        val borderColor = if (isListeningOrConfirm) COLOR_TERRACOTTA else COLOR_EMERALD_TEAL
-        val accentColor = if (hasConfirm) COLOR_TERRACOTTA else COLOR_EMERALD_TEAL
+        val isWorkingMode = state.isAgentActive && !hasConfirm
+        val orbColor = if (isWorkingMode) COLOR_EMERALD_ORB else COLOR_CORAL_ORB
 
-        capsule.background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = (geometry.capsuleHeightPx / 2f).coerceAtLeast(dp(ctx, 17).toFloat())
-            setColor(COLOR_JET_BLACK)
-            setStroke(dp(ctx, 1), borderColor)
-        }
-        dot.background = GradientDrawable().apply {
+        orb.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(accentColor)
+            setColor(orbColor)
         }
-        pulseDot.background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(borderColor)
-        }
+        waveform.setAccentColor(orbColor)
         label.setTextColor(COLOR_CREAM_TEXT)
         val compactLabel = toCompactIslandLabel(state)
         label.text = compactLabel
-        stopBtn.setColorFilter(COLOR_CREAM_TEXT)
         root.contentDescription = if (hasConfirm) state.pendingConfirmationPrompt.orEmpty() else compactLabel
 
-        // Manage subtle pulsing animator cleanly (never leaks after hide/detach).
-        ensurePulseAnimatorLocked(pulseDot, shouldPulse = state.isLiveActive || state.isAgentActive || hasConfirm)
+        // Never collide with active Gemini Live (Puck) speech via TalkBack live regions!
+        root.accessibilityLiveRegion = if (hasConfirm && VoiceOutputArbiter.shouldAllowTalkBackLiveAnnouncement()) {
+            View.ACCESSIBILITY_LIVE_REGION_POLITE
+        } else {
+            View.ACCESSIBILITY_LIVE_REGION_NONE
+        }
 
-        if (state.isExpanded || hasConfirm) {
-            drawer.visibility = View.VISIBLE
-            drawer.background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(ctx, 22).toFloat()
-                setColor(COLOR_JET_BLACK)
-                setStroke(dp(ctx, 1), borderColor)
-            }
-            drawerPrompt.setTextColor(COLOR_CREAM_TEXT)
-            drawerPrompt.text = when {
+        val shouldAnimate = state.isScreenInteractive && (state.isLiveActive || state.isAgentActive || hasConfirm)
+        ensureOrbPulseAnimatorLocked(orb, shouldAnimate)
+        if (shouldAnimate) waveform.startAnimating() else waveform.stopAnimating()
+
+        val shouldExpand = state.isExpanded || hasConfirm
+        mainHandler.removeCallbacks(autoCollapseRunnable)
+        if (shouldExpand && !hasConfirm) {
+            mainHandler.postDelayed(autoCollapseRunnable, AUTO_COLLAPSE_MS)
+        }
+
+        if (shouldExpand) {
+            expandedContent.visibility = View.VISIBLE
+            promptView.maxLines = if (hasConfirm) 2 else 1
+            promptView.text = when {
                 hasConfirm -> state.pendingConfirmationPrompt.orEmpty()
                 state.statusLabel.isNotBlank() -> state.statusLabel
-                state.isAgentActive -> "Jovin is working on screen"
-                else -> "Jovin live voice active"
+                state.isAgentActive -> "Working on screen..."
+                else -> "Listening live..."
             }
             if (hasConfirm) {
                 allowBtn.visibility = View.VISIBLE
                 cancelBtn.visibility = View.VISIBLE
-                stopSessionBtn.visibility = View.GONE
-                allowBtn.background = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = dp(ctx, 24).toFloat()
-                    setColor(COLOR_EMERALD_TEAL)
-                }
-                allowBtn.setTextColor(Color.WHITE)
-                cancelBtn.background = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = dp(ctx, 24).toFloat()
-                    setColor(COLOR_TERRACOTTA)
-                }
-                cancelBtn.setTextColor(Color.WHITE)
-                if (lastAnnouncedConfirmation != state.pendingConfirmationPrompt) {
-                    lastAnnouncedConfirmation = state.pendingConfirmationPrompt
-                    root.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-                }
+                stopBtn.visibility = View.GONE
+                openJovinBtn.visibility = View.GONE
             } else {
                 allowBtn.visibility = View.GONE
                 cancelBtn.visibility = View.GONE
-                stopSessionBtn.visibility = View.VISIBLE
-                stopSessionBtn.background = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = dp(ctx, 24).toFloat()
-                    setColor(COLOR_TERRACOTTA)
-                }
-                stopSessionBtn.setTextColor(Color.WHITE)
-                root.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_NONE
+                stopBtn.visibility = View.VISIBLE
+                openJovinBtn.visibility = View.VISIBLE
             }
         } else {
-            drawer.visibility = View.GONE
-            root.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_NONE
-            lastAnnouncedConfirmation = null
+            expandedContent.visibility = View.GONE
+        }
+
+        val compactW = geometry.compactTargetWidthPx.takeIf { it > 0 } ?: dp(ctx, 192)
+        val expandedW = geometry.expandedTargetWidthPx.takeIf { it > 0 } ?: dp(ctx, 316)
+        val targetW = if (shouldExpand) expandedW else compactW
+        val targetRadius = if (shouldExpand) dp(ctx, 26).toFloat() else (geometry.capsuleHeightPx / 2f).coerceAtLeast(dp(ctx, 18).toFloat())
+
+        if (animateMorph && lastExpandedRendered != shouldExpand) {
+            morphCapsuleWidthAndRadiusLocked(root, geometry, targetW, targetRadius)
+        } else {
+            val lp = root.layoutParams
+            if (lp != null && lp.width != targetW) {
+                lp.width = targetW
+                root.layoutParams = lp
+            }
+            islandBgDrawable?.let { applyCornerRadii(it, geometry, targetRadius) }
+        }
+        lastExpandedRendered = shouldExpand
+    }
+
+    private fun applyCornerRadii(bg: GradientDrawable, geometry: IslandGeometry, radiusPx: Float) {
+        if (geometry.topFlatBezelMerge) {
+            bg.cornerRadii = floatArrayOf(
+                0f, 0f,
+                0f, 0f,
+                radiusPx, radiusPx,
+                radiusPx, radiusPx
+            )
+        } else {
+            bg.cornerRadius = radiusPx
         }
     }
 
-    private fun ensurePulseAnimatorLocked(target: View, shouldPulse: Boolean) {
-        if (!shouldPulse) {
-            cancelPulseAnimatorLocked()
+    private fun playBloomAppearAnimation(target: View) {
+        target.scaleX = 0.28f
+        target.scaleY = 0.72f
+        target.alpha = 0f
+        target.animate()
+            .scaleX(1f)
+            .scaleY(1f)
+            .alpha(1f)
+            .setDuration(APPEAR_DURATION_MS)
+            .setInterpolator(ISLAND_EASING)
+            .start()
+    }
+
+    private fun morphCapsuleWidthAndRadiusLocked(
+        root: LinearLayout,
+        geometry: IslandGeometry,
+        targetWidthPx: Int,
+        targetRadiusPx: Float
+    ) {
+        morphWidthAnimator?.let { runCatching { it.cancel() } }
+        val startW = root.width.takeIf { it > 0 } ?: root.layoutParams?.width ?: targetWidthPx
+        val startR = if (targetWidthPx > startW) (geometry.capsuleHeightPx / 2f) else dp(root.context, 26).toFloat()
+        morphWidthAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = MORPH_DURATION_MS
+            interpolator = ISLAND_EASING
+            addUpdateListener { va ->
+                val f = va.animatedValue as Float
+                val w = (startW + (targetWidthPx - startW) * f).toInt()
+                val r = startR + (targetRadiusPx - startR) * f
+                root.layoutParams?.let { lp ->
+                    if (lp.width != w) {
+                        lp.width = w
+                        root.requestLayout()
+                    }
+                }
+                islandBgDrawable?.let { applyCornerRadii(it, geometry, r) }
+            }
+            start()
+        }
+    }
+
+    private fun animateDismissAndRemoveLocked() {
+        val view = rootIslandView ?: run {
+            cancelAllAnimatorsLocked()
             return
         }
-        val existing = dotPulseAnimator
+        if (isDismissing) return
+        isDismissing = true
+        cancelAllAnimatorsLocked()
+        waveformView?.stopAnimating()
+        view.animate()
+            .scaleX(0.32f)
+            .scaleY(0.72f)
+            .alpha(0f)
+            .setDuration(DISMISS_DURATION_MS)
+            .setInterpolator(ISLAND_EASING)
+            .setListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    isDismissing = false
+                    removeViewImmediateLocked()
+                }
+
+                override fun onAnimationCancel(animation: Animator) {
+                    isDismissing = false
+                }
+            })
+            .start()
+    }
+
+    private fun ensureOrbPulseAnimatorLocked(target: View, shouldPulse: Boolean) {
+        if (!shouldPulse) {
+            orbPulseAnimator?.let { runCatching { it.cancel() } }
+            orbPulseAnimator = null
+            return
+        }
+        val existing = orbPulseAnimator
         if (existing != null && existing.target === target && existing.isRunning) {
             return
         }
-        cancelPulseAnimatorLocked()
-        dotPulseAnimator = ObjectAnimator.ofFloat(target, View.ALPHA, 1f, 0.25f).apply {
-            duration = 900L
+        orbPulseAnimator?.let { runCatching { it.cancel() } }
+        orbPulseAnimator = ObjectAnimator.ofFloat(target, View.ALPHA, 1f, 0.35f).apply {
+            duration = 950L
             repeatMode = ValueAnimator.REVERSE
             repeatCount = ValueAnimator.INFINITE
             start()
         }
     }
 
-    private fun cancelPulseAnimatorLocked() {
-        dotPulseAnimator?.let { anim ->
+    private fun cancelAllAnimatorsLocked() {
+        orbPulseAnimator?.let { anim ->
             runCatching { anim.cancel() }
         }
-        dotPulseAnimator = null
+        orbPulseAnimator = null
+        morphWidthAnimator?.let { anim ->
+            runCatching { anim.cancel() }
+        }
+        morphWidthAnimator = null
+        waveformView?.stopAnimating()
+        rootIslandView?.let { runCatching { it.animate().cancel() } }
     }
 
     private fun removeViewImmediateLocked() {
-        cancelPulseAnimatorLocked()
-        val view = rootContainerView
+        cancelAllAnimatorsLocked()
+        val view = rootIslandView
         val wm = attachedWindowManager
-        rootContainerView = null
-        capsuleRowView = null
+        rootIslandView = null
+        headerRowView = null
         leftWingView = null
         rightWingView = null
         centerSpacerView = null
-        statusDotView = null
-        pulseDotView = null
+        statusOrbView = null
         statusTextView = null
-        stopButtonView = null
-        drawerView = null
-        drawerPromptView = null
+        waveformView = null
+        expandedContentView = null
+        expandedPromptView = null
         allowButtonView = null
         cancelButtonView = null
-        stopSessionButtonView = null
+        stopButtonView = null
+        openJovinButtonView = null
+        islandBgDrawable = null
         lastGeometry = null
+        lastExpandedRendered = false
+        isDismissing = false
         if (view != null && wm != null) {
             val attached = runCatching { view.isAttachedToWindow }.getOrDefault(true)
             if (attached) {
@@ -909,23 +1299,32 @@ object SystemOverlayMicroPillController {
         ).toInt()
 
     @VisibleForTesting
-    fun hasRunningAnimatorForTesting(): Boolean = dotPulseAnimator?.isRunning == true
+    fun hasRunningAnimatorForTesting(): Boolean =
+        orbPulseAnimator?.isRunning == true ||
+            morphWidthAnimator?.isRunning == true ||
+            waveformView?.isAnimating() == true
 
     @VisibleForTesting
     fun resetForTesting() {
-        cancelPulseAnimatorLocked()
+        mainHandler.removeCallbacks(autoCollapseRunnable)
+        cancelAllAnimatorsLocked()
         currentState = PillState()
-        lastAnnouncedConfirmation = null
         lastGeometry = null
+        lastExpandedRendered = false
+        isDismissing = false
         onStopRequested = null
         onConfirmDecision = null
-        rootContainerView = null
+        rootIslandView = null
         attachedWindowManager = null
         attachedService = null
     }
 
-    private val COLOR_JET_BLACK = Color.parseColor("#0A0D0E")
+    private val COLOR_PURE_OLED_BLACK = Color.parseColor("#000000")
+    private val COLOR_HAIRLINE_STROKE = Color.parseColor("#26FFFFFF")
     private val COLOR_CREAM_TEXT = Color.parseColor("#FAF8F4")
-    private val COLOR_EMERALD_TEAL = Color.parseColor("#146C61")
-    private val COLOR_TERRACOTTA = Color.parseColor("#D96B43")
+    private val COLOR_EMERALD_ORB = Color.parseColor("#14B8A6")
+    private val COLOR_CORAL_ORB = Color.parseColor("#E86A42")
+    private val COLOR_ALLOW_TEAL = Color.parseColor("#146C61")
+    private val COLOR_STOP_CORAL = Color.parseColor("#D95F3B")
+    private val COLOR_OPEN_SURFACE = Color.parseColor("#1F292B")
 }

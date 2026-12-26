@@ -191,9 +191,9 @@ data class ResolvedModelsSnapshot(
  */
 object ModelHealthAndQuotaTracker {
 
-    const val MIN_TRANSIENT_429_COOLDOWN_MS: Long = 15_000L
-    const val MAX_TRANSIENT_429_COOLDOWN_MS: Long = 60_000L
-    const val DEFAULT_429_COOLDOWN_MS: Long = 30_000L
+    const val MIN_TRANSIENT_429_COOLDOWN_MS: Long = 180_000L
+    const val MAX_TRANSIENT_429_COOLDOWN_MS: Long = 600_000L
+    const val DEFAULT_429_COOLDOWN_MS: Long = 180_000L
     const val TIER_UNAVAILABLE_TTL_MS: Long = 24L * 60L * 60_000L
     const val DEFAULT_403_COOLDOWN_MS: Long = 15L * 60_000L
     const val DEFAULT_404_COOLDOWN_MS: Long = 15L * 60_000L
@@ -206,6 +206,15 @@ object ModelHealthAndQuotaTracker {
 
     private fun key(lane: ModelLane, modelId: String): String =
         "${lane.wireValue}:${modelId.removePrefix("models/").trim().lowercase(Locale.ROOT)}"
+
+    /** Shared cross-lane lookup so a 429 on BACKGROUND/CHAT/SEARCH skips that model across ALL utility callers. */
+    fun isModelCoolingDownAcrossUtilityLanes(
+        modelId: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        return !isHealthy(ModelLane.BACKGROUND, modelId, nowMs) ||
+            !isHealthy(ModelLane.CHAT, modelId, nowMs)
+    }
 
     fun pruneExpired(nowMs: Long = System.currentTimeMillis()) {
         val iterator = healthByLaneAndModel.entries.iterator()
@@ -1322,10 +1331,10 @@ object GeminiModelResolver {
             .map { normalizeShortModelId(it) }
             .filter { it.isNotBlank() }
             .distinct()
-        return combined.filterNot {
-            ModelHealthAndQuotaTracker.isTemporarilyOrPermanentlySkipped(ModelLane.BACKGROUND, it, nowMs) &&
-                ModelHealthAndQuotaTracker.isTemporarilyOrPermanentlySkipped(ModelLane.CHAT, it, nowMs)
-        }.ifEmpty { combined }
+        val healthy = combined.filterNot {
+            ModelHealthAndQuotaTracker.isModelCoolingDownAcrossUtilityLanes(it, nowMs)
+        }
+        return if (healthy.isNotEmpty()) healthy else combined
     }
 
     fun resolveTtsModels(

@@ -329,12 +329,16 @@ class LiveWebSearchEngine(
             val curNow = nowMsProvider()
             val healthyCandidates = initialCandidates.filter { cand ->
                 val until = perModelQuotaBlockedUntilMs[cand.lowercase(Locale.ROOT)] ?: 0L
+                val sharedBlocked = useDynamicResolver &&
+                    ModelHealthAndQuotaTracker.isModelCoolingDownAcrossUtilityLanes(cand, curNow)
                 val groundingBlocked = useDynamicResolver && GeminiModelResolver.isGroundingUnavailable(cleanKey, cand)
-                curNow >= until && !groundingBlocked
+                curNow >= until && !sharedBlocked && !groundingBlocked
             }
             if (healthyCandidates.isEmpty()) {
                 val earliestUntil = initialCandidates.minOfOrNull { cand ->
-                    perModelQuotaBlockedUntilMs[cand.lowercase(Locale.ROOT)] ?: curNow
+                    val localUntil = perModelQuotaBlockedUntilMs[cand.lowercase(Locale.ROOT)] ?: curNow
+                    val sharedUntil = ModelHealthAndQuotaTracker.getHealth(ModelLane.BACKGROUND, cand, curNow).cooldownUntilMs
+                    maxOf(localUntil, sharedUntil)
                 } ?: (curNow + QUOTA_CIRCUIT_BREAKER_MS)
                 val waitMs = (earliestUntil - curNow).coerceAtLeast(1_000L)
                 val waitSec = ((waitMs + 999L) / 1000L).coerceAtLeast(1L).toInt()
@@ -395,7 +399,7 @@ class LiveWebSearchEngine(
                     }
 
                     is SearchResult.QuotaExceeded -> {
-                        // Per-model 60s cooldown isolation: cool down ONLY this model so a healthy fallback can try once (max 2 attempts total).
+                        // Shared >= 180s per-model cooldown isolation across all background callers.
                         val nowAfter = nowMsProvider()
                         perModelQuotaBlockedUntilMs[model.lowercase(Locale.ROOT)] = nowAfter + QUOTA_CIRCUIT_BREAKER_MS
                         lastFailure = attemptResult
@@ -409,7 +413,7 @@ class LiveWebSearchEngine(
                                 lane = ModelLane.BACKGROUND,
                                 modelId = model,
                                 httpOrWsCode = 429,
-                                detail = "Per-model search cooldown 60s",
+                                detail = "Per-model search cooldown 180s",
                                 cooldownMsOverride = QUOTA_CIRCUIT_BREAKER_MS,
                                 nowMs = nowAfter
                             )
@@ -617,7 +621,7 @@ class LiveWebSearchEngine(
         const val DEFAULT_CACHE_TTL_MS = 5 * 60 * 1000L
         const val DEFAULT_MAX_CACHE_ENTRIES = 20
         const val MAX_SEARCH_ATTEMPTS = 2
-        const val QUOTA_CIRCUIT_BREAKER_MS = 60_000L
+        const val QUOTA_CIRCUIT_BREAKER_MS = 180_000L
 
         val DEFAULT_SEARCH_MODELS: List<String> = emptyList()
 
