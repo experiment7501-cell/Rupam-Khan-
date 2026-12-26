@@ -173,6 +173,7 @@
     </queries>
 
     <application
+        android:name=".JarvisApplication"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
@@ -200,15 +201,27 @@
             </intent-filter>
 
             <intent-filter>
-                <action android:name="android.intent.action.ASSIST" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-
-            <intent-filter>
                 <action android:name="android.intent.action.VOICE_COMMAND" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
 
+        </activity>
+
+        <!-- Android 14-17 Translucent Zero-App-Kick-Out Power-Button Assist Handoff Activity -->
+        <activity
+            android:name=".voice.AssistTriggerActivity"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true">
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </activity>
 
         <!-- Native Jetpack Compose Auto-Reply Settings Activity -->
@@ -235,7 +248,16 @@
         <service
             android:name=".voice.JovinVoiceInteractionSessionService"
             android:permission="android.permission.BIND_VOICE_INTERACTION"
-            android:exported="false" />
+            android:exported="true" />
+
+        <service
+            android:name=".voice.JovinRecognitionService"
+            android:label="Jovin Speech Service"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
+            </intent-filter>
+        </service>
 
         <!-- Native Foreground Service for Pure Native Live Voice & Vision -->
         <service

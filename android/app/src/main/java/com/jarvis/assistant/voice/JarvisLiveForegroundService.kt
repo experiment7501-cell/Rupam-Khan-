@@ -145,9 +145,12 @@ class JarvisLiveForegroundService : Service() {
             try {
                 startForeground(NOTIFICATION_ID, notification, typeMask)
                 lastStartFailureReason = ""
+                micForegroundConfirmed = !playbackOnly &&
+                    ((typeMask and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) != 0)
             } catch (e: SecurityException) {
                 // Android 15-17 Background Mic FGS Crash Guard: fall back cleanly to playback-only
                 lastStartFailureReason = "fgs_security_exception"
+                micForegroundConfirmed = false
                 com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
                     "JarvisLiveForegroundService",
                     "startForeground SecurityException; falling back to playback-only",
@@ -166,6 +169,7 @@ class JarvisLiveForegroundService : Service() {
                 }
             } catch (e: IllegalStateException) {
                 // Covers API 31+ ForegroundServiceStartNotAllowedException
+                micForegroundConfirmed = false
                 lastStartFailureReason = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                     e.javaClass.name == "android.app.ForegroundServiceStartNotAllowedException"
                 ) {
@@ -180,6 +184,7 @@ class JarvisLiveForegroundService : Service() {
                 )
                 stopSelfSafe()
             } catch (e: Exception) {
+                micForegroundConfirmed = false
                 lastStartFailureReason = "fgs_start_error"
                 com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
                     "JarvisLiveForegroundService",
@@ -197,7 +202,9 @@ class JarvisLiveForegroundService : Service() {
             runCatching {
                 startForeground(NOTIFICATION_ID, notification)
                 lastStartFailureReason = ""
+                micForegroundConfirmed = !playbackOnly
             }.onFailure { e ->
+                micForegroundConfirmed = false
                 lastStartFailureReason = "fgs_legacy_start_error"
                 com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
                     "JarvisLiveForegroundService",
@@ -271,7 +278,12 @@ class JarvisLiveForegroundService : Service() {
         running = false
         liveVoiceSessionActive = false
         mediaCoexistListening = false
+        micForegroundConfirmed = false
         currentMuted = false
+        com.jarvis.assistant.overlay.SystemOverlayMicroPillController.updateState(
+            isLiveActive = false,
+            statusLabel = ""
+        )
         releaseBoundedWakeLock()
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -298,6 +310,11 @@ class JarvisLiveForegroundService : Service() {
         running = false
         liveVoiceSessionActive = false
         mediaCoexistListening = false
+        micForegroundConfirmed = false
+        com.jarvis.assistant.overlay.SystemOverlayMicroPillController.updateState(
+            isLiveActive = false,
+            statusLabel = ""
+        )
         releaseBoundedWakeLock()
         super.onDestroy()
     }
@@ -348,6 +365,13 @@ class JarvisLiveForegroundService : Service() {
         @Volatile
         var running: Boolean = false
             private set
+
+        @Volatile
+        var micForegroundConfirmed: Boolean = false
+            private set
+
+        @JvmStatic
+        fun isMicForegroundConfirmed(): Boolean = running && micForegroundConfirmed
 
         @Volatile
         var liveVoiceSessionActive: Boolean = false

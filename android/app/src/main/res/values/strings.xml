@@ -2,8 +2,8 @@
 <resources>
     <string name="app_name">Jovin</string>
     <string name="title_activity_main">Jovin</string>
-    <string name="package_name">com.jarvis.assistant</string>
-    <string name="custom_url_scheme">com.jarvis.assistant</string>
+    <string name="package_name">com.rupamkhan.jovin</string>
+    <string name="custom_url_scheme">com.rupamkhan.jovin</string>
     <string name="jarvis_accessibility_label">Jovin Screen Control</string>
     <string name="jarvis_accessibility_description">Allows Jovin to read screen elements, describe the screen aloud, and perform hands-free voice scrolling, tapping, typing, messaging, and navigation across apps on your behalf.</string>
     <string name="smart_guard_device_admin_description">Allows Smart Phone Guards to count consecutive failed lock-screen unlock attempts locally so Jovin can capture an AES-256 encrypted intruder selfie after 2 failed tries. Resets immediately on a successful unlock.</string>

@@ -306,7 +306,7 @@ fun ContactsSheet(
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "Contacts stay private inside JARVIS's local vault so Jovin can dial, WhatsApp, and recognize spoken names or nicknames.",
+                        text = "Contacts stay private inside Jovin's local vault so Jovin can dial, WhatsApp, and recognize spoken names or nicknames.",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.inkMuted,
                         textAlign = TextAlign.Center

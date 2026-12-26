@@ -56,7 +56,7 @@ sealed class SearchResult(val diagnosticCode: String) {
     ) : SearchResult(if (fromCache) "SUCCESS_CACHE" else "SUCCESS")
 
     data class DisabledInSettings(
-        val message: String = "Web Search is turned OFF in JARVIS Settings."
+        val message: String = "Web Search is turned OFF in Jovin Settings."
     ) : SearchResult("DISABLED_IN_SETTINGS")
 
     data class NetworkOffline(

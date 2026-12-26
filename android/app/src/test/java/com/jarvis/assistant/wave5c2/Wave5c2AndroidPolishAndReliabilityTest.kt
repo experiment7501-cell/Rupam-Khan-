@@ -309,15 +309,15 @@ class Wave5c2AndroidPolishAndReliabilityTest {
     @Test
     fun module5_voiceInteractionLauncherUsesStartAssistantActivity() {
         var assistantLaunched = false
-        var finished = false
+        var hideScheduled = false
         val ok = JovinVoiceInteractionSession.launchAssistantUiSafely(
             intent = Intent(Intent.ACTION_ASSIST),
             startAssistant = { assistantLaunched = true },
-            fallbackFinish = { finished = true }
+            scheduleDelayedHide = { delayMs -> hideScheduled = delayMs == JovinVoiceInteractionSession.HANDOFF_HIDE_DELAY_MS }
         )
         assertTrue(ok)
         assertTrue(assistantLaunched)
-        assertTrue(finished)
+        assertTrue(hideScheduled)
     }
 
     // -------------------------------------------------------------------------

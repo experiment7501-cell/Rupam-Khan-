@@ -123,7 +123,9 @@ object TaskEpochCoordinator {
                 partialCompletedSteps = steps,
                 lastVerifiedState = state
             ).also { created ->
-                if (hadActive && created.toCompactOneShotNote().isNotEmpty()) {
+                val hasProgress = steps.isNotEmpty() || state.isNotEmpty()
+                val isEmptyPhantomBargeIn = reason.equals("barge_in", ignoreCase = true) && !hasProgress
+                if (hadActive && !isEmptyPhantomBargeIn && created.toCompactOneShotNote().isNotEmpty()) {
                     pendingOneShotPivot.set(created)
                 }
             }

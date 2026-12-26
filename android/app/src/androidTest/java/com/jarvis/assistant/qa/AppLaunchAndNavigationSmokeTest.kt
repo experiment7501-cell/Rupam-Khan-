@@ -71,7 +71,7 @@ class AppLaunchAndNavigationSmokeTest {
     @Test
     fun coldLaunchNavigationSettingsAndActivityRecreation_succeedWithoutCrashes() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
-        assertEquals("com.jarvis.assistant", ctx.packageName)
+        assertEquals("com.rupamkhan.jovin", ctx.packageName)
 
         // Ensure First-Install Welcome Note settles and is dismissed before Home Hub navigation
         ensureWelcomeDismissedIfShown()

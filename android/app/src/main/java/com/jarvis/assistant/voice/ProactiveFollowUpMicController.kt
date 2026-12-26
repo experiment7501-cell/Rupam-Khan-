@@ -640,10 +640,10 @@ object ProactiveFollowUpMicController {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val channel = NotificationChannel(
                     CHANNEL_ID,
-                    "JARVIS Proactive Reply",
+                    "Jovin Proactive Reply",
                     NotificationManager.IMPORTANCE_HIGH
                 ).apply {
-                    description = "Tap Reply to JARVIS to open the live listening microphone"
+                    description = "Tap Reply to Jovin to open the live listening microphone"
                 }
                 nm.createNotificationChannel(channel)
             }

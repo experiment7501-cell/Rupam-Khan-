@@ -150,7 +150,7 @@ class GeminiMacroPlannerProvider(
                 providerId = providerId,
                 succeeded = false,
                 errorMessage = com.jarvis.assistant.data.JarvisWhiteLabelFormatter.sanitizeUserFacingError(
-                    rawError = lastError.ifBlank { "JARVIS planner temporarily unavailable." }
+                    rawError = lastError.ifBlank { "Jovin planner temporarily unavailable." }
                 )
             )
         }

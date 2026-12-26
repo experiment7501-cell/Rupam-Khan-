@@ -988,8 +988,12 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             }
 
             override fun onBargeInInterrupted() {
+                val wasAiSpeaking = audioEngine.isAiSpeaking()
+                val bargeCountBefore = com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics
+                    .lastTurnSnapshot.value.bargeInCount
                 audioEngine.interruptPlayback()
-                if (com.jarvis.assistant.automation.TaskEpochCoordinator.hasActiveGoal()) {
+                val genuineUserBargeIn = wasAiSpeaking || bargeCountBefore > 0
+                if (genuineUserBargeIn && com.jarvis.assistant.automation.TaskEpochCoordinator.hasActiveGoal()) {
                     val pivot = com.jarvis.assistant.automation.TaskEpochCoordinator.abortAndPivot(reason = "barge_in")
                     if (zeroTouchTunnelSnapshot.value.isConnected) {
                         viewModelScope.launch(Dispatchers.IO) {
@@ -1005,9 +1009,11 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     }
                 }
                 runCatching { CallerIntelligencePipeline.getInstance(appContext).stopSpeaking() }
-                greetingSegmentGuard.markBargeInInterrupt()
-                if (pendingReturnGreetingTurn.get()) {
-                    greetingInterruptedByBargeIn.set(true)
+                if (genuineUserBargeIn) {
+                    greetingSegmentGuard.markBargeInInterrupt()
+                    if (pendingReturnGreetingTurn.get()) {
+                        greetingInterruptedByBargeIn.set(true)
+                    }
                 }
             }
 
@@ -1104,6 +1110,9 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     }
                     if (MacroSafetyGate.isVoiceKillSwitch(text)) {
                         com.jarvis.assistant.automation.TaskEpochCoordinator.abortAndPivot(reason = "voice_stop_intent")
+                    }
+                    if (com.jarvis.assistant.automation.TaskEpochCoordinator.hasActiveGoal()) {
+                        toolExecutor.handleLiveSteeringUtterance(cleanIncoming)
                     }
                     if (macroState.value.isActive && MacroSafetyGate.isVoiceKillSwitch(text)) {
                         macroOrchestrator.cancelActiveMacro("Cancelled by voice command")
@@ -1835,6 +1844,48 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             when (action) {
                 JarvisLiveForegroundService.ACTION_STOP -> stopLiveSession()
                 JarvisLiveForegroundService.ACTION_TOGGLE_MUTE -> toggleLiveMute()
+            }
+        }
+
+        com.jarvis.assistant.voice.AssistTriggerActivity.onAssistLiveRequested = { _ ->
+            viewModelScope.launch(Dispatchers.Main) {
+                if (!_liveState.value.isActive) {
+                    openDirectLiveListeningFromNotification("")
+                }
+            }
+        }
+
+        com.jarvis.assistant.overlay.SystemOverlayMicroPillController.onStopRequested = {
+            viewModelScope.launch(Dispatchers.Main) {
+                com.jarvis.assistant.automation.TaskEpochCoordinator.abortAndPivot("system_overlay_stop")
+                if (_liveState.value.isActive) {
+                    stopLiveSession()
+                }
+            }
+        }
+
+        com.jarvis.assistant.overlay.SystemOverlayMicroPillController.onConfirmDecision = { approved ->
+            viewModelScope.launch(Dispatchers.IO) {
+                val res = toolExecutor.resolvePendingAgentConfirmation(approved)
+                if (res != null) {
+                    liveClient.sendSystemStatusUpdate("[OVERLAY_CONFIRM_RESULT] ${res.message}")
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            _liveState.collect { live ->
+                val statusLabel = when {
+                    live.activeToolStatus.isNotBlank() -> live.activeToolStatus
+                    live.isMuted -> "Mic muted"
+                    live.connectionState == LiveConnectionState.SPEAKING -> "Speaking"
+                    live.isActive -> "Listening"
+                    else -> ""
+                }
+                com.jarvis.assistant.overlay.SystemOverlayMicroPillController.updateState(
+                    isLiveActive = live.isActive,
+                    statusLabel = statusLabel
+                )
             }
         }
 

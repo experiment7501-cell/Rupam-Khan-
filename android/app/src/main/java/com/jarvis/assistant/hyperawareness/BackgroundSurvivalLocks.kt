@@ -73,6 +73,21 @@ object BackgroundSurvivalLocks {
     private val configChangeGraceUntilMs = java.util.concurrent.atomic.AtomicLong(0L)
 
     @Volatile
+    private var currentResumedActivityRef: java.lang.ref.WeakReference<android.app.Activity>? = null
+
+    /**
+     * Returns the currently resumed non-finishing foreground Activity (excluding translucent
+     * AssistTriggerActivity) for 100% BAL-proof `activity.startActivity(intent)` launches.
+     */
+    @JvmStatic
+    fun getCurrentResumedActivity(): android.app.Activity? {
+        val act = currentResumedActivityRef?.get() ?: return null
+        if (act.isFinishing || act.isDestroyed) return null
+        if (act.javaClass.simpleName == "AssistTriggerActivity") return null
+        return act
+    }
+
+    @Volatile
     var isAppInForegroundProvider: () -> Boolean = {
         activeActivityTokens.isNotEmpty() ||
             startedActivityCount.get() > 0 ||
@@ -84,22 +99,43 @@ object BackgroundSurvivalLocks {
         application.registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
             override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) = Unit
             override fun onActivityStarted(activity: android.app.Activity) {
-                configChangeGraceUntilMs.set(0L)
-                activeActivityTokens.add(System.identityHashCode(activity))
+                if (activity.javaClass.simpleName != "AssistTriggerActivity") {
+                    configChangeGraceUntilMs.set(0L)
+                    activeActivityTokens.add(System.identityHashCode(activity))
+                    com.jarvis.assistant.overlay.SystemOverlayMicroPillController.updateForegroundState(true)
+                }
             }
-            override fun onActivityResumed(activity: android.app.Activity) = Unit
-            override fun onActivityPaused(activity: android.app.Activity) = Unit
+            override fun onActivityResumed(activity: android.app.Activity) {
+                if (activity.javaClass.simpleName != "AssistTriggerActivity") {
+                    currentResumedActivityRef = java.lang.ref.WeakReference(activity)
+                    com.jarvis.assistant.overlay.SystemOverlayMicroPillController.updateForegroundState(true)
+                }
+            }
+            override fun onActivityPaused(activity: android.app.Activity) {
+                if (currentResumedActivityRef?.get() === activity) {
+                    currentResumedActivityRef = null
+                }
+            }
             override fun onActivityStopped(activity: android.app.Activity) {
                 activeActivityTokens.remove(System.identityHashCode(activity))
+                if (currentResumedActivityRef?.get() === activity) {
+                    currentResumedActivityRef = null
+                }
                 if (activity.isChangingConfigurations) {
                     configChangeGraceUntilMs.set(System.currentTimeMillis() + 1_500L)
                 } else {
                     configChangeGraceUntilMs.set(0L)
+                    if (activeActivityTokens.isEmpty()) {
+                        com.jarvis.assistant.overlay.SystemOverlayMicroPillController.updateForegroundState(false)
+                    }
                 }
             }
             override fun onActivitySaveInstanceState(activity: android.app.Activity, outState: android.os.Bundle) = Unit
             override fun onActivityDestroyed(activity: android.app.Activity) {
                 activeActivityTokens.remove(System.identityHashCode(activity))
+                if (currentResumedActivityRef?.get() === activity) {
+                    currentResumedActivityRef = null
+                }
             }
         })
     }
@@ -107,6 +143,7 @@ object BackgroundSurvivalLocks {
     fun onActivityStarted() {
         configChangeGraceUntilMs.set(0L)
         startedActivityCount.incrementAndGet()
+        com.jarvis.assistant.overlay.SystemOverlayMicroPillController.updateForegroundState(true)
     }
 
     fun onActivityStopped(isConfigurationChange: Boolean) {
@@ -116,9 +153,13 @@ object BackgroundSurvivalLocks {
             configChangeGraceUntilMs.set(System.currentTimeMillis() + 1_500L)
         } else {
             configChangeGraceUntilMs.set(0L)
+            if (activeActivityTokens.isEmpty() && startedActivityCount.get() == 0) {
+                com.jarvis.assistant.overlay.SystemOverlayMicroPillController.updateForegroundState(false)
+            }
         }
     }
 
+    @JvmStatic
     fun isAppCurrentlyInForeground(): Boolean = isAppInForegroundProvider()
 
     @Volatile

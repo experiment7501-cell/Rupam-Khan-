@@ -134,7 +134,21 @@ class NativeDeviceController(private val appContext: Context) {
         dynamicDirectory.resolveAppOrIntentDynamic(rawQuery).toJson()
 
     private fun startActivityBackgroundSafe(intent: Intent) {
+        // Priority 1: currently resumed foreground Activity (100% BAL-proof)
+        val resumed = com.jarvis.assistant.hyperawareness.BackgroundSurvivalLocks.getCurrentResumedActivity()
+        if (resumed != null) {
+            val fgOk = runCatching {
+                resumed.startActivity(intent)
+                true
+            }.getOrDefault(false)
+            if (fgOk) return
+        }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        // Priority 2: active VoiceInteractionSession
+        if (com.jarvis.assistant.voice.JovinVoiceInteractionSession.tryStartAssistantActivity(intent)) {
+            return
+        }
+        // Priority 3: active AccessibilityService
         val a11y = JarvisAccessibilityService.getInstance()
         if (a11y != null) {
             val startedViaA11y = runCatching {
@@ -143,7 +157,10 @@ class NativeDeviceController(private val appContext: Context) {
             }.getOrDefault(false)
             if (startedViaA11y) return
         }
-        val opts = DynamicDeviceDirectory.createBalSafeActivityOptions()
+        // Priority 4: BAL opt-in options
+        val opts = DynamicDeviceDirectory.createBalSafeActivityOptions(
+            isForegroundVisible = com.jarvis.assistant.hyperawareness.BackgroundSurvivalLocks.isAppCurrentlyInForeground()
+        )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && opts != null) {
             runCatching { appContext.startActivity(intent, opts.toBundle()) }
                 .onFailure { appContext.startActivity(intent) }
@@ -442,7 +459,7 @@ class NativeDeviceController(private val appContext: Context) {
 
     fun closeAppFromRecents(appNameOrPackage: String): Pair<Boolean, String> {
         val a11y = JarvisAccessibilityService.getInstance()
-            ?: return false to "JARVIS Accessibility Service is required to close apps from Recents."
+            ?: return false to "Jovin Accessibility Service is required to close apps from Recents."
         val clean = appNameOrPackage.trim()
         val resolvedPkg = resolvePackageForAppName(clean)
         val res = a11y.closeRecentApp(clean.ifBlank { null }, resolvedPkg)
@@ -451,7 +468,7 @@ class NativeDeviceController(private val appContext: Context) {
 
     fun clearAllRecentApps(): Pair<Boolean, String> {
         val a11y = JarvisAccessibilityService.getInstance()
-            ?: return false to "JARVIS Accessibility Service is required to clear Recent Apps."
+            ?: return false to "Jovin Accessibility Service is required to clear Recent Apps."
         val res = a11y.clearAllRecentAppsKeepingJarvis()
         return res.success to res.message
     }
@@ -843,7 +860,7 @@ class NativeDeviceController(private val appContext: Context) {
 
     fun controlStoryOrStatus(action: String, count: Int = 1, platform: String? = null): Pair<Boolean, String> {
         val a11y = JarvisAccessibilityService.getInstance()
-            ?: return false to "JARVIS Accessibility Service is not enabled."
+            ?: return false to "Jovin Accessibility Service is not enabled."
         val fg = a11y.foregroundPackageName.orEmpty()
         if (!a11y.isStoryCapablePackage(fg)) {
             val requestedPlatform = platform?.trim()?.lowercase(Locale.ROOT).orEmpty()
@@ -977,7 +994,7 @@ class NativeDeviceController(private val appContext: Context) {
             }
             "toggle_quick_tile" -> {
                 val a11y = JarvisAccessibilityService.getInstance()
-                    ?: return false to "JARVIS Accessibility Service is required to toggle Quick Settings tiles."
+                    ?: return false to "Jovin Accessibility Service is required to toggle Quick Settings tiles."
                 val res = a11y.toggleQuickSettingsTile(value)
                 res.success to res.message
             }
@@ -1597,7 +1614,7 @@ class NativeDeviceController(private val appContext: Context) {
         val a11y = JarvisAccessibilityService.getInstance()
             ?: return JSONObject()
                 .put("ok", false)
-                .put("error", "JARVIS Accessibility Service is not enabled. Enable it in Settings -> Permissions.")
+                .put("error", "Jovin Accessibility Service is not enabled. Enable it in Settings -> Permissions.")
 
         fun capturePrunedScreen(): PrunedScreenTree {
             val snap = a11y.inspectCurrentScreen()

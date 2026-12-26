@@ -106,10 +106,10 @@ object ProactivePulseOverlayManager {
             container.addView(pulseDot, dotParams)
 
             val label = TextView(appCtx).apply {
-                text = "JARVIS · ${remainingSeconds.coerceIn(0, 10)}s"
+                text = "Jovin · ${remainingSeconds.coerceIn(0, 10)}s"
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 setTextColor(Color.parseColor("#2A221E"))
-                contentDescription = "JARVIS proactive listening window ${remainingSeconds.coerceIn(0, 10)} seconds remaining"
+                contentDescription = "Jovin proactive listening window ${remainingSeconds.coerceIn(0, 10)} seconds remaining"
             }
             val labelParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -225,8 +225,8 @@ object ProactivePulseOverlayManager {
     fun updateCountdown(remainingSeconds: Int) {
         val safeSec = remainingSeconds.coerceIn(0, 10)
         mainHandler.post {
-            countdownLabel?.text = "JARVIS · ${safeSec}s"
-            countdownLabel?.contentDescription = "JARVIS proactive listening window $safeSec seconds remaining"
+            countdownLabel?.text = "Jovin · ${safeSec}s"
+            countdownLabel?.contentDescription = "Jovin proactive listening window $safeSec seconds remaining"
         }
     }
 

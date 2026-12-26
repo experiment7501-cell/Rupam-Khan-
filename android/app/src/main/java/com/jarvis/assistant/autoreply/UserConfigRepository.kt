@@ -440,7 +440,7 @@ class UserConfigRepository private constructor(private val appContext: Context) 
                         val loaded = UserPersonalizationConfig(
                             userName = prefs[Keys.USER_NAME]?.trim() ?: cur.userName,
                             userHonorific = prefs[Keys.USER_HONORIFIC]?.trim() ?: cur.userHonorific,
-                            assistantName = prefs[Keys.ASSISTANT_NAME]?.trim()?.ifEmpty { "JARVIS" } ?: cur.assistantName,
+                            assistantName = migrateLegacyAssistantName(prefs[Keys.ASSISTANT_NAME]) ?: cur.assistantName,
                             selfAliases = prefs[Keys.SELF_ALIASES] ?: cur.selfAliases,
                             autoReplyEnabled = prefs[Keys.AUTO_REPLY_ENABLED] ?: cur.autoReplyEnabled,
                             messagingMode = prefs[Keys.MESSAGING_MODE]?.let { MessagingAutoReplyMode.fromWire(it) }
@@ -611,7 +611,7 @@ class UserConfigRepository private constructor(private val appContext: Context) 
             UserPersonalizationConfig(
                 userName = syncPrefs.getString("user_name", "")?.trim() ?: "",
                 userHonorific = syncPrefs.getString("user_honorific", "")?.trim() ?: "",
-                assistantName = syncPrefs.getString("assistant_name", "JARVIS")?.trim()?.ifEmpty { "JARVIS" } ?: "JARVIS",
+                assistantName = migrateLegacyAssistantName(syncPrefs.getString("assistant_name", "Jovin")) ?: "Jovin",
                 selfAliases = if (savedAliases != null) HashSet(savedAliases) else emptySet(),
                 autoReplyEnabled = syncPrefs.getBoolean("auto_reply_enabled", false),
                 messagingMode = MessagingAutoReplyMode.fromWire(syncPrefs.getString("messaging_mode", "full_autonomous")),
@@ -722,7 +722,7 @@ class UserConfigRepository private constructor(private val appContext: Context) 
             val cur = _configFlow.value
             val nextName = userName?.trim() ?: cur.userName
             val nextHon = userHonorific?.trim() ?: cur.userHonorific
-            val nextAssistant = assistantName?.trim()?.ifEmpty { "JARVIS" } ?: cur.assistantName
+            val nextAssistant = assistantName?.trim()?.ifEmpty { "Jovin" } ?: cur.assistantName
             cur.copy(
                 userName = nextName,
                 userHonorific = nextHon,
@@ -1196,6 +1196,7 @@ class UserConfigRepository private constructor(private val appContext: Context) 
     companion object {
         private const val SYNC_PREFS_NAME = "jarvis_autoreply_sync_prefs_v1"
         private const val KEY_ZERO_RECEPTIVITY_MIGRATED = "phase4_zero_receptivity_migrated_v1"
+        private const val KEY_JOVIN_NAME_MIGRATED = "wave5c2_jovin_name_migrated_v1"
         internal const val KEY_V17_RECEPTIVITY_RECALIBRATED = "v17_receptivity_recalibrated"
         internal const val KEY_RECEPTIVITY_UPDATED_AT_MS = "phase4_social_receptivity_updated_at_ms"
         const val SOFT_RECEPTIVITY_FLOOR = 25
@@ -1203,6 +1204,39 @@ class UserConfigRepository private constructor(private val appContext: Context) 
 
         @Volatile
         private var INSTANCE: UserConfigRepository? = null
+
+        /**
+         * Pure JVM-testable migration: converts legacy default `"JARVIS"`/`"Jarvis"` to `"Jovin"`
+         * while preserving any other custom user-chosen assistant name untouched.
+         */
+        @JvmStatic
+        fun migrateLegacyAssistantName(rawName: String?): String? {
+            val trimmed = rawName?.trim() ?: return null
+            if (trimmed.isEmpty()) return "Jovin"
+            return if (trimmed.equals("JARVIS", ignoreCase = true)) "Jovin" else trimmed
+        }
+
+        /**
+         * One-time safe upgrade migration replacing saved `"JARVIS"`/`"Jarvis"` with `"Jovin"`
+         * in SharedPreferences while preserving custom user-chosen names.
+         */
+        @JvmStatic
+        fun runOneTimeJovinNameMigration(context: Context): Boolean {
+            return runCatching {
+                val prefs = context.applicationContext.getSharedPreferences(SYNC_PREFS_NAME, Context.MODE_PRIVATE)
+                if (prefs.getBoolean(KEY_JOVIN_NAME_MIGRATED, false)) return@runCatching false
+                val existing = prefs.getString("assistant_name", null)
+                val migrated = migrateLegacyAssistantName(existing)
+                val editor = prefs.edit().putBoolean(KEY_JOVIN_NAME_MIGRATED, true)
+                var changed = false
+                if (existing != null && migrated != null && existing != migrated) {
+                    editor.putString("assistant_name", migrated)
+                    changed = true
+                }
+                editor.apply()
+                changed
+            }.getOrDefault(false)
+        }
 
         /**
          * One-time SQLite v16 -> v17 upgrade recalibration (Hotfix #1):

@@ -205,6 +205,14 @@ class MainActivity : FragmentActivity() {
             targetIntent.removeExtra(com.jarvis.assistant.voice.ProactiveFollowUpMicController.EXTRA_PROACTIVE_OPENER_CONTEXT)
             viewModel.openDirectLiveListeningFromNotification(openerContext)
         }
+        if (targetIntent?.getBooleanExtra(
+                com.jarvis.assistant.voice.AssistTriggerActivity.EXTRA_START_LIVE_VOICE,
+                false
+            ) == true
+        ) {
+            targetIntent.removeExtra(com.jarvis.assistant.voice.AssistTriggerActivity.EXTRA_START_LIVE_VOICE)
+            viewModel.openDirectLiveListeningFromNotification("")
+        }
     }
 
     override fun onStart() {
