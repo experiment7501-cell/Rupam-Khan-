@@ -44,24 +44,24 @@ class JarvisWhiteLabelBrandingGuardTest {
 
     @Test
     fun whiteLabelFormatter_mapsLegacyAndLiveSourcesAndScrubsModelSlugs() {
-        assertEquals("JARVIS AI", JarvisWhiteLabelFormatter.formatAutoReplySourceBadge("gemini"))
-        assertEquals("JARVIS AI", JarvisWhiteLabelFormatter.formatAutoReplySourceBadge("Gemini"))
-        assertEquals("JARVIS AI", JarvisWhiteLabelFormatter.formatAutoReplySourceBadge("Gemini AI"))
-        assertEquals("JARVIS AI", JarvisWhiteLabelFormatter.formatAutoReplySourceBadge("direct_gemini"))
-        assertEquals("JARVIS Cloud", JarvisWhiteLabelFormatter.formatAutoReplySourceBadge("cloud"))
-        assertEquals("JARVIS Local", JarvisWhiteLabelFormatter.formatAutoReplySourceBadge("local_fallback"))
+        assertEquals("Jovin AI", JarvisWhiteLabelFormatter.formatAutoReplySourceBadge("gemini"))
+        assertEquals("Jovin AI", JarvisWhiteLabelFormatter.formatAutoReplySourceBadge("Gemini"))
+        assertEquals("Jovin AI", JarvisWhiteLabelFormatter.formatAutoReplySourceBadge("Gemini AI"))
+        assertEquals("Jovin AI", JarvisWhiteLabelFormatter.formatAutoReplySourceBadge("direct_gemini"))
+        assertEquals("Jovin Cloud", JarvisWhiteLabelFormatter.formatAutoReplySourceBadge("cloud"))
+        assertEquals("Jovin Local", JarvisWhiteLabelFormatter.formatAutoReplySourceBadge("local_fallback"))
 
         val legacyRawFallback =
             "Direct Gemini: models/gemini-2.5-flash: HTTP 404 NOT_FOUND | Cloud HTTP 404"
         val cleanFallback = JarvisWhiteLabelFormatter.sanitizeAutoReplyFallbackReason(legacyRawFallback)
-        assertTrue(cleanFallback.contains("JARVIS"))
+        assertTrue(cleanFallback.contains("Jovin"))
         assertFalse(cleanFallback.contains("Gemini", ignoreCase = true))
         assertFalse(cleanFallback.contains("gemini-", ignoreCase = true))
         assertFalse(cleanFallback.contains("models/", ignoreCase = true))
         assertFalse(cleanFallback.contains("Cloud HTTP", ignoreCase = true))
 
         val offlineFallback = JarvisWhiteLabelFormatter.sanitizeAutoReplyFallbackReason("Device offline: no internet")
-        assertEquals("JARVIS local reply (offline)", offlineFallback)
+        assertEquals("Jovin local reply (offline)", offlineFallback)
 
         val legacyAudit = JarvisWhiteLabelFormatter.sanitizeAutoReplyAuditReason(
             "Held as draft due to MONEY_UPI (Fallback: Direct Gemini: gemini-2.5-flash: HTTP 404)"
@@ -74,13 +74,13 @@ class JarvisWhiteLabelBrandingGuardTest {
             rawError = "models/gemini-2.5-flash-native-audio-preview-12-2025 is not found for API version v1beta",
             httpStatus = 404
         )
-        assertTrue(chatErr.contains("JARVIS"))
+        assertTrue(chatErr.contains("Jovin"))
         assertFalse(chatErr.contains("Gemini", ignoreCase = true))
         assertFalse(chatErr.contains("models/gemini-", ignoreCase = true))
 
         assertFalse(VoiceEnginePreference.GEMINI_AI.label.contains("Gemini", ignoreCase = true))
         assertFalse(VoiceEnginePreference.GEMINI_AI.subtitle.contains("Gemini", ignoreCase = true))
-        assertTrue(VoiceEnginePreference.GEMINI_AI.label.contains("JARVIS"))
+        assertTrue(VoiceEnginePreference.GEMINI_AI.label.contains("Jovin"))
     }
 
     @Test
@@ -141,7 +141,7 @@ class JarvisWhiteLabelBrandingGuardTest {
         composeRule.onNodeWithTag("autonomous_comm_lazy_list")
             .performScrollToNode(hasTestTag("comm_hist_source_legacy_ai_row"))
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("JARVIS AI", substring = false).assertIsDisplayed()
+        composeRule.onNodeWithText("Jovin AI", substring = false).assertIsDisplayed()
 
         composeRule.onNodeWithTag("autonomous_comm_lazy_list")
             .performScrollToNode(hasTestTag("comm_hist_fallback_reason_legacy_fb_row"))

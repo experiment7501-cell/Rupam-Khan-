@@ -197,28 +197,36 @@ class JarvisV75SkyVisionAndUiUpgradeTest {
                 discoveredApiVersions = setOf("v1beta")
             ),
             DiscoveredGeminiModel(
-                id = "models/gemini-4-helium-preview",
-                displayName = "Helium Preview",
-                supportedMethods = setOf("generateContent"),
-                discoveredApiVersions = setOf("v1beta")
-            ),
-            DiscoveredGeminiModel(
-                id = "models/gemini-4-helium",
+                id = "models/gemini-helium",
                 displayName = "Helium",
                 supportedMethods = setOf("generateContent"),
                 discoveredApiVersions = setOf("v1beta")
             ),
             DiscoveredGeminiModel(
-                id = "models/gemini-2.5-flash-lite",
+                id = "models/gemini-4-helium",
+                displayName = "Invalid Typo Helium",
+                supportedMethods = setOf("generateContent"),
+                discoveredApiVersions = setOf("v1beta")
+            ),
+            DiscoveredGeminiModel(
+                id = "models/gemini-3.5-flash-lite",
                 displayName = "Flash Lite",
+                supportedMethods = setOf("generateContent"),
+                discoveredApiVersions = setOf("v1beta")
+            ),
+            DiscoveredGeminiModel(
+                id = "models/gemini-2.5-flash-lite",
+                displayName = "Legacy Flash Lite",
                 supportedMethods = setOf("generateContent"),
                 discoveredApiVersions = setOf("v1beta")
             )
         )
         val rankedChat = GeminiModelResolver.rankChatModels(candidates)
-        assertEquals("gemini-4-helium", rankedChat.firstOrNull())
+        assertEquals("gemini-helium", rankedChat.firstOrNull())
+        assertFalse(rankedChat.contains("gemini-4-helium"))
+        assertFalse(rankedChat.contains("gemini-2.5-flash-lite"))
         val rankedBg = GeminiModelResolver.rankBackgroundModels(candidates)
-        assertEquals("gemini-2.5-flash-lite", rankedBg.firstOrNull())
+        assertEquals("gemini-3.5-flash-lite", rankedBg.firstOrNull())
     }
 
     @Test

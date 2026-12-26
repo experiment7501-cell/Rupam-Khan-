@@ -465,11 +465,11 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 hasCustomKey && lastDirectHttpStatus == 429 ->
                     "JARVIS Voice is temporarily busy. Please retry shortly."
                 !hasCustomKey && lastBackendHttpStatus in listOf(401, 403, 302) ->
-                    "JARVIS Voice requires an API key. Add your key in Settings."
+                    "Jovin Voice requires an API key. Add your key in Settings."
                 !hasCustomKey && lastBackendHttpStatus == 0 ->
-                    "Could not reach JARVIS Voice right now. Check your API key in Settings."
+                    "Could not reach Jovin Voice right now. Check your API key in Settings."
                 else ->
-                    "JARVIS Voice is temporarily unavailable. Check your connection and Settings."
+                    "Jovin Voice is temporarily unavailable. Check your connection and Settings."
             }
         }
 
@@ -1490,7 +1490,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 shouldSkip = shouldSkip,
                 skipReason = if (shouldSkip) {
                     com.jarvis.assistant.data.JarvisWhiteLabelFormatter.sanitizeUserFacingText(reason)
-                        .ifEmpty { "JARVIS AI decided no reply needed" }
+                        .ifEmpty { "Jovin AI decided no reply needed" }
                 } else {
                     ""
                 },
@@ -1500,7 +1500,7 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
                 triageReason = com.jarvis.assistant.data.JarvisWhiteLabelFormatter.sanitizeUserFacingText(reason).ifEmpty {
                     if (finalFlags.contains("MONEY_UPI")) "Held as draft due to MONEY_UPI"
                     else if (shouldSkip) "No reply needed"
-                    else "JARVIS AI context-aware $finalDecision (${(finalConf * 100).toInt()}%)"
+                    else "Jovin AI context-aware $finalDecision (${(finalConf * 100).toInt()}%)"
                 },
                 replySource = replySource,
                 fallbackReason = ""

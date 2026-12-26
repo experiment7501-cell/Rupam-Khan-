@@ -108,7 +108,7 @@ class JarvisWaveAStabilizationTest {
         )
 
         val chatRanked = GeminiModelResolver.rankChatModels(discovered)
-        assertEquals(listOf("gemini-4-aurora-flash", "gemini-2.5-flash", "gemini-2.5-flash-lite"), chatRanked)
+        assertEquals(listOf("gemini-4-aurora-flash"), chatRanked)
         assertFalse(
             chatRanked.any {
                 it.contains("gemma") || it.contains("lyria") || it.contains("tts") ||
@@ -118,7 +118,7 @@ class JarvisWaveAStabilizationTest {
         )
 
         val bgRanked = GeminiModelResolver.rankBackgroundModels(discovered)
-        assertEquals("gemini-2.5-flash-lite", bgRanked.first())
+        assertFalse(bgRanked.contains("gemini-2.5-flash-lite"))
         assertFalse(bgRanked.any { it.endsWith("-live") || it.contains("robotics") || it.contains("transcribe") })
 
         val liveRanked = GeminiModelResolver.rankLiveModels(discovered)
@@ -156,8 +156,8 @@ class JarvisWaveAStabilizationTest {
                               "supportedGenerationMethods": ["generateContent"]
                             },
                             {
-                              "name": "models/gemini-2.5-flash",
-                              "displayName": "Gemini 2.5 Flash",
+                              "name": "models/gemini-3.8-flash",
+                              "displayName": "Gemini 3.8 Flash",
                               "supportedGenerationMethods": ["generateContent"]
                             }
                           ]
@@ -175,19 +175,19 @@ class JarvisWaveAStabilizationTest {
             GeminiModelResolver.httpClientOverrideForTesting = OkHttpClient()
             val t0 = 1_700_000_000_000L
             val initial = GeminiModelResolver.resolveChatModels(context, "AIzaSyWaveATestKey1234", nowMs = t0)
-            assertEquals(listOf("gemini-4-aurora-flash", "gemini-2.5-flash"), initial)
+            assertEquals(listOf("gemini-3.8-flash", "gemini-4-aurora-flash"), initial)
             assertEquals(ModelResolverStatus.LIST_MODELS_LIVE, GeminiModelResolver.stateFlow.value.status)
 
             // Single failure increments once & shifts active chat model to healthy fallback
             GeminiModelResolver.recordModelFailure(
                 lane = ModelLane.CHAT,
-                modelId = "gemini-4-aurora-flash",
+                modelId = "gemini-3.8-flash",
                 httpOrWsCode = 429,
                 detail = "Quota limit",
                 nowMs = t0 + 1_000L
             )
-            assertEquals("gemini-2.5-flash", GeminiModelResolver.stateFlow.value.activeChatModel)
-            assertFalse(ModelHealthAndQuotaTracker.isHealthy(ModelLane.CHAT, "gemini-4-aurora-flash", t0 + 2_000L))
+            assertEquals("gemini-4-aurora-flash", GeminiModelResolver.stateFlow.value.activeChatModel)
+            assertFalse(ModelHealthAndQuotaTracker.isHealthy(ModelLane.CHAT, "gemini-3.8-flash", t0 + 2_000L))
 
             // Shut down server & exceed 24h TTL -> cached sanitized catalog stays intact
             server.shutdown()
@@ -224,7 +224,7 @@ class JarvisWaveAStabilizationTest {
                 val path = request.path.orEmpty()
                 return when {
                     path.startsWith("/v1beta/models?") -> MockResponse().setResponseCode(200).setBody(
-                        """{"models":[{"name":"models/gemini-2.5-flash","supportedGenerationMethods":["generateContent"]}]}"""
+                        """{"models":[{"name":"models/gemini-3.8-flash","supportedGenerationMethods":["generateContent"]}]}"""
                     )
                     path.startsWith("/v1alpha/models?") -> MockResponse().setResponseCode(200).setBody("""{"models":[]}""")
                     path.contains(":streamGenerateContent") -> {
@@ -270,7 +270,7 @@ class JarvisWaveAStabilizationTest {
             assertNull(result.error)
             assertEquals("Done cleanly.", result.finalText)
             assertEquals(2, recordedBodies.size)
-            assertTrue(GeminiChatClient.isCombinedSearchUnsupported("gemini-2.5-flash"))
+            assertTrue(GeminiChatClient.isCombinedSearchUnsupported("gemini-3.8-flash"))
 
             // Web search engine diagnostics when HTTP 400 fails
             val searchServer = MockWebServer()
@@ -280,7 +280,7 @@ class JarvisWaveAStabilizationTest {
                 val engine = LiveWebSearchEngine(
                     appContext = context,
                     baseUrl = searchServer.url("").toString().trimEnd('/'),
-                    models = listOf("gemini-2.5-flash"),
+                    models = listOf("gemini-3.8-flash"),
                     retryDelayMs = 0L,
                     connectivityChecker = { true }
                 )

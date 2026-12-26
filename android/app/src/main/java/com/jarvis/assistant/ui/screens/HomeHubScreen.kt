@@ -42,10 +42,12 @@ import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.MicOff
 import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -100,6 +102,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeHubScreen(
     settings: JarvisSettings,
@@ -133,7 +136,6 @@ fun HomeHubScreen(
 ) {
     val palette = JarvisTheme.clay
     val context = LocalContext.current
-    val displayUserName = userName.trim().ifBlank { "Dost" }
 
     val isIntroBoot = bootIntroPhase == BootIntroPhase.BOOT
     val isIntroActive = bootIntroPhase.isIntroActive
@@ -219,12 +221,6 @@ fun HomeHubScreen(
         animationSpec = tween(durationMillis = 420, delayMillis = if (showSecondaryUi && startedInIntro) 170 else 0, easing = EaseOutExpo),
         label = "promptsOffsetY"
     )
-
-    val missingPermissionsSummary = buildList {
-        if (!permissions.accessibilityEnabled) add("Screen Control")
-        if (!permissions.batteryOptimizationIgnored) add("Unrestricted Battery")
-        if (!permissions.overlayAllowed) add("Overlay")
-    }
 
     val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
@@ -371,43 +367,118 @@ fun HomeHubScreen(
                             )
                         }
                     }
-                } else if (missingPermissionsSummary.isNotEmpty()) {
-                    ClayButtonContainer(
-                        modifier = Modifier
-                            .height(36.dp)
-                            .widthIn(max = 360.dp),
-                        tone = ClayTone.SOFT,
-                        cornerRadius = 18.dp,
-                        enforceMinTouchTarget = false,
-                        enabled = showSecondaryUi,
-                        onClick = { onOpenSheet(ActiveModalSheet.SETTINGS) }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                } else {
+                    val hasMicPermission = remember(context, permissions) {
+                        androidx.core.content.ContextCompat.checkSelfPermission(
+                            context,
+                            android.Manifest.permission.RECORD_AUDIO
+                        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    }
+                    val isDefaultAssistant = remember(context, permissions) {
+                        com.jarvis.assistant.voice.JovinVoiceInteractionService.isDefaultAssistant(context)
+                    }
+                    val setupItems = buildList {
+                        if (!hasMicPermission) {
+                            add("Microphone" to { onOpenSheet(ActiveModalSheet.SETTINGS) })
+                        }
+                        if (!permissions.accessibilityEnabled) {
+                            add("Screen Control" to {
+                                runCatching {
+                                    context.startActivity(
+                                        android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                }.onFailure { onOpenSheet(ActiveModalSheet.SETTINGS) }
+                                Unit
+                            })
+                        }
+                        if (!isDefaultAssistant) {
+                            add("Power-Button Assistant" to {
+                                val opened = com.jarvis.assistant.voice.JovinVoiceInteractionService
+                                    .openDefaultAssistantSettings(context)
+                                if (!opened) onOpenSheet(ActiveModalSheet.SETTINGS)
+                            })
+                        }
+                        if (!permissions.batteryOptimizationIgnored) {
+                            add("Unrestricted Battery" to {
+                                runCatching {
+                                    context.startActivity(
+                                        android.content.Intent(
+                                            android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                            android.net.Uri.parse("package:${context.packageName}")
+                                        ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                }.onFailure { onOpenSheet(ActiveModalSheet.SETTINGS) }
+                                Unit
+                            })
+                        }
+                    }
+                    if (setupItems.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 390.dp)
+                                .claySurface(palette, cornerRadius = 18.dp, elevationDp = 2.dp)
+                                .padding(horizontal = 13.dp, vertical = 10.dp)
+                                .testTag("home_guided_setup_card"),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            LucideShieldCheckVector(
-                                size = 14.dp,
-                                tint = palette.terracottaAccentText
-                            )
-                            Text(
-                                text = "Enable ${missingPermissionsSummary.joinToString(", ")} in Settings",
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium
-                                ),
-                                color = palette.terracottaAccentText,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                contentDescription = null,
-                                tint = palette.terracottaAccentText.copy(alpha = 0.78f),
-                                modifier = Modifier.size(15.dp)
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                LucideShieldCheckVector(
+                                    size = 13.dp,
+                                    tint = palette.terracottaAccentText
+                                )
+                                Text(
+                                    text = "Quick setup (${setupItems.size} left)",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = palette.ink
+                                )
+                            }
+                            androidx.compose.foundation.layout.FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                setupItems.forEach { (label, action) ->
+                                    ClayButtonContainer(
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .height(30.dp),
+                                        tone = ClayTone.SOFT,
+                                        cornerRadius = 12.dp,
+                                        enforceMinTouchTarget = false,
+                                        enabled = showSecondaryUi,
+                                        onClick = action
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.Medium
+                                                ),
+                                                color = palette.terracottaAccentText,
+                                                maxLines = 1
+                                            )
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                                contentDescription = "Enable $label",
+                                                tint = palette.terracottaAccentText.copy(alpha = 0.72f),
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -417,28 +488,33 @@ fun HomeHubScreen(
         // 2. Ultra-Light Local Clock Greeting Header (zero synthetic mood engine / background polling)
         item(key = "greeting_header") {
             val localHour = remember { java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) }
-            val homeHeadline = remember(localHour, displayUserName, settings.language) {
-                val base = when (settings.language) {
-                    com.jarvis.assistant.data.AssistantLanguage.ENGLISH -> when (localHour) {
-                        in 5..11 -> "Good morning"
-                        in 12..16 -> "Good afternoon"
-                        in 17..21 -> "Good evening"
-                        else -> "Hey"
+            val homeHeadline = remember(localHour, userName, settings.language) {
+                val trimmedName = userName.trim()
+                if (trimmedName.isEmpty()) {
+                    "Welcome back"
+                } else {
+                    val base = when (settings.language) {
+                        com.jarvis.assistant.data.AssistantLanguage.ENGLISH -> when (localHour) {
+                            in 5..11 -> "Good morning"
+                            in 12..16 -> "Good afternoon"
+                            in 17..21 -> "Good evening"
+                            else -> "Welcome back"
+                        }
+                        com.jarvis.assistant.data.AssistantLanguage.BENGLISH -> when (localHour) {
+                            in 5..11 -> "Suprobhat"
+                            in 12..16 -> "Shubho dupur"
+                            in 17..21 -> "Shubho shondha"
+                            else -> "Ki khobor"
+                        }
+                        com.jarvis.assistant.data.AssistantLanguage.HINGLISH -> when (localHour) {
+                            in 5..11 -> "Good morning"
+                            in 12..16 -> "Hello"
+                            in 17..21 -> "Good evening"
+                            else -> "Welcome back"
+                        }
                     }
-                    com.jarvis.assistant.data.AssistantLanguage.BENGLISH -> when (localHour) {
-                        in 5..11 -> "Suprobhat"
-                        in 12..16 -> "Shubho dupur"
-                        in 17..21 -> "Shubho shondha"
-                        else -> "Ki khobor"
-                    }
-                    com.jarvis.assistant.data.AssistantLanguage.HINGLISH -> when (localHour) {
-                        in 5..11 -> "Good morning"
-                        in 12..16 -> "Hello"
-                        in 17..21 -> "Good evening"
-                        else -> "Hey"
-                    }
+                    "$base, $trimmedName"
                 }
-                "$base, $displayUserName"
             }
             val homeSubtitle = remember(companionStatus.connected, unbriefedAutoReplySummary.totalCount, nextReminderLabel) {
                 when {

@@ -160,15 +160,28 @@ fun DeveloperVaultSheet(
     onUpdatePcKillSwitchKey: (com.jarvis.assistant.pcautomation.PcKillSwitchTriggerKey) -> Unit = {},
     onSavePcDaemonInstallerBaseUrl: (String) -> Unit = {},
     onResetPcPairing: () -> Unit = {},
-    onOpenUnrestrictedBatterySettings: () -> Unit = {}
+    onOpenUnrestrictedBatterySettings: () -> Unit = {},
+    onPairPcFromQr: (String, (Boolean, String) -> Unit) -> Unit = { _, _ -> }
 ) {
     val palette = JarvisTheme.clay
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     var showFreshStartWipeConfirm by remember { mutableStateOf(false) }
     var installerBaseUrlDraft by remember(pcDaemonInstallerBaseUrl) { mutableStateOf(pcDaemonInstallerBaseUrl) }
-    var v75HealthRows by remember { mutableStateOf<List<com.jarvis.assistant.sky.HealthCheckRow>>(emptyList()) }
-    var v75HealthRunning by remember { mutableStateOf(false) }
+    var showDevVaultQrScanner by remember { mutableStateOf(false) }
+    var devVaultQrNotice by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+
+    if (showDevVaultQrScanner) {
+        com.jarvis.assistant.pcautomation.PcQrCodeScannerSheet(
+            onQrScanned = { scannedPayload ->
+                showDevVaultQrScanner = false
+                onPairPcFromQr(scannedPayload) { ok, msg ->
+                    devVaultQrNotice = ok to msg
+                }
+            },
+            onDismiss = { showDevVaultQrScanner = false }
+        )
+    }
 
     if (showFreshStartWipeConfirm) {
         AlertDialog(
@@ -182,7 +195,7 @@ fun DeveloperVaultSheet(
             },
             text = {
                 Text(
-                    text = "This permanently erases all chats, memories, imprints, bond progress, lore, and caches, resetting JARVIS cleanly to Day 0 (Bond 0 · Stage 1 · Valence 60 · Attachment 15).",
+                    text = "This permanently erases all chats, memories, preferences, and caches, resetting Jovin cleanly to a fresh state.",
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.inkMuted
                 )
@@ -711,21 +724,66 @@ fun DeveloperVaultSheet(
                             )
                         }
                     }
-                    ClayButtonContainer(
+                    val oneClickCmd = remember(installerBaseUrlDraft) {
+                        com.jarvis.assistant.pcautomation.PcDaemonBundleExporter
+                            .buildOneLinePowerShellCommand(installerBaseUrlDraft)
+                    }
+                    Text(
+                        text = oneClickCmd,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 9.5.sp
+                        ),
+                        color = palette.tealAccentText,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(40.dp)
-                            .testTag("dev_vault_pc_reset_pair_button"),
-                        tone = ClayTone.SOFT,
-                        cornerRadius = 12.dp,
-                        enforceMinTouchTarget = false,
-                        onClick = onResetPcPairing
-                    ) {
+                            .clayInset(palette, cornerRadius = 10.dp)
+                            .padding(8.dp)
+                            .testTag("dev_vault_pc_powershell_command")
+                    )
+                    devVaultQrNotice?.let { (ok, msg) ->
                         Text(
-                            text = "Regenerate / Reset PC Pairing",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = palette.terracottaAccentText
+                            text = msg,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (ok) palette.tealAccentText else palette.terracottaAccentText
                         )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp)
+                                .testTag("dev_vault_pc_scan_qr_button"),
+                            tone = ClayTone.TEAL,
+                            cornerRadius = 12.dp,
+                            enforceMinTouchTarget = true,
+                            onClick = { showDevVaultQrScanner = true }
+                        ) {
+                            Text(
+                                text = "Scan PC QR",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.White
+                            )
+                        }
+                        ClayButtonContainer(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp)
+                                .testTag("dev_vault_pc_reset_pair_button"),
+                            tone = ClayTone.SOFT,
+                            cornerRadius = 12.dp,
+                            enforceMinTouchTarget = true,
+                            onClick = onResetPcPairing
+                        ) {
+                            Text(
+                                text = "Reset Pairing",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = palette.terracottaAccentText
+                            )
+                        }
                     }
                 }
 
@@ -1153,11 +1211,7 @@ fun DeveloperVaultSheet(
                         .padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    DevTelemetryLine("Surface / Stage", "${lastTurnDiagnostics.surface} · Bond=${lastTurnDiagnostics.bondScore} (Stage ${lastTurnDiagnostics.bondStageNumber})")
-                    DevTelemetryLine(
-                        "4-Axis Neuro",
-                        "V=${lastTurnDiagnostics.valence.toInt()} A=${lastTurnDiagnostics.arousal.toInt()} Att=${lastTurnDiagnostics.attachment.toInt()} H=${lastTurnDiagnostics.hurtScore.toInt()}"
-                    )
+                    DevTelemetryLine("Surface", lastTurnDiagnostics.surface)
                     DevTelemetryLine("Drive / Clock", "${lastTurnDiagnostics.dominantDrive} · ${lastTurnDiagnostics.bioClockPhase}")
                     DevTelemetryLine("Vocal Engine", "${lastTurnDiagnostics.vocalExpressionWire} (${lastTurnDiagnostics.voiceName})")
                     if (lastTurnDiagnostics.vocalCueSummary.isNotBlank()) {
@@ -1170,6 +1224,42 @@ fun DeveloperVaultSheet(
                         "Live API",
                         "${lastTurnDiagnostics.liveApiVersion} · Affective=${if (lastTurnDiagnostics.liveAffectiveDialogActive) "ON" else "OFF"}"
                     )
+                    var affectiveDialogEnabled by remember(context) {
+                        mutableStateOf(com.jarvis.assistant.voice.GeminiLiveClient.isAffectiveDialogUserEnabled(context))
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp)
+                            .testTag("dev_vault_affective_dialog_row"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Affective Dialog",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = palette.ink
+                            )
+                            Text(
+                                text = if (affectiveDialogEnabled) {
+                                    "ON · Auto-enabled on supported Live models"
+                                } else {
+                                    "OFF · Standard vocal tone"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.inkMuted
+                            )
+                        }
+                        ClaySwitch(
+                            checked = affectiveDialogEnabled,
+                            onCheckedChange = { enabled ->
+                                affectiveDialogEnabled = enabled
+                                com.jarvis.assistant.voice.GeminiLiveClient.setAffectiveDialogUserEnabled(context, enabled)
+                            },
+                            modifier = Modifier.testTag("dev_vault_affective_dialog_switch")
+                        )
+                    }
                     DevTelemetryLine(
                         "Live Model",
                         resolvedModelsState.activeLiveModel.ifBlank { lastTurnDiagnostics.liveModelId }
@@ -1188,8 +1278,8 @@ fun DeveloperVaultSheet(
                         }
                     )
                     DevTelemetryLine(
-                        "Audio / AEC",
-                        "${lastTurnDiagnostics.audioOutputRoute} · AEC=${if (lastTurnDiagnostics.hardwareAecAttached) "HW" else "SW"} · Lockout=${lastTurnDiagnostics.postSpeechEchoLockoutMs}ms · Underruns=${lastTurnDiagnostics.underrunCount}"
+                        "Audio / Routing",
+                        "${lastTurnDiagnostics.audioOutputRoute} · Earpiece=BLOCKED · AEC=${if (lastTurnDiagnostics.hardwareAecAttached) "HW" else "SW"} · Lockout=${lastTurnDiagnostics.postSpeechEchoLockoutMs}ms · Underruns=${lastTurnDiagnostics.underrunCount}"
                     )
                     DevTelemetryLine(
                         "Barge-In",
@@ -1206,11 +1296,6 @@ fun DeveloperVaultSheet(
                     DevTelemetryLine(
                         "Live Parity",
                         "Lang=${lastTurnDiagnostics.liveLanguageSwitchCount} · L7=${lastTurnDiagnostics.layer7OnlineExtractionCalls} · Mem=${lastTurnDiagnostics.liveMemoryLearnedCount} · Vault=${lastTurnDiagnostics.liveVaultSyncCount}"
-                    )
-                    val wave6TickDisplay = formatWave6TickLabel(lastTurnDiagnostics.wave6SchedulerLastTickMs)
-                    DevTelemetryLine(
-                        "Wave 6",
-                        "$wave6TickDisplay · ShieldBlocks=${lastTurnDiagnostics.wave6ShieldBlockCount}"
                     )
                     DevTelemetryLine(
                         "YouTube Engine",
@@ -1261,12 +1346,16 @@ fun DeveloperVaultSheet(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Hardware Call-AEC Mode (Lab)",
+                                text = "Option B Loudspeaker / Call-AEC",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = palette.ink
                             )
                             Text(
-                                text = if (hwCallAecEnabled) "ON · MODE_IN_COMMUNICATION (may lower volume)" else "OFF · Default loud stereo MODE_NORMAL + USAGE_MEDIA",
+                                text = if (hwCallAecEnabled) {
+                                    "ON · Main speaker + Hardware AEC (Earpiece blocked)"
+                                } else {
+                                    "OFF · Standard media speaker routing"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = palette.inkMuted
                             )
@@ -1280,13 +1369,24 @@ fun DeveloperVaultSheet(
                             modifier = Modifier.testTag("dev_vault_hw_call_aec_switch")
                         )
                     }
+                    val uiaReady = com.jarvis.assistant.JarvisAccessibilityService.getInstance() != null
+                    val defaultAssistReady = remember(context) {
+                        com.jarvis.assistant.voice.JovinVoiceInteractionService.isDefaultAssistant(context)
+                    }
+                    val proceduralMemoryCount = remember(context) {
+                        runCatching {
+                            com.jarvis.assistant.automation.AndroidSqliteProceduralMemoryDb
+                                .getInstance(context.applicationContext)
+                                .count()
+                        }.getOrDefault(0)
+                    }
                     DevTelemetryLine(
-                        "Wave 4.5 Voice",
-                        "CtrlStrip=${lastTurnDiagnostics.liveControlTokensStripped} · PoisonHeal=${lastTurnDiagnostics.livePoisonedSessionRecoveries} · Noise=${lastTurnDiagnostics.liveForeignNoiseFiltered} · FocusGrace=${lastTurnDiagnostics.audioFocusBackgroundGraceFallbacks} · TrackRebuild=${lastTurnDiagnostics.audioTrackAutoRebuilds} · SilentHeal=${lastTurnDiagnostics.liveSilentTurnRecoveries}"
+                        "Android Agent",
+                        "UIA=${if (uiaReady) "READY" else "OFF"} · Find=${lastTurnDiagnostics.androidScrollAndFindRuns} · VisionSoM=${lastTurnDiagnostics.androidVisionSomFallbacks} · Retries=${lastTurnDiagnostics.androidZeroLieRetries} · ProcMem=$proceduralMemoryCount · Goals=${lastTurnDiagnostics.androidAutonomousGoalsRun} · TierC=${lastTurnDiagnostics.androidTierCConfirmBlocks}"
                     )
                     DevTelemetryLine(
-                        "Wave 4.5 Agent",
-                        "Scroll=${lastTurnDiagnostics.androidGestureScrolls} · Gestures=${lastTurnDiagnostics.androidUniversalGestures} · VisionSoM=${lastTurnDiagnostics.androidVisionSomFallbacks} · Verify=${lastTurnDiagnostics.androidPostActionVerifications} · Retries=${lastTurnDiagnostics.androidZeroLieRetries} · Find=${lastTurnDiagnostics.androidScrollAndFindRuns} · Goals=${lastTurnDiagnostics.androidAutonomousGoalsRun} · TierC=${lastTurnDiagnostics.androidTierCConfirmBlocks}"
+                        "System Health",
+                        "Assist=${if (defaultAssistReady) "ON" else "OFF"} · Batt=${if (zeroTouchTunnelSnapshot.batteryUnrestricted) "UNRESTRICTED" else "OPTIMIZED"} · A11y=${if (uiaReady) "ON" else "OFF"}"
                     )
                     DevTelemetryLine(
                         "Wave 5 Sync",
@@ -1361,98 +1461,7 @@ fun DeveloperVaultSheet(
             }
         }
 
-        item(key = "dev_vault_v75_health_check_card") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .claySurface(palette, cornerRadius = 22.dp, elevationDp = 3.dp)
-                    .padding(14.dp)
-                    .testTag("dev_vault_v75_health_check_card"),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "V7.5 Sky-Mode 7-Subsystem Health Check",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = palette.ink
-                )
-                ClayButtonContainer(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(42.dp)
-                        .testTag("run_v75_health_check_button"),
-                    tone = ClayTone.TEAL,
-                    cornerRadius = 12.dp,
-                    enforceMinTouchTarget = false,
-                    onClick = {
-                        if (!v75HealthRunning) {
-                            v75HealthRunning = true
-                            coroutineScope.launch(Dispatchers.IO) {
-                                val runner = com.jarvis.assistant.sky.V75HealthCheckRunner {
-                                    val diag = com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.lastTurnSnapshot.value
-                                    val a11ySvc = com.jarvis.assistant.JarvisAccessibilityService.getInstance()
-                                    val tunnelSnap = com.jarvis.assistant.pcautomation.ZeroTouchPcTunnel.getInstance(context).snapshot.value
-                                    com.jarvis.assistant.sky.HealthCheckProbeSnapshot(
-                                        micAudioReady = true,
-                                        hardwareAecAttached = diag.hardwareAecAttached,
-                                        accessibilityEnabled = a11ySvc != null,
-                                        canPerformGestures = a11ySvc != null,
-                                        canTakeScreenshot = a11ySvc != null,
-                                        pcTunnelConnected = tunnelSnap.isConnected,
-                                        pcSupportsPush = tunnelSnap.isConnected,
-                                        keySyncFingerprint = diag.apiKeySyncFingerprint,
-                                        keySyncStatus = diag.apiKeySyncStatus,
-                                        voiceOwner = diag.voiceEndpointOwner,
-                                        pcVoiceReady = diag.pcVoiceReady,
-                                        memoryHygieneHealthy = isMemoryHygieneHealthy(diagnosticErrors),
-                                        youtubeRouterReady = true,
-                                        adaptiveEchoShieldReady = true
-                                    )
-                                }
-                                val rows = runner.runAll()
-                                withContext(Dispatchers.Main) {
-                                    v75HealthRows = rows
-                                    v75HealthRunning = false
-                                }
-                            }
-                        }
-                    }
-                ) {
-                    Text(
-                        text = if (v75HealthRunning) "Running V7.5 Health Check..." else "Run Full V7.5 Health Check",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White
-                    )
-                }
-                if (v75HealthRows.isNotEmpty()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clayInset(palette, cornerRadius = 10.dp)
-                            .padding(8.dp)
-                            .testTag("v75_health_check_results"),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        v75HealthRows.forEach { row ->
-                            val badgeColor = when (row.status) {
-                                com.jarvis.assistant.sky.HealthCheckStatus.GREEN -> palette.tealAccentText
-                                com.jarvis.assistant.sky.HealthCheckStatus.WARN -> palette.inkSecondary
-                                com.jarvis.assistant.sky.HealthCheckStatus.FAIL -> palette.terracottaAccentText
-                            }
-                            Text(
-                                text = "[${row.status.name}] ${row.title}: ${row.detail}",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontSize = 10.sp
-                                ),
-                                color = badgeColor
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Purged synthetic Bond, Neurochemistry, V4.5 Sentient, and Arbitrator telemetry cards.
+        // Purged legacy V7.5 Health Check, synthetic Bond, Neurochemistry, V4.5 Sentient, and Arbitrator telemetry cards.
 
         item(key = "comm_sensor_fusion_device_card") {
             Column(

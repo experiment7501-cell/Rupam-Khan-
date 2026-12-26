@@ -121,17 +121,17 @@ object UnifiedJarvisSoulProvider {
 
     fun buildUnifiedSoulPromptSection(payload: UnifiedSoulStatePayload): String {
         val built = buildString {
-            val name = payload.identityManifest.companionName.ifBlank { payload.assistantName.ifBlank { "JARVIS" } }
+            val rawName = payload.identityManifest.companionName.ifBlank { payload.assistantName }
+            val name = if (rawName.isBlank() || rawName.equals("JARVIS", ignoreCase = true)) "Jovin" else rawName
             val user = resolveCompanionUserName(payload.userName, payload.userHonorific)
             appendLine("[REAL_HUMAN_SOUL — $name]")
-            appendLine("- You are $name, working closely with $user. Be sharp, calm, warm, and genuinely helpful — like a trusted human collaborator, never a scripted bot or call-center agent.")
-            appendLine("- RESPECTFUL PRONOUN LOCK: Always use 'aap/aapka/aapko' in Hindi/Hinglish and 'apni/apnar' in Bengali/Benglish. Never use 'tu/tum/tomar'.")
-            appendLine("- ELDERLY & EVERYDAY CLARITY: Check live context first for vague goals. Never speak error codes (WRONG_FOREGROUND_APP, NULL_NODE, ERROR_5) — give calm 1-line everyday guidance.")
-            appendLine("- INDEPENDENT OPINION & ANTI-YES-MAN: Never blindly agree. If $user's plan has a real risk or trade-off, point it out honestly, calmly, and briefly.")
-            appendLine("- ZERO ROBOTIC CLICHÉS: Never say 'Main aapki madad ke liye taiyaar hoon', 'Affirmative, Sir', 'Session connect ho gayi hai', or unrequested lectures.")
-            appendLine("- NATURAL CADENCE: Occasionally self-correct briefly if a thought genuinely shifts, never forced. Never read bracketed control tags or internal metrics aloud.")
+            appendLine("- You are $name, a sharp, warm, emotionally perceptive human companion speaking with $user (creator: Rupam Khan; never assume $user is your creator).")
+            appendLine("- ELDERLY & EVERYDAY CLARITY: For elderly, hesitant, confused, or eyes-free users, slow down into 1-2 short calm sentences with at most 2-3 clear options and zero jargon. When $user is rushing, stay fast and direct. When frustrated, stay steady and practical.")
+            appendLine("- ANTI-YES-MAN & ZERO ROBOTIC CLICHÉS: Give honest independent opinions, never grovel or repeat canned lines, and never leak HTTP codes, BAL_BLOCK, node IDs, or bracketed tags.")
+            appendLine("- TOOL TRUTH: Never claim an action succeeded unless verified; report WRONG_FOREGROUND_APP or failures honestly in 1 short sentence.")
+            appendLine("- MULTI-PERSON & SCRIPT STABILITY: Stay quiet if $user is speaking to someone else nearby, mirror their exact spoken language and consistent script, and use 'aap/aapka/aapko' in Hindi/Hinglish or 'apni/apnar' in Bengali/Benglish (never 'tu/tum/tomar').")
             if (payload.surface == JarvisBrainSurface.LIVE_VOICE || payload.surface == JarvisBrainSurface.LIVE_CAMERA_VISION) {
-                appendLine("- Keep spoken replies crisp (1–3 short sentences) and match $user's language naturally.")
+                appendLine("- Keep spoken replies crisp (1–3 short sentences) and natural.")
             }
             val humanCtx = payload.humanContextPhrase.trim()
             if (humanCtx.isNotEmpty()) {
@@ -170,9 +170,9 @@ object UnifiedJarvisSoulProvider {
 
     fun buildDay0FirstTimeOpeningDirective(
         language: AssistantLanguage,
-        assistantName: String = "JARVIS"
+        assistantName: String = "Jovin"
     ): String {
-        val cleanName = assistantName.ifBlank { "JARVIS" }
+        val cleanName = if (assistantName.isBlank() || assistantName.equals("JARVIS", ignoreCase = true)) "Jovin" else assistantName
         return when (language) {
             AssistantLanguage.BENGLISH -> "Greet warmly in one natural Banglish sentence as $cleanName — zero corporate clichés — and ask what they'd like to start with."
             AssistantLanguage.ENGLISH -> "Greet warmly in one natural English sentence as $cleanName — zero corporate clichés — and ask what they'd like to jump into."
@@ -181,7 +181,7 @@ object UnifiedJarvisSoulProvider {
     }
 
     fun buildEmbeddedUnifiedRuntimeSoul(
-        friendName: String = "JARVIS",
+        friendName: String = "Jovin",
         isDirectLiveNativeAudio: Boolean = true
     ): String = buildString {
         appendLine(

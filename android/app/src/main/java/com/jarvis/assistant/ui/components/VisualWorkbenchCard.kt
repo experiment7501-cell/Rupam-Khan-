@@ -81,7 +81,7 @@ object VisualWorkbenchSanitizer {
         val body = match.groupValues.getOrNull(1)?.trim().orEmpty()
         if (body.isEmpty()) return null
         return VisualWorkbenchPayload(
-            title = "JARVIS Visual Workbench",
+            title = "Jovin Visual Workbench",
             htmlOrSvgContent = body,
             fallbackSummary = "Offline visual preview ready."
         )

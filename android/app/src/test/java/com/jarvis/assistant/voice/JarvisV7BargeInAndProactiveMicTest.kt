@@ -229,9 +229,9 @@ class JarvisV7BargeInAndProactiveMicTest {
         assertTrue(LiveCaptionSanitizer.appendCleanAssistantChunk(sb, "now."))
         assertEquals("Sure, checking now.", sb.toString())
 
-        // Wave 5A conservative mobile-safe Server VAD tuning (300ms prefix / 850ms silence)
+        // Wave 5C-2 elderly/Hinglish-safe patient Server VAD tuning (300ms prefix / 1100ms silence)
         assertEquals(300, GeminiLiveClient.DEFAULT_PREFIX_PADDING_MS)
-        assertEquals(850, GeminiLiveClient.DEFAULT_SILENCE_DURATION_MS)
+        assertEquals(1100, GeminiLiveClient.DEFAULT_SILENCE_DURATION_MS)
     }
 
     @Test

@@ -405,7 +405,7 @@ fun SecuritySentinelSheet(
                                 runCatching {
                                     context.startActivity(SmartGuardDeviceAdminReceiver.buildAddDeviceAdminIntent(context))
                                 }.onFailure {
-                                    onShowToast("Open Android Settings -> Device Admin apps to enable JARVIS Smart Guards.")
+                                    onShowToast("Open Android Settings -> Device Admin apps to enable Jovin Smart Guards.")
                                 }
                             }
                         ) {

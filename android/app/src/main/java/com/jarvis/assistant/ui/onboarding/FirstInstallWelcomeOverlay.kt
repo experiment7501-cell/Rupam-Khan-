@@ -66,7 +66,7 @@ import com.jarvis.assistant.ui.theme.JarvisTheme
 
 object FirstInstallWelcomeCopy {
     const val GITHUB_BUG_REPORT_URL = "https://github.com/experiment7501-cell/Jarvis-chat-bot-/issues"
-    const val HEADER_TITLE = "Welcome to JARVIS"
+    const val HEADER_TITLE = "Welcome to Jovin"
     const val HEADER_SUBTITLE = "Your AI companion for Phone & PC"
     const val HEADER_BADGE = "First-Time Guide · By Rupam Khan"
 }
@@ -211,11 +211,11 @@ fun FirstInstallWelcomeOverlay(
                             .testTag("first_install_welcome_scroll"),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        WelcomeSectionCard(title = "What JARVIS Can Do") {
+                        WelcomeSectionCard(title = "What Jovin Can Do") {
                             WelcomeBulletRow(
                                 icon = Icons.Outlined.GraphicEq,
                                 title = "Talk & Chat Naturally",
-                                body = "Speak or type in Hindi, Hinglish, Bengali, or English. JARVIS can even hear you while you watch YouTube or Reels."
+                                body = "Speak or type in Hindi, Hinglish, Bengali, or English. Jovin can even hear you while you watch YouTube or Reels."
                             )
                             WelcomeBulletRow(
                                 icon = Icons.Outlined.TouchApp,
@@ -248,7 +248,7 @@ fun FirstInstallWelcomeOverlay(
                             WelcomeBulletRow(
                                 icon = Icons.Outlined.NotificationsActive,
                                 title = "2. Turn On Permissions",
-                                body = "Allow Mic & Notifications for voice, Accessibility for screen control, Notification Access for auto-reply, and set Battery to Unrestricted so JARVIS stays active in the background."
+                                body = "Allow Mic & Notifications for voice, Accessibility for screen control, Notification Access for auto-reply, and set Battery to Unrestricted so Jovin stays active in the background."
                             )
                             WelcomeBulletRow(
                                 icon = Icons.Outlined.Computer,
@@ -271,7 +271,7 @@ fun FirstInstallWelcomeOverlay(
                             WelcomeBulletRow(
                                 icon = Icons.Outlined.Shield,
                                 title = "Screen Privacy",
-                                body = "JARVIS tries to hide OTP, UPI, and bank screens, but it is safest to pause Screen Sharing yourself before opening private chats or passwords."
+                                body = "Jovin tries to hide OTP, UPI, and bank screens, but it is safest to pause Screen Sharing yourself before opening private chats or passwords."
                             )
                             WelcomeBulletRow(
                                 icon = Icons.Outlined.NotificationsActive,

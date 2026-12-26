@@ -161,11 +161,23 @@ class AssistantAudioFocusController private constructor(context: Context) {
     private fun requestDuckFocusLocked() {
         val am = audioManager ?: return
         try {
-            val useMediaSpeechAttrs = mediaCoexistListening || JarvisLiveForegroundService.liveVoiceSessionActive
-            val desiredUsage = if (useMediaSpeechAttrs) {
-                AudioAttributes.USAGE_MEDIA
-            } else {
-                AudioAttributes.USAGE_ASSISTANT
+            val isLiveActive = JarvisLiveForegroundService.liveVoiceSessionActive
+            val isCommMode = isLiveActive && NativeAudioEngine.isHardwareCallAecModeEnabled(appContext)
+            val useMediaSpeechAttrs = mediaCoexistListening && !isCommMode
+            val desiredUsage = when {
+                isCommMode -> AudioAttributes.USAGE_VOICE_COMMUNICATION
+                useMediaSpeechAttrs -> AudioAttributes.USAGE_MEDIA
+                else -> AudioAttributes.USAGE_ASSISTANT
+            }
+            val fgOrFgsReady = isFocusRequestEligibleOnAndroid15Plus(
+                fgsRunning = JarvisLiveForegroundService.running || isLiveActive,
+                appInForeground = com.jarvis.assistant.hyperawareness.BackgroundSurvivalLocks.isAppCurrentlyInForeground()
+            )
+            if (!fgOrFgsReady) {
+                JarvisPipelineDiagnostics.recordError(
+                    "AssistantAudioFocus",
+                    "Deferred AudioFocus request: neither foreground Activity nor Live FGS active"
+                )
             }
             val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val attrs = AudioAttributes.Builder()
@@ -241,6 +253,12 @@ class AssistantAudioFocusController private constructor(context: Context) {
     companion object {
         @Volatile
         private var instance: AssistantAudioFocusController? = null
+
+        @JvmStatic
+        fun isFocusRequestEligibleOnAndroid15Plus(
+            fgsRunning: Boolean,
+            appInForeground: Boolean
+        ): Boolean = fgsRunning || appInForeground
 
         @JvmStatic
         fun getInstance(context: Context): AssistantAudioFocusController {

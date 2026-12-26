@@ -84,7 +84,7 @@ enum class JarvisThemeMode(val wireValue: String, val label: String) {
 }
 
 enum class VoiceEnginePreference(val wireValue: String, val label: String, val subtitle: String) {
-    GEMINI_AI("gemini", "JARVIS Original", "Authentic JARVIS studio voice · Default");
+    GEMINI_AI("gemini", "Jovin Original", "Authentic Jovin studio voice · Default");
 
     companion object {
         fun fromWire(@Suppress("UNUSED_PARAMETER") raw: String?): VoiceEnginePreference {
@@ -137,7 +137,7 @@ enum class MainTab(val route: String, val label: String) {
 data class JarvisSettings(
     val language: AssistantLanguage = AssistantLanguage.HINGLISH,
     val languageMode: LanguageMode = LanguageMode.AUTO,
-    val themeMode: JarvisThemeMode = JarvisThemeMode.LIGHT,
+    val themeMode: JarvisThemeMode = JarvisThemeMode.SYSTEM,
     val geminiApiKey: String = "",
     val voiceEngine: VoiceEnginePreference = VoiceEnginePreference.GEMINI_AI,
     val keepAwake: Boolean = true,

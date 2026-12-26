@@ -25,6 +25,18 @@ enum class HapticStyle {
 }
 
 /**
+ * Ultra-light eyes-free tactile state cues for blind, elderly, and hands-free users:
+ * - LISTENING_READY: soft single pulse
+ * - ACTION_CONFIRMED: gentle double pulse
+ * - ERROR_OR_SAFETY_PAUSE: distinct low double buzz
+ */
+enum class EyesFreeCue {
+    LISTENING_READY,
+    ACTION_CONFIRMED,
+    ERROR_OR_SAFETY_PAUSE
+}
+
+/**
  * 3-Tier Hardware-Adaptive Tactile Feedback Engine driven strictly by the Settings slider (10%..100%):
  * - Tier 1 (API 30+): Actuator Composition Primitives (`PRIMITIVE_LOW_TICK` / `TICK` / `CLICK`)
  *   using continuous `[0.12f .. 1.0f]` primitive intensity scale (never fixed unscaled OS presets).
@@ -114,6 +126,29 @@ object JarvisHaptics {
             else -> Unit
         }
         trigger(context, style, intensityPercent)
+    }
+
+    /** Pure JVM-testable mapping from eyes-free cue state to tactile feedback style. */
+    fun styleForEyesFreeCue(cue: EyesFreeCue): HapticStyle = when (cue) {
+        EyesFreeCue.LISTENING_READY -> HapticStyle.LIGHT
+        EyesFreeCue.ACTION_CONFIRMED -> HapticStyle.SUCCESS
+        EyesFreeCue.ERROR_OR_SAFETY_PAUSE -> HapticStyle.ERROR
+    }
+
+    /**
+     * Dispatches subtle eyes-free state cues respecting device silent mode (`RINGER_MODE_SILENT`).
+     * Works in both normal and vibrate ringer modes.
+     */
+    fun playEyesFreeCue(context: Context, cue: EyesFreeCue): Boolean {
+        if (!enabled) return false
+        val am = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+        val ringerMode = runCatching { am?.ringerMode ?: android.media.AudioManager.RINGER_MODE_NORMAL }
+            .getOrDefault(android.media.AudioManager.RINGER_MODE_NORMAL)
+        if (ringerMode == android.media.AudioManager.RINGER_MODE_SILENT) {
+            return false
+        }
+        perform(context, styleForEyesFreeCue(cue))
+        return true
     }
 
     fun preview(context: Context, customIntensity: Int) {

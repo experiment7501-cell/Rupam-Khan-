@@ -380,11 +380,11 @@ internal fun ReminderComposerCard(
 
         // Notes (optional)
         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            ClaySectionLabel(text = "Notes (Optional · Spoken by JARVIS)")
+            ClaySectionLabel(text = "Notes (Optional · Spoken by Jovin)")
             ClayTextField(
                 value = notes,
                 onValueChange = { notes = it },
-                placeholder = "Short details JARVIS will mention aloud...",
+                placeholder = "Short details Jovin will mention aloud...",
                 inputTestTag = "reminder_notes_input",
                 singleLine = false,
                 maxLines = 3,
@@ -878,7 +878,7 @@ internal fun ReminderComposerCard(
                         )
                         Text(
                             text = if (dndPolicyGranted) {
-                                "Uses alarm audio channel so JARVIS is clearly heard."
+                                "Uses alarm audio channel so Jovin is clearly heard."
                             } else {
                                 "Temporarily lifts reminder stream. Grant DND access if needed."
                             },
@@ -908,7 +908,7 @@ internal fun ReminderComposerCard(
         // ── Spoken Mode (JARVIS Original Voice) ──
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             ClaySectionLabel(
-                text = "JARVIS Spoken Mode",
+                text = "Jovin Spoken Mode",
                 trailing = {
                     Icon(
                         imageVector = Icons.Filled.RecordVoiceOver,
@@ -960,7 +960,7 @@ internal fun ReminderComposerCard(
             )
             if (leadAlertMinutes > 0) {
                 Text(
-                    text = "Shows a quiet visual notification ${leadAlertMinutes}m early. JARVIS speaks at the main scheduled time.",
+                    text = "Shows a quiet visual notification ${leadAlertMinutes}m early. Jovin speaks at the main scheduled time.",
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
                     color = palette.inkMuted,
                     modifier = Modifier.padding(horizontal = 4.dp)

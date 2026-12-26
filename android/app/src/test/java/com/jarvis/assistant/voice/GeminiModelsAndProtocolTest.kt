@@ -37,15 +37,15 @@ class GeminiModelsAndProtocolTest {
             AssistantPersonality.TTS_MODEL_CANDIDATES +
             AssistantPersonality.TRANSCRIBE_MODEL_CANDIDATES
 
-        assertEquals("gemini-4-hydrogen", AssistantPersonality.ModelConfig.PRIMARY_MODEL)
+        assertEquals("gemini-helium", AssistantPersonality.ModelConfig.PRIMARY_MODEL)
         assertEquals("gemini-4-hydrogen", AssistantPersonality.ModelConfig.HYDROGEN_PRIMARY_MODEL)
         assertEquals("gemini-3.5-flash-lite", AssistantPersonality.ModelConfig.FAST_FALLBACK_MODEL)
         assertEquals("gemini-3.1-flash-lite", AssistantPersonality.ModelConfig.LITE_COMPAT_FALLBACK_MODEL)
         assertEquals("models/gemini-2.5-flash-native-audio-preview-12-2025", AssistantPersonality.LIVE_MODEL_ID)
         assertTrue(AssistantPersonality.LIVE_MODEL_CANDIDATES.any { it.contains("native-audio") })
-        assertEquals("gemini-4-hydrogen", AssistantPersonality.PRIMARY_CHAT_MODEL)
+        assertEquals("gemini-helium", AssistantPersonality.PRIMARY_CHAT_MODEL)
         assertEquals("gemini-3.5-flash-lite", AssistantPersonality.FALLBACK_CHAT_MODEL)
-        assertTrue(AssistantPersonality.CHAT_MODEL_CANDIDATES.contains("gemini-4-hydrogen"))
+        assertTrue(AssistantPersonality.CHAT_MODEL_CANDIDATES.contains("gemini-helium"))
         assertTrue(AssistantPersonality.CHAT_MODEL_CANDIDATES.contains("gemini-3.5-flash-lite"))
         assertFalse(AssistantPersonality.CHAT_MODEL_CANDIDATES.contains("gemini-2.5-flash"))
         assertFalse(AssistantPersonality.WEB_SEARCH_MODEL_CANDIDATES.contains("gemini-2.5-flash"))

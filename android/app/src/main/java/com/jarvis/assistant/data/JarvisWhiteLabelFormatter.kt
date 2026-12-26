@@ -47,16 +47,21 @@ object JarvisWhiteLabelFormatter {
                 normalized == "jarvis" ||
                 normalized == "jarvis_ai" ||
                 normalized == "jarvis ai" ||
-                normalized.contains("gemini") -> "JARVIS AI"
+                normalized == "jovin" ||
+                normalized == "jovin_ai" ||
+                normalized == "jovin ai" ||
+                normalized.contains("gemini") -> "Jovin AI"
 
             normalized == "cloud" ||
                 normalized == "cloud_ai" ||
                 normalized == "cloud ai" ||
-                normalized == "jarvis_cloud" -> "JARVIS Cloud"
+                normalized == "jarvis_cloud" ||
+                normalized == "jovin_cloud" -> "Jovin Cloud"
 
             normalized == "local_fallback" ||
                 normalized == "local" ||
-                normalized == "jarvis_local" -> "JARVIS Local"
+                normalized == "jarvis_local" ||
+                normalized == "jovin_local" -> "Jovin Local"
 
             normalized == "deterministic_boundary" -> "Boundary Guard"
             normalized == "deterministic_emergency_ack" -> "Emergency Ack"
@@ -67,7 +72,7 @@ object JarvisWhiteLabelFormatter {
     /**
      * Converts raw or legacy Auto-Reply fallback strings (e.g.,
      * `"Direct Gemini: gemini-2.5-flash: HTTP 404 ... | Cloud HTTP 404"`) into clean,
-     * end-user-safe JARVIS status copy while raw diagnostics remain in Dev Vault logs.
+     * end-user-safe Jovin status copy while raw diagnostics remain in Dev Vault logs.
      */
     fun sanitizeAutoReplyFallbackReason(rawReason: String?): String {
         val trimmed = rawReason?.trim().orEmpty()
@@ -79,7 +84,7 @@ object JarvisWhiteLabelFormatter {
                 lower.contains("unable to resolve") ||
                 lower.contains("failed to connect") ||
                 lower.contains("network") ->
-                "JARVIS local reply (offline)"
+                "Jovin local reply (offline)"
 
             lower.contains("no gemini api key") ||
                 lower.contains("api key") ||
@@ -87,19 +92,19 @@ object JarvisWhiteLabelFormatter {
                 lower.contains("http 403") ||
                 lower.contains("unauthorized") ||
                 lower.contains("rejected") ->
-                "JARVIS local reply (check API key in Settings)"
+                "Jovin local reply (check API key in Settings)"
 
             lower.contains("http 429") ||
                 lower.contains("rate limit") ||
                 lower.contains("quota") ||
                 lower.contains("resource_exhausted") ->
-                "JARVIS Engine busy — local reply used"
+                "Jovin Engine busy — local reply used"
 
             lower.contains("timeout") || lower.contains("timed out") ->
-                "JARVIS Engine timed out — local reply used"
+                "Jovin Engine timed out — local reply used"
 
             lower.contains("zero-leak") ->
-                "JARVIS privacy guard — local reply used"
+                "Jovin privacy guard — local reply used"
 
             lower.contains("direct gemini") ||
                 lower.contains("cloud http") ||
@@ -110,7 +115,7 @@ object JarvisWhiteLabelFormatter {
                 lower.contains("http 5") ||
                 lower.contains("llm provider unavailable") ||
                 lower.contains("cloud proxy") ->
-                "JARVIS Engine temporarily unreachable — local reply used"
+                "Jovin Engine temporarily unreachable — local reply used"
 
             else -> sanitizeUserFacingText(trimmed)
         }
@@ -118,7 +123,7 @@ object JarvisWhiteLabelFormatter {
 
     /**
      * Sanitizes Auto-Reply history `auditReason` / `triageReason` / `skipReason` lines
-     * (including legacy rows persisted before V6 white-label branding).
+     * (including legacy rows persisted before white-label branding).
      */
     fun sanitizeAutoReplyAuditReason(rawReason: String?): String {
         val trimmed = rawReason?.trim().orEmpty()
@@ -126,7 +131,7 @@ object JarvisWhiteLabelFormatter {
         val lower = trimmed.lowercase(Locale.ROOT)
         if (lower.startsWith("held as draft due to money_upi")) {
             return if (lower.contains("fallback:") || lower.contains("local")) {
-                "Held as draft due to MONEY_UPI (JARVIS local reply)"
+                "Held as draft due to MONEY_UPI (Jovin local reply)"
             } else {
                 "Held as draft due to MONEY_UPI"
             }
@@ -144,7 +149,7 @@ object JarvisWhiteLabelFormatter {
             return sanitizeAutoReplyFallbackReason(trimmed)
         }
         if (lower.contains("decided no reply needed")) {
-            return "JARVIS AI decided no reply needed"
+            return "Jovin AI decided no reply needed"
         }
         return sanitizeUserFacingText(trimmed)
     }
@@ -168,23 +173,23 @@ object JarvisWhiteLabelFormatter {
                 lower.contains("per day") ||
                 lower.contains("requestsperday") ||
                 lower.contains("rpd") ->
-                "Daily free-tier API quota reached for this key. Switch to another API key in Settings or try again after reset."
+                "Daily limit reached right now. Please try again later or update your key in Settings."
 
             httpStatus == 429 ||
                 lower.contains("rate limit") ||
                 lower.contains("quota") ||
                 lower.contains("resource_exhausted") ->
-                "JARVIS Engine is temporarily busy. Tap Retry in a few seconds."
+                "Jovin Engine is briefly busy. Tap Retry in a few seconds."
 
             httpStatus == 404 ||
                 lower.contains("model unavailable") ||
                 lower.contains("not found") ||
                 lower.contains("not supported") ||
                 lower.contains("deprecated") ->
-                "JARVIS Engine is refreshing its connection. Tap Retry in a moment."
+                "Jovin is refreshing its connection. Tap Retry in a moment."
 
             lower.contains("timeout") || lower.contains("timed out") ->
-                "Request timed out before JARVIS finished replying. Tap Retry to try again."
+                "Request timed out before Jovin finished replying. Tap Retry to try again."
 
             lower.contains("unable to resolve host") ||
                 lower.contains("failed to connect") ||
@@ -194,18 +199,18 @@ object JarvisWhiteLabelFormatter {
                 "Network connection interrupted. Check your connection and tap Retry."
 
             lower.contains("empty response") ->
-                "JARVIS received an empty response. Tap Retry to try again."
+                "Jovin received an empty response. Tap Retry to try again."
 
             trimmed.isNotEmpty() -> {
                 val cleaned = sanitizeUserFacingText(trimmed)
                 if (cleaned.isNotBlank() && !RAW_HTTP_STATUS_REGEX.containsMatchIn(cleaned)) {
                     cleaned
                 } else {
-                    "Couldn't reach JARVIS Engine right now. Tap Retry to try again."
+                    "Couldn't reach Jovin right now. Tap Retry to try again."
                 }
             }
 
-            else -> "Couldn't reach JARVIS Engine right now. Tap Retry to try again."
+            else -> "Couldn't reach Jovin right now. Tap Retry to try again."
         }
     }
 
@@ -217,19 +222,19 @@ object JarvisWhiteLabelFormatter {
         val input = raw?.trim().orEmpty()
         if (input.isEmpty()) return ""
         var out = input
-        out = MODEL_RESOURCE_REGEX.replace(out, "JARVIS Engine")
-        out = MODEL_SLUG_REGEX.replace(out, "JARVIS Engine")
+        out = MODEL_RESOURCE_REGEX.replace(out, "Jovin Engine")
+        out = MODEL_SLUG_REGEX.replace(out, "Jovin Engine")
         out = PIPE_CLOUD_HTTP_REGEX.replace(out, "")
-        out = DIRECT_GEMINI_REGEX.replace(out, "JARVIS Engine")
-        out = GEMINI_LIVE_REGEX.replace(out, "JARVIS Live")
-        out = GEMINI_AI_REGEX.replace(out, "JARVIS AI")
-        out = GEMINI_NATIVE_VOICE_REGEX.replace(out, "JARVIS Voice")
-        out = GEMINI_VOICE_REGEX.replace(out, "JARVIS Voice")
-        out = GEMINI_WEB_SEARCH_REGEX.replace(out, "JARVIS Web Search")
+        out = DIRECT_GEMINI_REGEX.replace(out, "Jovin Engine")
+        out = GEMINI_LIVE_REGEX.replace(out, "Jovin Live")
+        out = GEMINI_AI_REGEX.replace(out, "Jovin AI")
+        out = GEMINI_NATIVE_VOICE_REGEX.replace(out, "Jovin Voice")
+        out = GEMINI_VOICE_REGEX.replace(out, "Jovin Voice")
+        out = GEMINI_WEB_SEARCH_REGEX.replace(out, "Jovin Web Search")
         out = GEMINI_API_KEY_REGEX.replace(out, "API key")
-        out = GEMINI_STREAM_ERROR_REGEX.replace(out, "JARVIS Engine error")
-        out = BARE_GEMINI_REGEX.replace(out, "JARVIS")
-        out = CLOUD_HTTP_REGEX.replace(out, "JARVIS Engine unreachable")
+        out = GEMINI_STREAM_ERROR_REGEX.replace(out, "Jovin Engine error")
+        out = BARE_GEMINI_REGEX.replace(out, "Jovin")
+        out = CLOUD_HTTP_REGEX.replace(out, "Jovin Engine unreachable")
         return out.replace(Regex("""\s{2,}"""), " ").trim()
     }
 }

@@ -88,7 +88,7 @@ class LiveVoiceMuteParityComposeTest {
             stateHolder.value = stateHolder.value.copy(connectionState = LiveConnectionState.SPEAKING)
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("JARVIS is speaking...").assertIsDisplayed()
+        composeRule.onNodeWithText("Jovin is speaking...").assertIsDisplayed()
 
         composeRule.runOnIdle {
             stateHolder.value = stateHolder.value.copy(connectionState = LiveConnectionState.LISTENING)

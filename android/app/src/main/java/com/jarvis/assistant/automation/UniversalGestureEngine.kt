@@ -50,6 +50,10 @@ interface GestureDispatchBackend {
     fun clearAndSetText(targetText: String, newText: String): Boolean
     fun captureSnapshot(): GroundedScreenSnapshot
     fun launchIntent(intent: Intent): Boolean
+    fun semanticClickElement(target: GroundedUiElement, screenWidth: Int, screenHeight: Int): Boolean = false
+    fun wasLastGestureCancelledByHuman(): Boolean = false
+    fun isElementOccludedByVisibleIme(target: GroundedUiElement, screenHeight: Int): Boolean = target.imeObscured
+    fun submitImeEnter(): Boolean = false
 }
 
 class RealAccessibilityGestureBackend(
@@ -58,6 +62,11 @@ class RealAccessibilityGestureBackend(
 ) : GestureDispatchBackend {
 
     private val gestureMutex = kotlinx.coroutines.sync.Mutex()
+
+    @Volatile
+    private var lastGestureCancelledByHuman: Boolean = false
+
+    override fun wasLastGestureCancelledByHuman(): Boolean = lastGestureCancelledByHuman
 
     private fun resolveLiveInsetSafeBounds(svc: AccessibilityService): InsetSafeBounds? {
         val wm = svc.getSystemService(Context.WINDOW_SERVICE) as? android.view.WindowManager ?: return null
@@ -147,6 +156,7 @@ class RealAccessibilityGestureBackend(
 
     private suspend fun awaitGesture(svc: AccessibilityService, gesture: GestureDescription): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
+        lastGestureCancelledByHuman = false
         gestureMutex.lock()
         return try {
             val outcome = withTimeoutOrNull(GESTURE_CALLBACK_TIMEOUT_MS) {
@@ -156,10 +166,13 @@ class RealAccessibilityGestureBackend(
                             gesture,
                             object : AccessibilityService.GestureResultCallback() {
                                 override fun onCompleted(gestureDescription: GestureDescription?) {
+                                    lastGestureCancelledByHuman = false
                                     if (cont.isActive) cont.resume(true)
                                 }
 
                                 override fun onCancelled(gestureDescription: GestureDescription?) {
+                                    // User physically touched the screen -> honor human takeover
+                                    lastGestureCancelledByHuman = true
                                     if (cont.isActive) cont.resume(false)
                                 }
                             },
@@ -188,6 +201,85 @@ class RealAccessibilityGestureBackend(
         }
     }
 
+    override fun isElementOccludedByVisibleIme(target: GroundedUiElement, screenHeight: Int): Boolean {
+        val svc = serviceProvider() ?: return target.imeObscured
+        val wins = runCatching { svc.windows }.getOrNull().orEmpty()
+        val imeRect = wins.firstOrNull {
+            it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD
+        }?.let { w ->
+            val r = android.graphics.Rect()
+            runCatching { w.getBoundsInScreen(r) }
+            ScreenRect(r.left, r.top, r.right, r.bottom)
+        } ?: return false
+        if (!AndroidOodaRuntime.isGenuineImeWindowVisible(imeRect, screenHeight)) return false
+        return ScreenRect(target.left, target.top, target.right, target.bottom).intersects(imeRect)
+    }
+
+    override fun semanticClickElement(
+        target: GroundedUiElement,
+        screenWidth: Int,
+        screenHeight: Int
+    ): Boolean {
+        val svc = serviceProvider() ?: return false
+        val root = runCatching { svc.rootInActiveWindow }.getOrNull() ?: return false
+        val match = findNodeMatchingBoundsOrLabel(root, target) ?: return false
+        // Guard against stale pre-animation nodes
+        val refreshed = runCatching { match.refresh() }.getOrDefault(false)
+        if (!refreshed || !runCatching { match.isVisibleToUser }.getOrDefault(false)) return false
+        val r = android.graphics.Rect()
+        runCatching { match.getBoundsInScreen(r) }
+        if (r.isEmpty) return false
+
+        // Climb up to 4 ancestors while rejecting giant backdrop containers (>85% of screen area)
+        var cur: AccessibilityNodeInfo? = match
+        var depth = 0
+        while (cur != null && depth <= AndroidOodaRuntime.MAX_ANCESTOR_CLIMB_DEPTH) {
+            val cb = android.graphics.Rect()
+            runCatching { cur.getBoundsInScreen(cb) }
+            val sr = ScreenRect(cb.left, cb.top, cb.right, cb.bottom)
+            val isBackdrop = AndroidOodaRuntime.isGiantBackdropContainer(sr, screenWidth, screenHeight)
+            val visible = runCatching { cur.isVisibleToUser }.getOrDefault(false)
+            val enabled = runCatching { cur.isEnabled }.getOrDefault(false)
+            val clickable = runCatching { cur.isClickable }.getOrDefault(false)
+            if (visible && enabled && clickable && !isBackdrop) {
+                if (runCatching { cur.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)) {
+                    return true
+                }
+            }
+            cur = runCatching { cur.parent }.getOrNull()
+            depth++
+        }
+        return false
+    }
+
+    private fun findNodeMatchingBoundsOrLabel(
+        node: AccessibilityNodeInfo?,
+        target: GroundedUiElement,
+        depth: Int = 0
+    ): AccessibilityNodeInfo? {
+        if (node == null || depth > AndroidOodaRuntime.MAX_DEPTH) return null
+        val r = android.graphics.Rect()
+        runCatching { node.getBoundsInScreen(r) }
+        val sameCenter = kotlin.math.abs(r.centerX() - target.centerX) <= 24 &&
+            kotlin.math.abs(r.centerY() - target.centerY) <= 24 &&
+            !r.isEmpty
+        if (sameCenter && runCatching { node.isVisibleToUser }.getOrDefault(false)) {
+            val lbl = node.text?.toString().orEmpty().ifBlank { node.contentDescription?.toString().orEmpty() }
+            if (target.label.isBlank() || lbl.equals(target.label, ignoreCase = true) ||
+                lbl.contains(target.label.take(12), ignoreCase = true)
+            ) {
+                return node
+            }
+        }
+        val count = runCatching { node.childCount }.getOrDefault(0)
+        for (i in 0 until count) {
+            val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+            val hit = findNodeMatchingBoundsOrLabel(child, target, depth + 1)
+            if (hit != null) return hit
+        }
+        return null
+    }
+
     override fun clearAndSetText(targetText: String, newText: String): Boolean {
         val svc = serviceProvider() ?: return false
         val root = try { svc.rootInActiveWindow } catch (_: Exception) { null } ?: return false
@@ -207,12 +299,8 @@ class RealAccessibilityGestureBackend(
             isSensitiveOrPassword = isPassword,
             attemptSetText = { txt ->
                 try {
-                    editable.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    // Silent typing first (ACTION_FOCUS + ACTION_SET_TEXT without forcing keyboard clutter)
                     editable.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-                    val clearArgs = Bundle().apply {
-                        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
-                    }
-                    editable.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, clearArgs)
                     val setArgs = Bundle().apply {
                         putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, txt)
                     }
@@ -226,7 +314,17 @@ class RealAccessibilityGestureBackend(
                 val ctx = context ?: svc
                 AndroidOodaRuntime.pasteSensitiveClipAndClear(ctx, txt) {
                     runCatching {
+                        editable.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                         editable.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                        // Replace-before-paste: select all existing non-hint text so we never produce "HomeShyamsundar"
+                        val existing = readEffective()
+                        if (existing.isNotEmpty()) {
+                            val selArgs = Bundle().apply {
+                                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
+                                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, existing.length)
+                            }
+                            editable.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selArgs)
+                        }
                         editable.performAction(AccessibilityNodeInfo.ACTION_PASTE)
                     }.getOrDefault(false)
                 }
@@ -235,11 +333,17 @@ class RealAccessibilityGestureBackend(
         return res.ok && res.verified
     }
 
+    override fun submitImeEnter(): Boolean = performImeEnter()
+
     fun performImeEnter(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
         val svc = serviceProvider() ?: return false
         val root = try { svc.rootInActiveWindow } catch (_: Exception) { null } ?: return false
         val focused = findEditableNode(root, "") ?: return false
+        val supportsImeEnter = runCatching {
+            focused.actionList.any { it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id }
+        }.getOrDefault(false)
+        if (!supportsImeEnter) return false
         return runCatching {
             focused.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
         }.getOrDefault(false)
@@ -283,7 +387,9 @@ class RealAccessibilityGestureBackend(
         val ctx = context ?: serviceProvider() ?: return false
         return try {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            val opts = DynamicDeviceDirectory.createBalSafeActivityOptions()
+            val opts = DynamicDeviceDirectory.createBalSafeActivityOptions(
+                isForegroundVisible = com.jarvis.assistant.hyperawareness.BackgroundSurvivalLocks.isAppCurrentlyInForeground()
+            )
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && opts != null) {
                 runCatching { ctx.startActivity(intent, opts.toBundle()) }
                     .onFailure { ctx.startActivity(intent) }
@@ -339,11 +445,48 @@ class UniversalGestureEngine(
         val h = before.heightPx.coerceAtLeast(640)
         val isYouTube = before.packageName.equals("com.google.android.youtube", ignoreCase = true)
 
+        val observedScrollables = before.elements
+            .filter { it.isScrollable }
+            .map { el ->
+                ObservedNode(
+                    nodeId = el.id,
+                    windowId = 1,
+                    packageName = before.packageName,
+                    className = el.className,
+                    semanticRole = "list",
+                    rawText = el.text,
+                    isShowingHintText = false,
+                    contentDesc = el.contentDescription,
+                    hintText = "",
+                    viewId = el.viewId,
+                    bounds = ScreenRect(el.left, el.top, el.right, el.bottom),
+                    clickable = el.isClickable,
+                    editable = el.isEditable,
+                    scrollable = true,
+                    checked = false,
+                    selected = false,
+                    enabled = true,
+                    focused = false,
+                    isPassword = el.isPassword,
+                    supportsScrollForward = el.supportsScrollForward,
+                    supportsScrollBackward = el.supportsScrollBackward
+                )
+            }
+        val bestScrollable = AndroidOodaRuntime.selectBestScrollableContainer(
+            nodes = observedScrollables,
+            direction = dir,
+            requireActionSupport = observedScrollables.any { it.supportsScrollForward || it.supportsScrollBackward }
+        )
+        val swipeCenterX = if (bestScrollable != null) {
+            bestScrollable.bounds.centerX.toFloat().coerceIn(w * 0.25f, w * 0.75f)
+        } else {
+            w * 0.5f
+        }
         val (sx, sy, ex, ey) = when (dir) {
             "up" -> {
                 val baseStart = if (isYouTube) h * 0.46f else h * 0.28f
                 val delta = (h * distanceRatio).coerceIn(h * 0.22f, h * 0.56f)
-                Quad(w * 0.5f, baseStart, w * 0.5f, baseStart + delta)
+                Quad(swipeCenterX, baseStart, swipeCenterX, baseStart + delta)
             }
             "left" -> Quad(w * 0.80f, h * 0.50f, w * 0.20f, h * 0.50f)
             "right" -> Quad(w * 0.20f, h * 0.50f, w * 0.80f, h * 0.50f)
@@ -351,7 +494,7 @@ class UniversalGestureEngine(
                 // "down" => finger drags bottom -> top
                 val baseStart = if (isYouTube) h * 0.84f else h * 0.74f
                 val minEnd = if (isYouTube) h * 0.42f else h * 0.24f
-                Quad(w * 0.5f, baseStart, w * 0.5f, maxOf(minEnd, baseStart - h * distanceRatio))
+                Quad(swipeCenterX, baseStart, swipeCenterX, maxOf(minEnd, baseStart - h * distanceRatio))
             }
         }
         val ok = backend.dispatchPath(
@@ -360,7 +503,12 @@ class UniversalGestureEngine(
             durationMs = 310L
         )
         if (!ok) {
-            return GestureExecutionResult(false, "gesture_scroll", "Scroll nahi ho paya.")
+            val humanCancelled = backend.wasLastGestureCancelledByHuman()
+            return GestureExecutionResult(
+                ok = false,
+                method = if (humanCancelled) "HUMAN_TOUCH_PAUSED" else "gesture_scroll",
+                message = if (humanCancelled) "Aapne screen touch ki, isliye ruk gaya." else "Scroll nahi ho paya."
+            )
         }
         JarvisPipelineDiagnostics.recordAndroidGestureScroll()
         if (settleDelayMs > 0L) delay(settleDelayMs)
@@ -532,8 +680,49 @@ class UniversalGestureEngine(
     }
 
     /**
-     * Tier-0 Direct Intent Accelerator for Maps navigation, Flipkart, Amazon, Meesho, Myntra.
-     * Bypasses slow multi-step typing when a clean deep link intent handles the query directly.
+     * Semantic-first zero-miss tap ladder:
+     * 1. If truly occluded by a visible IME window -> one-shot `GLOBAL_ACTION_BACK`, settle, re-ground!
+     * 2. Prefer semantic `ACTION_CLICK` (refreshed, enabled, <=4 ancestors, giant-backdrop rejected).
+     * 3. Fall back to inset-clamped `dispatchGesture` ONLY if semantic click returns false.
+     * 4. Honor human touch takeover (`onCancelled`).
+     */
+    suspend fun smartTapElement(target: GroundedUiElement, screen: GroundedScreenSnapshot): GestureExecutionResult {
+        if (screen.privacyBlocked || target.isPassword) {
+            return GestureExecutionResult(false, "privacy_block", "Privacy screen pe tap block hai.")
+        }
+        var activeSnap = screen
+        var activeTarget = target
+        if (backend.isElementOccludedByVisibleIme(target, screen.heightPx)) {
+            backend.performGlobal(AccessibilityService.GLOBAL_ACTION_BACK)
+            if (settleDelayMs > 0L) delay(settleDelayMs.coerceAtLeast(250L))
+            activeSnap = backend.captureSnapshot()
+            if (activeSnap.privacyBlocked) {
+                return GestureExecutionResult(false, "privacy_block", "Privacy screen pe tap block hai.")
+            }
+            activeTarget = activeSnap.findByQuery(target.label) ?: return GestureExecutionResult(
+                ok = false,
+                method = "ime_dismissed_target_gone",
+                message = "Keyboard hatane ke baad target element nahi mila."
+            )
+        }
+        if (backend.semanticClickElement(activeTarget, activeSnap.widthPx, activeSnap.heightPx)) {
+            JarvisPipelineDiagnostics.recordAndroidUniversalGesture()
+            if (settleDelayMs > 0L) delay(settleDelayMs)
+            return GestureExecutionResult(true, "semantic_action_click", "Tap kar diya.", changed = true, foundElement = activeTarget)
+        }
+        val xPct = (activeTarget.centerX.toFloat() / activeSnap.widthPx.coerceAtLeast(1)) * 100f
+        val yPct = (activeTarget.centerY.toFloat() / activeSnap.heightPx.coerceAtLeast(1)) * 100f
+        val res = tapNormalized(xPct, yPct)
+        return if (!res.ok && backend.wasLastGestureCancelledByHuman()) {
+            GestureExecutionResult(false, "HUMAN_TOUCH_PAUSED", "Aapne screen touch ki, isliye ruk gaya.")
+        } else {
+            res
+        }
+    }
+
+    /**
+     * Tier-0 / Tier-1 Direct OS Intent Accelerator (zero hardcoded packages for standard OS intents).
+     * Always applies `Intent.FLAG_ACTIVITY_NEW_TASK` so non-Activity contexts never crash.
      */
     fun tryTier0DirectIntent(goal: String): GestureExecutionResult? {
         val g = goal.trim()
@@ -541,29 +730,117 @@ class UniversalGestureEngine(
         val encoded: (String) -> String = { s ->
             try { URLEncoder.encode(s.trim(), "UTF-8") } catch (_: Exception) { s.trim() }
         }
+        // Maps / Navigation (dynamic geo: + google.navigation: without hardcoding package first)
         val mapNavMatch = Regex("(?:navigate|route|directions?|rasta|maps?\\s+me(?:in)?)\\s+(?:to\\s+)?(.+)", RegexOption.IGNORE_CASE).find(g)
         if (mapNavMatch != null && (low.contains("map") || low.contains("navigate") || low.contains("direction") || low.contains("route") || low.contains("rasta"))) {
             val dest = mapNavMatch.groupValues[1].trim()
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=${encoded(dest)}")).apply {
-                setPackage("com.google.android.apps.maps")
+            val navIntent = Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=${encoded(dest)}")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            val fallback = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=${encoded(dest)}"))
-            if (backend.launchIntent(intent) || backend.launchIntent(fallback)) {
+            val geoIntent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=${encoded(dest)}")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (backend.launchIntent(navIntent) || backend.launchIntent(geoIntent)) {
                 return GestureExecutionResult(true, "tier0_maps_nav", "Maps mein $dest ka route khol diya.", changed = true)
+            }
+        }
+        // Dial phone number via standard ACTION_DIAL (zero hardcoded dialer package)
+        val dialMatch = Regex("(?:dial|call)\\s+(\\+?[\\d\\s\\-]{7,15})", RegexOption.IGNORE_CASE).find(g)
+        if (dialMatch != null) {
+            val digits = dialMatch.groupValues[1].replace(Regex("[^\\d+]"), "")
+            if (digits.length >= 7) {
+                val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$digits")).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                if (backend.launchIntent(dialIntent)) {
+                    return GestureExecutionResult(true, "tier1_dial_intent", "Dialer mein $digits khol diya.", changed = true)
+                }
+            }
+        }
+        // Alarm / Timer via standard AlarmClock intents
+        val timerMinMatch = Regex("(?:set\\s+(?:a\\s+)?timer|timer\\s+(?:set\\s+karo|lagao))\\s*(?:for\\s+|of\\s+)?(\\d+)\\s*(?:min|mins|minutes?)", RegexOption.IGNORE_CASE).find(low)
+        if (timerMinMatch != null) {
+            val mins = timerMinMatch.groupValues[1].toIntOrNull()
+            if (mins != null && mins in 1..1440) {
+                val timerIntent = Intent(android.provider.AlarmClock.ACTION_SET_TIMER).apply {
+                    putExtra(android.provider.AlarmClock.EXTRA_LENGTH, mins * 60)
+                    putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, true)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                if (backend.launchIntent(timerIntent)) {
+                    return GestureExecutionResult(true, "tier1_timer_intent", "$mins minute ka timer set kar diya.", changed = true)
+                }
+            }
+        }
+        val alarmMatch = Regex("(?:set\\s+(?:an?\\s+)?alarm|alarm\\s+(?:lagao|set\\s+karo))\\s*(?:for\\s+|at\\s+)?(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?", RegexOption.IGNORE_CASE).find(low)
+        if (alarmMatch != null) {
+            var hour = alarmMatch.groupValues[1].toIntOrNull() ?: -1
+            val minute = alarmMatch.groupValues[2].toIntOrNull() ?: 0
+            val ampm = alarmMatch.groupValues[3].lowercase()
+            if (ampm == "pm" && hour in 1..11) hour += 12
+            if (ampm == "am" && hour == 12) hour = 0
+            if (hour in 0..23 && minute in 0..59) {
+                val alarmIntent = Intent(android.provider.AlarmClock.ACTION_SET_ALARM).apply {
+                    putExtra(android.provider.AlarmClock.EXTRA_HOUR, hour)
+                    putExtra(android.provider.AlarmClock.EXTRA_MINUTES, minute)
+                    putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, true)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                if (backend.launchIntent(alarmIntent)) {
+                    return GestureExecutionResult(true, "tier1_alarm_intent", "Alarm set kar diya.", changed = true)
+                }
+            }
+        }
+        // Calendar event creation via standard ACTION_INSERT
+        if (Regex("\\b(calendar|event|meeting\\s+add)\\b").containsMatchIn(low) &&
+            Regex("\\b(add|create|schedule|lagao|banao)\\b").containsMatchIn(low)
+        ) {
+            val calIntent = Intent(Intent.ACTION_INSERT).apply {
+                type = "vnd.android.cursor.dir/event"
+                putExtra(android.provider.CalendarContract.Events.TITLE, g.take(64))
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (backend.launchIntent(calIntent)) {
+                return GestureExecutionResult(true, "tier1_calendar_intent", "Calendar event screen khol di.", changed = true)
+            }
+        }
+        // SMS / Email via standard ACTION_SENDTO (zero hardcoded packages)
+        val mailMatch = Regex("(?:email|mail)\\s+(?:to\\s+)?([a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,})", RegexOption.IGNORE_CASE).find(g)
+        if (mailMatch != null) {
+            val mailIntent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:${mailMatch.groupValues[1]}")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (backend.launchIntent(mailIntent)) {
+                return GestureExecutionResult(true, "tier1_email_intent", "Email compose khol diya.", changed = true)
+            }
+        }
+        // Media play from search via standard MediaStore intent
+        val mediaMatch = Regex("(?:play\\s+music|gaana\\s+baja|play\\s+song)\\s+(.+)", RegexOption.IGNORE_CASE).find(g)
+        if (mediaMatch != null) {
+            val song = mediaMatch.groupValues[1].trim()
+            if (song.isNotEmpty()) {
+                val mediaIntent = Intent(android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+                    putExtra(android.app.SearchManager.QUERY, song)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                if (backend.launchIntent(mediaIntent)) {
+                    return GestureExecutionResult(true, "tier1_media_intent", "'$song' chala raha hoon.", changed = true)
+                }
             }
         }
         val shopQuery = extractShoppingQuery(low)
         if (shopQuery != null) {
-            val (pkg, url) = when {
-                low.contains("flipkart") -> "com.flipkart.android" to "https://www.flipkart.com/search?q=${encoded(shopQuery)}"
-                low.contains("amazon") -> "in.amazon.mShop.android.shopping" to "https://www.amazon.in/s?k=${encoded(shopQuery)}"
-                low.contains("meesho") -> "com.meesho.supply" to "https://www.meesho.com/search?q=${encoded(shopQuery)}"
-                low.contains("myntra") -> "com.myntra.android" to "https://www.myntra.com/${encoded(shopQuery)}"
+            val url = when {
+                low.contains("flipkart") -> "https://www.flipkart.com/search?q=${encoded(shopQuery)}"
+                low.contains("amazon") -> "https://www.amazon.in/s?k=${encoded(shopQuery)}"
+                low.contains("meesho") -> "https://www.meesho.com/search?q=${encoded(shopQuery)}"
+                low.contains("myntra") -> "https://www.myntra.com/${encoded(shopQuery)}"
                 else -> return null
             }
-            val appIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply { setPackage(pkg) }
-            val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-            if (backend.launchIntent(appIntent) || backend.launchIntent(webIntent)) {
+            val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (backend.launchIntent(webIntent)) {
                 return GestureExecutionResult(true, "tier0_shopping_intent", "$shopQuery search khol diya.", changed = true)
             }
         }

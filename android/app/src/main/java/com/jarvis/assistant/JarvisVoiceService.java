@@ -1038,10 +1038,10 @@ public class JarvisVoiceService extends Service {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel channel = new NotificationChannel(
                 CHANNEL_ID,
-                "JARVIS Live Voice Call Service",
+                "Jovin Live Voice Call Service",
                 NotificationManager.IMPORTANCE_LOW
             );
-            channel.setDescription("Maintains a persistent, open microphone stream for JARVIS Live Voice Call");
+            channel.setDescription("Maintains a persistent, open microphone stream for Jovin Live Voice Call");
             channel.setShowBadge(false);
             NotificationManager manager = getSystemService(NotificationManager.class);
             if (manager != null) {
@@ -1061,7 +1061,7 @@ public class JarvisVoiceService extends Service {
         PendingIntent pendingListenNow = PendingIntent.getService(this, 1, listenNowIntent, flags);
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("JARVIS — Live Voice Call Active")
+            .setContentTitle("Jovin — Live Voice Call Active")
             .setContentText(contentText)
             .setContentIntent(pendingOpen)
             .setOngoing(true)

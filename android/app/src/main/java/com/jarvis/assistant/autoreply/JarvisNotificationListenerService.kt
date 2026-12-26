@@ -4186,7 +4186,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                         "Auto-Reply Reply Drafts",
                         NotificationManager.IMPORTANCE_HIGH
                     ).apply {
-                        description = "Actionable approval alerts for queued JARVIS message drafts"
+                        description = "Actionable approval alerts for queued Jovin message drafts"
                     }
                     nm.createNotificationChannel(channel)
                 }

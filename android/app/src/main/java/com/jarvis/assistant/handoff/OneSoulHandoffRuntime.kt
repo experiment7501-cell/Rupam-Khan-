@@ -117,6 +117,14 @@ class OneSoulHandoffRuntime private constructor(private val appContext: Context)
     @Volatile
     private var localPendingConfirmationProvider: (() -> PendingTierCConfirmation?)? = null
 
+    /** Fired when PC double-Esc / top-left kill switch or CANCELLED job event arrives. */
+    @Volatile
+    var onRemoteKillOrCancelCallback: ((reason: String) -> Unit)? = null
+
+    /** Dynamic User Profile provider synced live to Wave 5C-1 PC daemon (default "Sir"). */
+    @Volatile
+    var userProfileProvider: (() -> Pair<String, String>)? = null
+
     private val seenTurnIds = ConcurrentHashMap.newKeySet<String>()
     private val ackedHandoffIds = ConcurrentHashMap.newKeySet<String>()
     private val seenPcJobEventKeys = ConcurrentHashMap.newKeySet<String>()
@@ -433,6 +441,10 @@ class OneSoulHandoffRuntime private constructor(private val appContext: Context)
         val langPayload = runCatching { LanguageSoulEngine.buildOneSoulSyncPayload() }.getOrDefault(emptyMap())
         val vaultsJson = runCatching { LivingVaultsSoulBridge.exportOneSoulSyncJson(appContext) }.getOrNull() ?: JSONObject()
 
+        val (rawUserName, rawUserHon) = userProfileProvider?.invoke() ?: ("" to "Sir")
+        val cleanUserName = rawUserName.trim()
+        val cleanUserHon = rawUserHon.trim().ifBlank { "Sir" }
+
         return JSONObject().apply {
             put("type", OneSoulWireTypes.ONE_SOUL_SYNC)
             put("origin_device", "android")
@@ -442,6 +454,8 @@ class OneSoulHandoffRuntime private constructor(private val appContext: Context)
             put("updated_at_ms", clockMs())
             put("active_language", langPayload["language_mode"] ?: "")
             put("active_register", langPayload["active_register"] ?: "")
+            put("user_name", cleanUserName)
+            put("user_honorific", cleanUserHon)
             put("living_vaults", vaultsJson)
         }
     }
@@ -651,6 +665,7 @@ class OneSoulHandoffRuntime private constructor(private val appContext: Context)
                         activeChainProgress = null
                     )
                 }
+                runCatching { onRemoteKillOrCancelCallback?.invoke("pc_kill_switch") }
                 true
             }
             com.jarvis.assistant.sky.SkyWave6Contract.TYPE_DAEMON_HELLO -> {
@@ -769,7 +784,10 @@ class OneSoulHandoffRuntime private constructor(private val appContext: Context)
             "PAUSED_DESKTOP_LOCKED" -> "PC lock hai, isliye kaam ruka hua hai. Unlock karte hi resume kar doonga."
             "COMPLETED" -> "PC ka kaam poora ho gaya: $summary."
             "FAILED" -> "PC par ye kaam poora nahi ho paya: $summary."
-            "CANCELLED" -> "PC ka kaam cancel kar diya."
+            "CANCELLED" -> {
+                runCatching { onRemoteKillOrCancelCallback?.invoke("pc_job_cancelled") }
+                "PC ka kaam cancel kar diya."
+            }
             else -> ""
         }
         if (spoken.isNotBlank()) {

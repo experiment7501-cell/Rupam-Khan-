@@ -48,7 +48,7 @@ object ReminderNotificationHelper {
             "Urgent Reminders",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "High-priority JARVIS reminders with spoken announcements"
+            description = "High-priority Jovin reminders with spoken announcements"
             enableVibration(true)
             vibrationPattern = longArrayOf(0L, 260L, 140L, 260L)
             setSound(
@@ -65,7 +65,7 @@ object ReminderNotificationHelper {
             "Reminders",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Scheduled JARVIS reminders"
+            description = "Scheduled Jovin reminders"
             enableVibration(true)
         }
 
@@ -81,10 +81,10 @@ object ReminderNotificationHelper {
 
         val playbackChannel = NotificationChannel(
             CHANNEL_PLAYBACK_FGS,
-            "JARVIS Spoken Reminder Playback",
+            "Jovin Spoken Reminder Playback",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "Active while JARVIS announces a reminder in the background"
+            description = "Active while Jovin announces a reminder in the background"
             setSound(null, null)
             enableVibration(false)
         }
@@ -134,7 +134,7 @@ object ReminderNotificationHelper {
             } else if (dueText.isNotBlank()) {
                 append("Scheduled for $dueText")
             } else {
-                append("JARVIS Reminder")
+                append("Jovin Reminder")
             }
             if (reminder.isRepeating) {
                 append(" · ")
@@ -172,7 +172,7 @@ object ReminderNotificationHelper {
         if (includeTapToHearAction) {
             builder.addAction(
                 android.R.drawable.ic_btn_speak_now,
-                "Tap to hear JARVIS",
+                "Tap to hear Jovin",
                 buildActionPendingIntent(appCtx, reminder.id, ReminderAlarmScheduler.ACTION_TAP_TO_HEAR)
             )
         }
@@ -261,7 +261,7 @@ object ReminderNotificationHelper {
         ensureChannels(appCtx)
         val cleanTitle = reminderTitle.trim().ifEmpty { "Scheduled reminder" }
         val playbackBuilder = NotificationCompat.Builder(appCtx, CHANNEL_PLAYBACK_FGS)
-            .setContentTitle("JARVIS is announcing your reminder")
+            .setContentTitle("Jovin is announcing your reminder")
             .setContentText(cleanTitle)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)

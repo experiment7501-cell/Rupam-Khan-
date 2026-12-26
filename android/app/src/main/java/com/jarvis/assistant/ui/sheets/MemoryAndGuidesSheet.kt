@@ -547,9 +547,9 @@ fun MemoryAndGuidesSheet(
                         )
                         Text(
                             text = if (selectedTierFilter == UnifiedMemoryFilter.EPISODIC) {
-                                "Auto-episodic notes appear here from direct chats with JARVIS (ambient human talk is never stored)."
+                                "Auto-episodic notes appear here from direct chats with Jovin (ambient human talk is never stored)."
                             } else if (effectiveEntries.isEmpty()) {
-                                "Tell JARVIS to remember preferences, facts, or routines — or add one above."
+                                "Tell Jovin to remember preferences, facts, or routines — or add one above."
                             } else {
                                 "Try a different search keyword or switch the filter pill."
                             },
@@ -750,7 +750,7 @@ fun MemoryAndGuidesSheet(
                             color = palette.ink
                         )
                         Text(
-                            text = "Teach JARVIS step-by-step UI paths inside your favorite apps so screen control works reliably.",
+                            text = "Teach Jovin step-by-step UI paths inside your favorite apps so screen control works reliably.",
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.inkMuted,
                             textAlign = TextAlign.Center
@@ -812,8 +812,8 @@ private fun memoryPlaceholderFor(category: MemoryCategory): String = when (categ
     MemoryCategory.PREFERENCES -> "Set a response style — language, tone, or formatting"
     MemoryCategory.HABITS_ROUTINES -> "Note a recurring routine, schedule, or daily workflow"
     MemoryCategory.FACTS -> "Record a key fact, project detail, or important reference"
-    MemoryCategory.SAVED -> "Store a saved note, link, or quick reference for JARVIS"
-    MemoryCategory.CORRECTIONS -> "Add a permanent correction JARVIS should always follow"
+    MemoryCategory.SAVED -> "Store a saved note, link, or quick reference for Jovin"
+    MemoryCategory.CORRECTIONS -> "Add a permanent correction Jovin should always follow"
 }
 
 @Composable

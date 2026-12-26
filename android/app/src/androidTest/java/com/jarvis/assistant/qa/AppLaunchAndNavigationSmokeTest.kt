@@ -7,6 +7,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -77,7 +79,8 @@ class AppLaunchAndNavigationSmokeTest {
         // Wait for cold-launch choreography and primary dock to settle
         waitForTag("dock_tab_home")
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("JARVIS").assertIsDisplayed()
+        composeRule.onNodeWithTag("top_brand_home_button").assertIsDisplayed()
+        composeRule.onAllNodesWithText("JOVIN").onFirst().assertIsDisplayed()
         composeRule.onNodeWithTag("dock_tab_home").assertIsDisplayed()
 
         // Navigate across all 4 dock tabs
@@ -133,7 +136,8 @@ class AppLaunchAndNavigationSmokeTest {
         waitForTag("dock_tab_home")
         composeRule.waitForIdle()
         assertEquals(WelcomeGateState.DISMISSED, FirstInstallWelcomeGate.state.value)
-        composeRule.onNodeWithText("JARVIS").assertIsDisplayed()
+        composeRule.onNodeWithTag("top_brand_home_button").assertIsDisplayed()
+        composeRule.onAllNodesWithText("JOVIN").onFirst().assertIsDisplayed()
         composeRule.onNodeWithTag("dock_tab_home").assertIsDisplayed()
         val vmAfter = ViewModelProvider(composeRule.activity)[JarvisMainViewModel::class.java]
         assertEquals(MainTab.HOME, vmAfter.selectedTab.value)

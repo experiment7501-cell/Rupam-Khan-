@@ -407,6 +407,49 @@ fun JarvisApp(
                                 }
                             )
 
+                            val handoffRuntime = remember(appContext) {
+                                com.jarvis.assistant.handoff.OneSoulHandoffRuntime.getInstance(appContext)
+                            }
+                            val handoffState by handoffRuntime.state.collectAsStateWithLifecycle()
+                            val pendingApproval = handoffState.pendingPcApproval
+                            val microPillVisible = liveState.isActive ||
+                                pendingApproval != null ||
+                                handoffState.lastPcJobEvent?.status in setOf("RUNNING", "PAUSED_FOR_APPROVAL")
+                            val microPillStatus = when {
+                                pendingApproval != null -> pendingApproval.summary
+                                handoffState.lastPcJobEvent?.status == "PAUSED_FOR_APPROVAL" ->
+                                    handoffState.lastPcJobEvent?.summary.orEmpty()
+                                liveState.activeToolStatus.isNotBlank() -> liveState.activeToolStatus
+                                liveState.isMuted -> "Mic muted"
+                                liveState.isActive -> "Listening"
+                                else -> ""
+                            }
+                            com.jarvis.assistant.ui.components.JovinMicroPill(
+                                visible = microPillVisible,
+                                audioRouteBadge = lastTurnDiagnostics.audioOutputRoute,
+                                statusLabel = microPillStatus,
+                                awaitingApproval = pendingApproval != null,
+                                onApprove = {
+                                    handoffRuntime.resolveLatestPendingApproval("yes")
+                                },
+                                onStop = {
+                                    if (pendingApproval != null) {
+                                        handoffRuntime.resolveLatestPendingApproval("no")
+                                    }
+                                    val jobId = handoffState.lastPcJobEvent?.jobId.orEmpty()
+                                    if (jobId.isNotBlank()) {
+                                        handoffRuntime.requestPcJobRpc(
+                                            "cancel_job",
+                                            org.json.JSONObject().put("job_id", jobId)
+                                        )
+                                    }
+                                    com.jarvis.assistant.automation.TaskEpochCoordinator.abortAndPivot("micro_pill_stop")
+                                    if (liveState.isActive) {
+                                        viewModel.stopLiveSession()
+                                    }
+                                }
+                            )
+
                             HorizontalPager(
                                 state = pagerState,
                                 beyondViewportPageCount = 0,
@@ -1053,7 +1096,8 @@ fun JarvisApp(
                             onUpdatePcKillSwitchKey = viewModel::updatePcKillSwitchTriggerKey,
                             onSavePcDaemonInstallerBaseUrl = viewModel::savePcDaemonInstallerBaseUrl,
                             onResetPcPairing = viewModel::regeneratePcPairing,
-                            onOpenUnrestrictedBatterySettings = viewModel::openUnrestrictedBatterySettingsForPcTunnel
+                            onOpenUnrestrictedBatterySettings = viewModel::openUnrestrictedBatterySettingsForPcTunnel,
+                            onPairPcFromQr = viewModel::pairPcFromQrOrPaste
                         )
 
                         ActiveModalSheet.SECURITY_SENTINEL -> SecuritySentinelSheet(

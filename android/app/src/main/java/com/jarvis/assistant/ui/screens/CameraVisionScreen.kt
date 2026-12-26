@@ -171,7 +171,7 @@ fun CameraVisionScreen(
                 liveState.connectionState.isTerminalError -> "Connection error"
                 liveState.connectionState == LiveConnectionState.CONNECTING -> "Connecting camera..."
                 liveState.connectionState == LiveConnectionState.RECONNECTING -> "Reconnecting..."
-                liveState.connectionState == LiveConnectionState.SPEAKING -> "JARVIS speaking"
+                liveState.connectionState == LiveConnectionState.SPEAKING -> "Jovin speaking"
                 liveState.connectionState == LiveConnectionState.THINKING -> {
                     liveState.activeToolStatus.ifBlank { "Analyzing scene..." }
                 }
@@ -405,7 +405,7 @@ fun CameraVisionScreen(
                             color = palette.ink
                         )
                         Text(
-                            text = "Allow Camera access so JARVIS can inspect objects, documents, and your surroundings in real time.",
+                            text = "Allow Camera access so Jovin can inspect objects, documents, and your surroundings in real time.",
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.inkSecondary,
                             textAlign = TextAlign.Center

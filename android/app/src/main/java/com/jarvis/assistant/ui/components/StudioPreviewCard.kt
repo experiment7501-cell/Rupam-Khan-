@@ -93,7 +93,7 @@ fun StudioPreviewCard(
             ) {
                 Icon(
                     imageVector = if (isExcel) Icons.Filled.TableChart else Icons.Filled.Slideshow,
-                    contentDescription = "JARVIS Studio artifact",
+                    contentDescription = "Jovin Studio artifact",
                     tint = Color.White,
                     modifier = Modifier.size(19.dp)
                 )

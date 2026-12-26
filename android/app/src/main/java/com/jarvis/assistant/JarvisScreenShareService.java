@@ -543,10 +543,10 @@ public class JarvisScreenShareService extends Service {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel channel = new NotificationChannel(
                 CHANNEL_ID,
-                "JARVIS Live Screen Vision",
+                "Jovin Live Screen Vision",
                 NotificationManager.IMPORTANCE_LOW
             );
-            channel.setDescription("Streams your screen privately to JARVIS so it can see before acting");
+            channel.setDescription("Streams your screen privately to Jovin so it can see before acting");
             channel.setShowBadge(false);
             NotificationManager manager = getSystemService(NotificationManager.class);
             if (manager != null) {

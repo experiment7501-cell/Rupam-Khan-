@@ -485,7 +485,7 @@ fun RemindersSheet(
                                 textAlign = TextAlign.Center
                             )
                             Text(
-                                text = "Schedule spoken JARVIS reminders that fire reliably even when the app is closed or your screen is locked.",
+                                text = "Schedule spoken Jovin reminders that fire reliably even when the app is closed or your screen is locked.",
                                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
                                 color = palette.inkMuted,
                                 textAlign = TextAlign.Center
@@ -633,7 +633,7 @@ private fun ReminderPermissionHealthBanner(
                     color = palette.ink
                 )
                 Text(
-                    text = "Enable these so JARVIS speaks reminders on time even in deep sleep.",
+                    text = "Enable these so Jovin speaks reminders on time even in deep sleep.",
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
                     color = palette.inkMuted
                 )
@@ -832,7 +832,7 @@ private fun ReminderRowCard(
             }
             when (item.spokenMode) {
                 ReminderSpokenMode.ALWAYS_SPEAK ->
-                    MetaPill(if (hasVoiceCache) "JARVIS Voice · Ready" else "Always Speak", palette.tealAccentText, Icons.Filled.RecordVoiceOver)
+                    MetaPill(if (hasVoiceCache) "Jovin Voice · Ready" else "Always Speak", palette.tealAccentText, Icons.Filled.RecordVoiceOver)
                 ReminderSpokenMode.SMART_QUIET ->
                     MetaPill(if (hasVoiceCache) "Smart Quiet · Ready" else "Smart Quiet", palette.tealAccentText, Icons.Filled.GraphicEq)
                 ReminderSpokenMode.NOTIFICATION_ONLY ->

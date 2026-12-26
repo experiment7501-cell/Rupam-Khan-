@@ -625,8 +625,8 @@ class DynamicDeviceDirectory(
             val dist = ContactResolver.damerauLevenshtein(labelCompact, queryCompact)
             val maxLen = maxOf(labelCompact.length, queryCompact.length, 4)
             val sim = 1.0 - dist.toDouble() / maxLen.toDouble()
-            if (dist <= 2 && sim >= 0.65) {
-                score = maxOf(score, (540 + sim * 280).toInt())
+            if (dist <= 2 && sim >= 0.78) {
+                score = maxOf(score, (620 + sim * 220).toInt())
             }
         }
         // Generic Android ApplicationInfo.category match
@@ -639,9 +639,9 @@ class DynamicDeviceDirectory(
     companion object {
         const val PROBE_HTTPS_URI = "https://example.com"
         const val DEFAULT_LAUNCH_POLL_INTERVAL_MS = 180L
-        const val DEFAULT_LAUNCH_VERIFY_TIMEOUT_MS = 4_500L
-        private const val MIN_APP_MATCH_SCORE = 560
-        private const val AMBIGUITY_SCORE_MARGIN = 60
+        const val DEFAULT_LAUNCH_VERIFY_TIMEOUT_MS = 3_000L
+        const val MIN_APP_MATCH_SCORE = 660
+        const val AMBIGUITY_SCORE_MARGIN = 90
 
         private val NOISE_WORDS = setOf(
             "open", "launch", "start", "app", "kholo", "khol", "khulo", "chalu", "karo", "kar", "do",
@@ -680,10 +680,11 @@ class DynamicDeviceDirectory(
 
         /**
          * Creates a BAL-eligible `ActivityOptions` bundle guarding API 34/35/36+ cleanly
-         * (compileSdk=35 safe; uses reflection for API 36 `ALLOW_IF_VISIBLE` constant if present).
+         * (compileSdk=35 safe; uses reflection for API 36 `ALLOW_IF_VISIBLE` ONLY when
+         * `isForegroundVisible == true`).
          */
         @JvmStatic
-        fun createBalSafeActivityOptions(): ActivityOptions? {
+        fun createBalSafeActivityOptions(isForegroundVisible: Boolean = false): ActivityOptions? {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return null
             val opts = ActivityOptions.makeBasic()
             val allowedMode = ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
@@ -696,7 +697,7 @@ class DynamicDeviceDirectory(
                     m.invoke(opts, allowedMode)
                 }
             }
-            val senderMode = if (Build.VERSION.SDK_INT >= 36) {
+            val senderMode = if (Build.VERSION.SDK_INT >= 36 && isForegroundVisible) {
                 runCatching {
                     ActivityOptions::class.java
                         .getField("MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE")
@@ -754,7 +755,9 @@ class RealDynamicDeviceBackend(
                 type = mimeType
             }
         }
-        return queryActivitiesCompat(pm, intent, PackageManager.MATCH_ALL).mapNotNull { ri ->
+        val defaultMatches = queryActivitiesCompat(pm, intent, PackageManager.MATCH_DEFAULT_ONLY)
+        val rawMatches = if (defaultMatches.isNotEmpty()) defaultMatches else queryActivitiesCompat(pm, intent, PackageManager.MATCH_ALL)
+        return rawMatches.mapNotNull { ri ->
             val ai = ri.activityInfo ?: return@mapNotNull null
             val pkg = ai.packageName ?: return@mapNotNull null
             val label = runCatching { ri.loadLabel(pm)?.toString() }.getOrNull().orEmpty().ifBlank { pkg }
@@ -832,6 +835,19 @@ class RealDynamicDeviceBackend(
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
+        if (com.jarvis.assistant.voice.JovinVoiceInteractionSession.tryStartAssistantActivity(intent)) {
+            return true to "voice_interaction_session"
+        }
+
+        val isFgVisible = com.jarvis.assistant.hyperawareness.BackgroundSurvivalLocks.isAppCurrentlyInForeground()
+        if (isFgVisible) {
+            val fgOk = runCatching {
+                appContext.startActivity(intent)
+                true
+            }.getOrDefault(false)
+            if (fgOk) return true to "visible_foreground_activity"
+        }
+
         val a11y = JarvisAccessibilityService.getInstance()
         if (a11y != null) {
             val ok = runCatching {
@@ -841,7 +857,7 @@ class RealDynamicDeviceBackend(
             if (ok) return true to "accessibility_service"
         }
 
-        val opts = DynamicDeviceDirectory.createBalSafeActivityOptions()
+        val opts = DynamicDeviceDirectory.createBalSafeActivityOptions(isForegroundVisible = isFgVisible)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && opts != null) {
             val sentViaPi = runCatching {
                 val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE

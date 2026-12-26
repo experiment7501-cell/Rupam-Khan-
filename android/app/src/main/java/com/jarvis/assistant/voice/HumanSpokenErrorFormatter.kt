@@ -164,6 +164,21 @@ object HumanSpokenErrorFormatter {
                 "App-er bhetore kaj korar jonno Settings-e screen sahajyo on korte hobe.",
                 "To tap inside apps for you, please turn on screen assistance in Settings."
             )
+            lower.contains("lock") && lower.contains("screen") || lower.contains("device_locked") || lower.contains("keyguard") -> pick(
+                "Abhi phone lock hai. Ek baar unlock kar dijiye, phir main kar deta hoon.",
+                "Ekhon phone lock ache. Ekbar unlock kore din, tarpor ami kore dichhi.",
+                "Your phone is locked right now. Please unlock it once and I will handle it."
+            )
+            lower.contains("bal_block") || lower.contains("launch_blocked") || lower.contains("background activity") -> pick(
+                "Phone ne is app ko peeche se kholne nahi diya. Ek baar screen par app khol dijiye, phir main aage kar dunga.",
+                "Phone ei app-ta pichon theke khulte dicche na. Ekbar app-ta khule din, tarpor ami baki kore debo.",
+                "The phone paused opening that app automatically. Please open it once and I will continue."
+            )
+            lower.contains("404") || lower.contains("not_found") || lower.contains("not found") -> pick(
+                "Main ek behtar connection laga raha hoon, kripya ek second baad phir se boliye.",
+                "Ami ektu notun connection set korchi, doya kore ek second por abar bolun.",
+                "I am switching to a fresh connection right now. Please ask again in a second."
+            )
             lower.contains("timeout") || lower.contains("timed out") -> pick(
                 "Is kaam mein zyada samay lag raha tha, isliye maine suraksha se rok diya.",
                 "Ei kaje beshi somoy lagchilo, tai ami surakshai theme gechi.",
