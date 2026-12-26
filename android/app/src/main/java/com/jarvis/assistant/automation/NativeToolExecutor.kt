@@ -2002,7 +2002,14 @@ class NativeToolExecutor(
     suspend fun resolvePendingAgentConfirmationByVoice(utterance: String): AutonomousAgentOutcome? {
         if (persistentAutonomousAgent.currentPendingConfirmation() == null) return null
         return withContext(automationDispatcher) {
-            persistentAutonomousAgent.resolvePendingConfirmationByVoice(utterance)
+            val outcome = persistentAutonomousAgent.resolvePendingConfirmationByVoice(utterance)
+            com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                domain = com.jarvis.assistant.diagnostics.FlightDomain.CONFIRMATION,
+                severity = com.jarvis.assistant.diagnostics.FlightSeverity.INFO,
+                event = "TIER_C_RESOLVED",
+                message = "TierC resolved by voice -> status=${outcome?.status ?: "null"}"
+            )
+            outcome
         }
     }
 
@@ -2010,7 +2017,14 @@ class NativeToolExecutor(
     suspend fun resolvePendingAgentConfirmation(approved: Boolean): AutonomousAgentOutcome? {
         if (persistentAutonomousAgent.currentPendingConfirmation() == null) return null
         return withContext(automationDispatcher) {
-            persistentAutonomousAgent.resolvePendingConfirmation(approved = approved)
+            val outcome = persistentAutonomousAgent.resolvePendingConfirmation(approved = approved)
+            com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                domain = com.jarvis.assistant.diagnostics.FlightDomain.CONFIRMATION,
+                severity = com.jarvis.assistant.diagnostics.FlightSeverity.INFO,
+                event = "TIER_C_RESOLVED",
+                message = "TierC resolved by tap (approved=$approved) -> status=${outcome?.status ?: "null"}"
+            )
+            outcome
         }
     }
 }

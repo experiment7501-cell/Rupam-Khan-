@@ -728,19 +728,40 @@ object SystemOverlayMicroPillController {
                     "addView(TYPE_ACCESSIBILITY_OVERLAY) failed",
                     err
                 )
+                com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                    domain = com.jarvis.assistant.diagnostics.FlightDomain.DYNAMIC_ISLAND,
+                    severity = com.jarvis.assistant.diagnostics.FlightSeverity.ERROR,
+                    event = "OVERLAY_ADD_FAILED",
+                    message = "WindowManager addView failed: ${err.javaClass.simpleName}",
+                    meta = mapOf("cutout" to geometry.cutoutKind.name)
+                )
                 false
             }
             if (!added) return
             rootIslandView = created
             lastGeometry = geometry
             lastExpandedRendered = false
+            com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                domain = com.jarvis.assistant.diagnostics.FlightDomain.DYNAMIC_ISLAND,
+                severity = com.jarvis.assistant.diagnostics.FlightSeverity.INFO,
+                event = "ISLAND_CREATED",
+                message = "Dynamic Island created (cutout=${geometry.cutoutKind.name}, wrap=${geometry.useCutoutWrapMode})",
+                meta = mapOf("cutout" to geometry.cutoutKind.name)
+            )
             applyStylingAndContent(service, state, geometry, animateMorph = false)
             playBloomAppearAnimation(created)
         } else {
             applyStylingAndContent(service, state, geometry, animateMorph = true)
             if (geometryChanged) {
                 val params = buildLayoutParams(geometry)
-                runCatching { wm.updateViewLayout(existing, params) }
+                runCatching { wm.updateViewLayout(existing, params) }.onFailure { err ->
+                    com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                        domain = com.jarvis.assistant.diagnostics.FlightDomain.DYNAMIC_ISLAND,
+                        severity = com.jarvis.assistant.diagnostics.FlightSeverity.ERROR,
+                        event = "OVERLAY_UPDATE_FAILED",
+                        message = "WindowManager updateViewLayout failed: ${err.javaClass.simpleName}"
+                    )
+                }
                 lastGeometry = geometry
             }
         }
@@ -1102,6 +1123,45 @@ object SystemOverlayMicroPillController {
                 root.layoutParams = lp
             }
             islandBgDrawable?.let { applyCornerRadii(it, geometry, targetRadius) }
+        }
+        if (lastExpandedRendered != shouldExpand) {
+            com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                domain = com.jarvis.assistant.diagnostics.FlightDomain.DYNAMIC_ISLAND,
+                severity = com.jarvis.assistant.diagnostics.FlightSeverity.DEBUG,
+                event = if (shouldExpand) "ISLAND_EXPANDED" else "ISLAND_COLLAPSED",
+                message = "Dynamic Island ${if (shouldExpand) "expanded" else "collapsed"} (confirm=$hasConfirm, cutout=${geometry.cutoutKind.name})",
+                meta = mapOf("cutout" to geometry.cutoutKind.name, "has_confirm" to hasConfirm.toString())
+            )
+            if (shouldExpand) {
+                expandedContent.post {
+                    val buttons = if (hasConfirm) {
+                        listOf("Allow" to allowBtn, "Cancel" to cancelBtn)
+                    } else {
+                        listOf("Stop" to stopBtn, "Open Jovin" to openJovinBtn)
+                    }
+                    for ((btnName, btnView) in buttons) {
+                        if (btnView.visibility == View.VISIBLE) {
+                            if (btnView.width == 0 || btnView.height == 0) {
+                                com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                                    domain = com.jarvis.assistant.diagnostics.FlightDomain.DYNAMIC_ISLAND,
+                                    severity = com.jarvis.assistant.diagnostics.FlightSeverity.ANOMALY,
+                                    event = "ISLAND_ZERO_SIZE",
+                                    message = "Expanded button '$btnName' laid out with 0px size (${btnView.width}x${btnView.height})",
+                                    meta = mapOf("button" to btnName)
+                                )
+                            } else if (btnView.lineCount > 1) {
+                                com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                                    domain = com.jarvis.assistant.diagnostics.FlightDomain.DYNAMIC_ISLAND,
+                                    severity = com.jarvis.assistant.diagnostics.FlightSeverity.ANOMALY,
+                                    event = "ISLAND_TEXT_CLIP",
+                                    message = "Expanded button '$btnName' wrapped to ${btnView.lineCount} lines",
+                                    meta = mapOf("button" to btnName, "lines" to btnView.lineCount.toString())
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
         lastExpandedRendered = shouldExpand
     }

@@ -594,6 +594,13 @@ public class JarvisAccessibilityService extends AccessibilityService {
     protected void onServiceConnected() {
         try {
             super.onServiceConnected();
+            com.jarvis.assistant.diagnostics.JovinFlightRecorder.ensureInitialized(getApplicationContext());
+            com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                com.jarvis.assistant.diagnostics.FlightDomain.SYSTEM_HEALTH,
+                com.jarvis.assistant.diagnostics.FlightSeverity.INFO,
+                "A11Y_CONNECTED",
+                "JarvisAccessibilityService connected in single app process"
+            );
             instance = this;
             AccessibilityServiceHealth.markBound(true);
             AccessibilityServiceHealth.clearDiagnostic(this);
@@ -605,6 +612,8 @@ public class JarvisAccessibilityService extends AccessibilityService {
                     public void onReceive(Context context, Intent intent) {
                         if (Intent.ACTION_SCREEN_OFF.equals(intent != null ? intent.getAction() : null)) {
                             com.jarvis.assistant.overlay.SystemOverlayMicroPillController.onScreenOff();
+                            com.jarvis.assistant.diagnostics.MainThreadWatchdog.setScreenInteractive(false);
+                            com.jarvis.assistant.diagnostics.OwnProcessLogcatCollector.setScreenInteractive(false);
                         }
                     }
                 };
@@ -12474,6 +12483,12 @@ public class JarvisAccessibilityService extends AccessibilityService {
     @Override
     public void onInterrupt() {
         try {
+            com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                com.jarvis.assistant.diagnostics.FlightDomain.SYSTEM_HEALTH,
+                com.jarvis.assistant.diagnostics.FlightSeverity.WARN,
+                "A11Y_INTERRUPTED",
+                "JarvisAccessibilityService interrupted"
+            );
             // No persistent speech/audio stream held inside AccessibilityService.
         } catch (Throwable t) {
             AccessibilityServiceHealth.recordCrashDiagnostic(this, "onInterrupt", t);
@@ -12483,6 +12498,12 @@ public class JarvisAccessibilityService extends AccessibilityService {
     @Override
     public boolean onUnbind(android.content.Intent intent) {
         try {
+            com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                com.jarvis.assistant.diagnostics.FlightDomain.SYSTEM_HEALTH,
+                com.jarvis.assistant.diagnostics.FlightSeverity.WARN,
+                "A11Y_UNBOUND",
+                "JarvisAccessibilityService unbound"
+            );
             whatsAppAutoSendArmed = false;
             whatsAppCallMode = "";
             telegramAutoSendArmed = false;
@@ -12512,6 +12533,12 @@ public class JarvisAccessibilityService extends AccessibilityService {
     @Override
     public void onDestroy() {
         try {
+            com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                com.jarvis.assistant.diagnostics.FlightDomain.SYSTEM_HEALTH,
+                com.jarvis.assistant.diagnostics.FlightSeverity.INFO,
+                "A11Y_DESTROYED",
+                "JarvisAccessibilityService destroyed"
+            );
             whatsAppAutoSendArmed = false;
             whatsAppCallMode = "";
             telegramAutoSendArmed = false;
@@ -12537,6 +12564,26 @@ public class JarvisAccessibilityService extends AccessibilityService {
             AccessibilityServiceHealth.markBound(false);
             JarvisContextEngine.onAccessibilityBound(getApplicationContext(), false);
         }
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        com.jarvis.assistant.diagnostics.FlightSeverity sev =
+            (level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_MODERATE)
+                ? com.jarvis.assistant.diagnostics.FlightSeverity.WARN
+                : com.jarvis.assistant.diagnostics.FlightSeverity.DEBUG;
+        java.util.Map<String, String> meta = new java.util.HashMap<>();
+        meta.put("level", String.valueOf(level));
+        meta.put("source", "a11y");
+        com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+            com.jarvis.assistant.diagnostics.FlightDomain.SYSTEM_HEALTH,
+            sev,
+            "TRIM_MEMORY",
+            "AccessibilityService onTrimMemory level=" + level,
+            null,
+            meta
+        );
     }
 
     @Override

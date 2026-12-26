@@ -318,6 +318,22 @@ object ModelHealthAndQuotaTracker {
                 reasonDetail = detail.take(160),
                 timestampMs = nowMs
             )
+            com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                domain = com.jarvis.assistant.diagnostics.FlightDomain.MODEL_429,
+                severity = if (httpOrWsCode == 429) {
+                    com.jarvis.assistant.diagnostics.FlightSeverity.WARN
+                } else {
+                    com.jarvis.assistant.diagnostics.FlightSeverity.ERROR
+                },
+                event = if (httpOrWsCode == 429) "MODEL_429_COOLDOWN" else "MODEL_FAILOVER",
+                message = "Model $cleanFailed -> ${cleanNext.ifBlank { "fallback_exhausted" }} (lane=${lane.name}, code=$httpOrWsCode, cooldown=${duration / 1000L}s): ${detail.take(120)}",
+                meta = mapOf(
+                    "model" to cleanFailed,
+                    "fallback" to cleanNext.ifBlank { "exhausted" },
+                    "http_status" to httpOrWsCode.toString(),
+                    "lane" to lane.name
+                )
+            )
         }
         return record
     }

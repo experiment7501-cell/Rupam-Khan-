@@ -1188,6 +1188,19 @@ class NativeAudioEngine(private val appContext: Context) {
             if (sampledUnderrunCount.getAndSet(count) != count) {
                 _underrunCountFlow.value = count
                 JarvisPipelineDiagnostics.recordAudioUnderrunCount(count)
+                if (count > 0) {
+                    com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                        domain = com.jarvis.assistant.diagnostics.FlightDomain.AUDIO_TTS,
+                        severity = if (count > 5) {
+                            com.jarvis.assistant.diagnostics.FlightSeverity.WARN
+                        } else {
+                            com.jarvis.assistant.diagnostics.FlightSeverity.DEBUG
+                        },
+                        event = "AUDIO_UNDERRUN",
+                        message = "AudioTrack underrun count=$count",
+                        meta = mapOf("underruns" to count.toString())
+                    )
+                }
             }
         }
     }

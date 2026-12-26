@@ -1192,6 +1192,19 @@ fun DeveloperVaultSheet(
             }
         }
 
+        item(key = "dev_vault_flight_recorder_card") {
+            val a11yReady = com.jarvis.assistant.JarvisAccessibilityService.getInstance() != null
+            val defaultAssistReady = remember(context) {
+                com.jarvis.assistant.voice.JovinVoiceInteractionService.isDefaultAssistant(context)
+            }
+            FlightRecorderDiagnosticsCard(
+                lastTurnDiagnostics = lastTurnDiagnostics,
+                a11yEnabled = a11yReady,
+                batteryUnrestricted = zeroTouchTunnelSnapshot.batteryUnrestricted,
+                defaultAssistEnabled = defaultAssistReady
+            )
+        }
+
         item(key = "dev_vault_last_turn_diagnostics_card") {
             Column(
                 modifier = Modifier

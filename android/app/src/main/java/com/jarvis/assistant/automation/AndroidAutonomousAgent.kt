@@ -385,6 +385,13 @@ class AndroidAutonomousAgent(
             lastOutcomeMessage = "",
             nowMs = clockMs()
         )
+        com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+            domain = com.jarvis.assistant.diagnostics.FlightDomain.AGENT_BRAIN,
+            severity = com.jarvis.assistant.diagnostics.FlightSeverity.INFO,
+            event = "GOAL_STARTED",
+            message = "Agent goal started (appHint=$appHint, maxSteps=$maxSteps)",
+            meta = mapOf("goal_id" to goalId.take(12), "app_hint" to appHint.take(32))
+        )
 
         // Pre-action smart slot-filling (1 crisp clarifying question before blind tapping)
         val slotQuestion = AndroidOodaRuntime.evaluateSlotFillingRequirement(cleanGoal)
@@ -400,6 +407,13 @@ class AndroidAutonomousAgent(
         // Tier-0 / Tier-1 direct OS intent accelerator (Maps / Dial / Alarm / Timer / Calendar / Email / Media / Shopping)
         val tier0 = gestureEngine.tryTier0DirectIntent(cleanGoal)
         if (tier0 != null && tier0.ok) {
+            com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                domain = com.jarvis.assistant.diagnostics.FlightDomain.AGENT_BRAIN,
+                severity = com.jarvis.assistant.diagnostics.FlightSeverity.INFO,
+                event = "GOAL_ENDED",
+                message = "Goal completed via Tier-0 intent",
+                meta = mapOf("goal_id" to goalId.take(12), "tier" to "T0", "spoken_outcome" to tier0.message.isNotBlank().toString())
+            )
             return AutonomousAgentOutcome(true, "COMPLETED", tier0.message, stepsExecuted = 1)
         }
 
@@ -567,6 +581,13 @@ class AndroidAutonomousAgent(
 
             // Zero-token ProgressWatcher: wait passively while download/install/loading spinner is active.
             if (isProgressOrInstallInFlight(before)) {
+                com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                    domain = com.jarvis.assistant.diagnostics.FlightDomain.AGENT_BRAIN,
+                    severity = com.jarvis.assistant.diagnostics.FlightSeverity.DEBUG,
+                    event = "PROGRESS_WATCHER_WAIT",
+                    message = "Waiting for in-flight progress/loading indicator",
+                    meta = mapOf("goal_id" to goalId.take(12), "step" to step.toString())
+                )
                 ActiveGoalSession.update(
                     goalText = activeGoal,
                     status = "RUNNING",
@@ -675,6 +696,13 @@ class AndroidAutonomousAgent(
                 skillCache.putVerified(activeGoal, targetPkg, executedActions)
                 proceduralMemory?.saveVerified(targetPkg, activeGoal, executedActions, "TIER_1_A11Y", clockMs())
                 ActiveGoalSession.update(goalText = activeGoal, status = "COMPLETED", currentStep = "done", stepsExecuted = step, lastOutcomeMessage = "Kaam complete ho gaya.", nowMs = clockMs())
+                com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                    domain = com.jarvis.assistant.diagnostics.FlightDomain.AGENT_BRAIN,
+                    severity = com.jarvis.assistant.diagnostics.FlightSeverity.INFO,
+                    event = "GOAL_ENDED",
+                    message = "Goal completed in $step step(s)",
+                    meta = mapOf("goal_id" to goalId.take(12), "status" to "COMPLETED", "spoken_outcome" to "true")
+                )
                 return AutonomousAgentOutcome(true, "COMPLETED", "Kaam complete ho gaya.", stepsExecuted = step)
             }
 
@@ -707,6 +735,13 @@ class AndroidAutonomousAgent(
                     nowMs = clockMs()
                 )
                 JarvisPipelineDiagnostics.recordAndroidTierCConfirmBlock()
+                com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                    domain = com.jarvis.assistant.diagnostics.FlightDomain.CONFIRMATION,
+                    severity = com.jarvis.assistant.diagnostics.FlightSeverity.INFO,
+                    event = "TIER_C_TRIGGERED",
+                    message = "TierC confirmation requested for '${cleanLabel.take(40)}'",
+                    meta = mapOf("goal_id" to goalId.take(12), "label" to cleanLabel.take(40))
+                )
                 return AutonomousAgentOutcome(
                     ok = true,
                     status = "AWAITING_CONFIRMATION",
@@ -746,6 +781,17 @@ class AndroidAutonomousAgent(
                     after = afterObs
                 )
                 val changed = deltaVerif.verified || UniversalScreenGrounder.hasScreenChanged(before.fingerprint, after.fingerprint)
+                com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                    domain = com.jarvis.assistant.diagnostics.FlightDomain.AGENT_BRAIN,
+                    severity = if (changed) com.jarvis.assistant.diagnostics.FlightSeverity.DEBUG else com.jarvis.assistant.diagnostics.FlightSeverity.WARN,
+                    event = "AGENT_SCREEN_DELTA",
+                    message = "action=${planned.action} changed=$changed step=$step",
+                    meta = mapOf(
+                        "goal_id" to goalId.take(12),
+                        "screen_changed" to changed.toString(),
+                        "tier" to if (planned.rationale == "vision_som") "T2" else "T1"
+                    )
+                )
                 if (changed) {
                     completedSubgoals.add("${planned.action}:${matchedLabel.ifBlank { planned.targetText }.take(16)}")
                     TaskEpochCoordinator.recordVerifiedStep(
@@ -765,6 +811,13 @@ class AndroidAutonomousAgent(
                     }
                     if (zeroLieRetries > 2) {
                         TaskEpochCoordinator.completeEpoch(effEpoch)
+                        com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                            domain = com.jarvis.assistant.diagnostics.FlightDomain.AGENT_BRAIN,
+                            severity = com.jarvis.assistant.diagnostics.FlightSeverity.ANOMALY,
+                            event = "STAGNANT_LOOP",
+                            message = "Agent halted after $zeroLieRetries unchanged screens",
+                            meta = mapOf("goal_id" to goalId.take(12), "retries" to zeroLieRetries.toString())
+                        )
                         return AutonomousAgentOutcome(
                             ok = false,
                             status = "EXHAUSTED",
@@ -779,14 +832,30 @@ class AndroidAutonomousAgent(
         }
         TaskEpochCoordinator.completeEpoch(effEpoch)
         if (executedActions.isNotEmpty()) {
+            val partialMsg = "Maine ${executedActions.size} steps kar liye hain, lekin poora kaam abhi confirm nahi hua. Kya main aage badhoon?"
+            com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+                domain = com.jarvis.assistant.diagnostics.FlightDomain.AGENT_BRAIN,
+                severity = com.jarvis.assistant.diagnostics.FlightSeverity.WARN,
+                event = "GOAL_ENDED",
+                message = "Goal ended PARTIAL (${executedActions.size} steps)",
+                meta = mapOf("goal_id" to goalId.take(12), "status" to "PARTIAL", "spoken_outcome" to partialMsg.isNotBlank().toString())
+            )
             return AutonomousAgentOutcome(
                 ok = false,
                 status = "PARTIAL",
-                message = "Maine ${executedActions.size} steps kar liye hain, lekin poora kaam abhi confirm nahi hua. Kya main aage badhoon?",
+                message = partialMsg,
                 stepsExecuted = executedActions.size
             )
         }
-        return AutonomousAgentOutcome(false, "EXHAUSTED", "Main is screen par sahi agla step confirm nahi kar paya.")
+        val exhaustedMsg = "Main is screen par sahi agla step confirm nahi kar paya."
+        com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
+            domain = com.jarvis.assistant.diagnostics.FlightDomain.AGENT_BRAIN,
+            severity = com.jarvis.assistant.diagnostics.FlightSeverity.WARN,
+            event = "GOAL_ENDED",
+            message = "Goal ended EXHAUSTED (0 actions)",
+            meta = mapOf("goal_id" to goalId.take(12), "status" to "EXHAUSTED", "spoken_outcome" to exhaustedMsg.isNotBlank().toString())
+        )
+        return AutonomousAgentOutcome(false, "EXHAUSTED", exhaustedMsg)
     }
 
     internal fun verifyGoalCompletionOnScreen(
