@@ -460,10 +460,13 @@ class Wave6a2MemoryHumanComplianceTest {
         assertEquals(AudioAttributes.USAGE_VOICE_COMMUNICATION, commProfile.playbackUsage)
         assertEquals(AudioAttributes.CONTENT_TYPE_SPEECH, commProfile.playbackContentType)
 
-        // Ensure narrator contains ZERO local TextToSpeech calls
+        // Ensure narrator contains ZERO local TextToSpeech or announceForAccessibility calls in active code
         val narratorSrc = resolveRepoFile("app/src/main/java/com/jarvis/assistant/voice/EyeFreeAccessibilityNarrator.kt").readText()
-        assertFalse(narratorSrc.contains("TextToSpeech"))
-        assertFalse(narratorSrc.contains("announceForAccessibility"))
+        val narratorCodeOnly = narratorSrc
+            .replace(Regex("/\\*[\\s\\S]*?\\*/"), "")
+            .replace(Regex("//[^\\n]*"), "")
+        assertFalse(narratorCodeOnly.contains("TextToSpeech"))
+        assertFalse(narratorCodeOnly.contains("announceForAccessibility"))
     }
 
     // =========================================================================
