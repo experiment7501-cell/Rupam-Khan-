@@ -268,7 +268,7 @@ jobs:
                                   continue
                               out_name = base_name
                               if base_name.lower() in ("app-release.apk", "jarvis-ai-assistant-latest.apk"):
-                                  out_name = f"JARVIS-AI-Assistant-{tag}.apk"
+                                  out_name = f"Jovin-AI-Assistant-{tag}.apk"
                               dest_path = os.path.join(tmpdir, out_name)
                               with zf.open(member, "r") as src, open(dest_path, "wb") as dst:
                                   shutil.copyfileobj(src, dst)
@@ -294,7 +294,7 @@ jobs:
                       *apk_paths,
                       "--repo", repo,
                       "--target", head_sha,
-                      "--title", f"JARVIS AI Assistant {tag}",
+                      "--title", f"Jovin AI Assistant {tag}",
                       "--notes", notes,
                       "--latest=false",
                   ]
@@ -631,7 +631,7 @@ jobs:
                           failed_rows.append((tag, short_sha, f"apksigner verify failed: {sig_res.stderr.strip()[:160]}"))
                           continue
 
-                  apk_dest = os.path.join(out_dir, f"JARVIS-AI-Assistant-{tag}.apk")
+                  apk_dest = os.path.join(out_dir, f"Jovin-AI-Assistant-{tag}.apk")
                   shutil.copyfile(apk_src, apk_dest)
                   apk_sha256 = sha256_file(apk_dest)
                   apk_mb = os.path.getsize(apk_dest) / (1024 * 1024)
@@ -644,7 +644,7 @@ jobs:
                   )
                   notes = (
                       f"{origin_line}\n\n"
-                      f"- **APK:** `JARVIS-AI-Assistant-{tag}.apk` ({apk_mb:.2f} MB)\n"
+                      f"- **APK:** `Jovin-AI-Assistant-{tag}.apk` ({apk_mb:.2f} MB)\n"
                       f"- **SHA-256:** `{apk_sha256}`\n"
                       f"- **Signing:** Verified with permanent repository keystore (in-place upgrade compatible)\n"
                   )
@@ -654,7 +654,7 @@ jobs:
                           "gh", "release", "create", tag, apk_dest,
                           "--repo", repo,
                           "--target", sha,
-                          "--title", f"JARVIS AI Assistant {tag}",
+                          "--title", f"Jovin AI Assistant {tag}",
                           "--notes", notes,
                           "--latest=false",
                       ],

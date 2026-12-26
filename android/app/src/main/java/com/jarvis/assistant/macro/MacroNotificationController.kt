@@ -72,9 +72,9 @@ class MacroNotificationController(private val appContext: Context) {
         runCatching {
             val isPaused = state.phase == MacroExecutionPhase.PAUSED
             val title = when (state.phase) {
-                MacroExecutionPhase.PLANNING -> "JARVIS Macro · Planning..."
-                MacroExecutionPhase.PAUSED -> "JARVIS Macro Paused · ${state.stepCounterLabel}"
-                else -> "JARVIS Macro · ${state.stepCounterLabel}"
+                MacroExecutionPhase.PLANNING -> "Jovin Macro · Planning..."
+                MacroExecutionPhase.PAUSED -> "Jovin Macro Paused · ${state.stepCounterLabel}"
+                else -> "Jovin Macro · ${state.stepCounterLabel}"
             }
             val body = state.statusHeadline.ifBlank {
                 state.activePlan?.summary ?: "Running sequential macro..."
@@ -199,7 +199,7 @@ class MacroNotificationController(private val appContext: Context) {
                 if (req.draftPayload.isNotBlank()) {
                     append("\nDraft: \"").append(req.draftPayload.take(180)).append("\"")
                 }
-                append("\nTap notification to edit draft in JARVIS.")
+                append("\nTap notification to edit draft in Jovin.")
             }
 
             val builder = NotificationCompat.Builder(appContext, CONFIRM_CHANNEL_ID)
@@ -229,7 +229,7 @@ class MacroNotificationController(private val appContext: Context) {
             nm.createNotificationChannel(
                 NotificationChannel(
                     PROGRESS_CHANNEL_ID,
-                    "JARVIS Macro Progress",
+                    "Jovin Macro Progress",
                     NotificationManager.IMPORTANCE_LOW
                 ).apply {
                     description = "Ongoing step progress and Pause/Cancel controls during multi-app macros"
@@ -241,7 +241,7 @@ class MacroNotificationController(private val appContext: Context) {
             nm.createNotificationChannel(
                 NotificationChannel(
                     CONFIRM_CHANNEL_ID,
-                    "JARVIS Macro Confirmations",
+                    "Jovin Macro Confirmations",
                     NotificationManager.IMPORTANCE_HIGH
                 ).apply {
                     description = "Safety confirmation prompts before high-impact macro actions"

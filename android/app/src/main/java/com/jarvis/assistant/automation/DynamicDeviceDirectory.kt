@@ -393,6 +393,21 @@ class DynamicDeviceDirectory(
             )
         }
 
+        // Exact case-insensitive label match shortcut ("instagram" -> com.instagram.android)
+        allApps.firstOrNull {
+            it.label.equals(q, ignoreCase = true) ||
+                normalizeText(it.label) == cleanQuery
+        }?.let { exactLabel ->
+            return DynamicIntentResolution(
+                ok = true,
+                status = "UNIQUE",
+                resolvedKind = "APP",
+                selectedApp = exactLabel,
+                candidates = listOf(exactLabel),
+                message = "Matched app '${exactLabel.label}'."
+            )
+        }
+
         val scored = allApps.map { app ->
             app to scoreDynamicApp(app, cleanQuery, tokens)
         }.filter { it.second >= MIN_APP_MATCH_SCORE }
@@ -549,14 +564,18 @@ class DynamicDeviceDirectory(
             uriString = uriString?.takeIf { it.isNotBlank() }
         )
         if (!started) {
+            com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                "DynamicDeviceDirectory",
+                "APP_NOT_INSTALLED:$expectedPackage"
+            )
             return DynamicLaunchResult(
                 ok = false,
                 verified = false,
-                errorCode = "NO_ACTIVITY_FOUND",
+                errorCode = "APP_NOT_INSTALLED",
                 expectedPackage = expectedPackage,
                 actualPackage = backend.getForegroundPackage(),
                 usedBalMode = balMode,
-                message = "App launch intent start nahi ho paya."
+                message = "App launch intent start nahi ho paya ($expectedPackage)."
             )
         }
         if (expectedPackage.isBlank()) {
@@ -589,14 +608,18 @@ class DynamicDeviceDirectory(
             waitFn(pollIntervalMs.coerceIn(50L, 400L))
             actual = backend.getForegroundPackage()
         }
+        com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+            "DynamicDeviceDirectory",
+            "FOREGROUND_TIMEOUT:expected=$expectedPackage,actual=$actual,bal=$balMode"
+        )
         return DynamicLaunchResult(
             ok = false,
             verified = false,
-            errorCode = "LAUNCH_BLOCKED_OR_TIMEOUT",
+            errorCode = "FOREGROUND_TIMEOUT:actual=$actual",
             expectedPackage = expectedPackage,
             actualPackage = actual,
             usedBalMode = balMode,
-            message = "Target app saamne nahi aaya (abhi '$actual' open hai). Ek baar screen unlock ya app tap karke dekhiye."
+            message = "Target app '$expectedPackage' saamne nahi aaya (abhi '$actual' open hai)."
         )
     }
 
@@ -833,30 +856,46 @@ class RealDynamicDeviceBackend(
                 if (!className.isNullOrBlank() && !packageName.isNullOrBlank()) setClassName(packageName, className)
             }
         }
+
+        // Priority 1 (100% BAL-proof): active resumed foreground Activity
+        val resumedActivity = com.jarvis.assistant.hyperawareness.BackgroundSurvivalLocks.getCurrentResumedActivity()
+        if (resumedActivity != null) {
+            val fgActOk = runCatching {
+                resumedActivity.startActivity(intent)
+                true
+            }.onFailure { err ->
+                com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                    "DynamicDeviceDirectory",
+                    "LAUNCH_EXCEPTION:${err.javaClass.simpleName}:${err.message.orEmpty().take(60)}"
+                )
+            }.getOrDefault(false)
+            if (fgActOk) return true to "resumed_activity"
+        }
+
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
+        // Priority 2: active VoiceInteractionSession official BAL-exempt API
         if (com.jarvis.assistant.voice.JovinVoiceInteractionSession.tryStartAssistantActivity(intent)) {
             return true to "voice_interaction_session"
         }
 
-        val isFgVisible = com.jarvis.assistant.hyperawareness.BackgroundSurvivalLocks.isAppCurrentlyInForeground()
-        if (isFgVisible) {
-            val fgOk = runCatching {
-                appContext.startActivity(intent)
-                true
-            }.getOrDefault(false)
-            if (fgOk) return true to "visible_foreground_activity"
-        }
-
+        // Priority 3: active AccessibilityService context
         val a11y = JarvisAccessibilityService.getInstance()
         if (a11y != null) {
             val ok = runCatching {
                 a11y.startActivity(intent)
                 true
+            }.onFailure { err ->
+                com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                    "DynamicDeviceDirectory",
+                    "LAUNCH_EXCEPTION:${err.javaClass.simpleName}:${err.message.orEmpty().take(60)}"
+                )
             }.getOrDefault(false)
             if (ok) return true to "accessibility_service"
         }
 
+        // Priority 4: PendingIntent BAL opt-in (API 34+ / API 35+)
+        val isFgVisible = com.jarvis.assistant.hyperawareness.BackgroundSurvivalLocks.isAppCurrentlyInForeground()
         val opts = DynamicDeviceDirectory.createBalSafeActivityOptions(isForegroundVisible = isFgVisible)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && opts != null) {
             val sentViaPi = runCatching {
@@ -864,6 +903,11 @@ class RealDynamicDeviceBackend(
                 val pi = PendingIntent.getActivity(appContext, intent.hashCode() and 0x7FFF, intent, flags, opts.toBundle())
                 pi.send(appContext, 0, null, null, null, null, opts.toBundle())
                 true
+            }.onFailure { err ->
+                com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                    "DynamicDeviceDirectory",
+                    "LAUNCH_EXCEPTION:PI:${err.javaClass.simpleName}"
+                )
             }.getOrDefault(false)
             if (sentViaPi) return true to "pending_intent_bal_opt_in"
             val direct = runCatching {
@@ -876,6 +920,11 @@ class RealDynamicDeviceBackend(
         val legacy = runCatching {
             appContext.startActivity(intent)
             true
+        }.onFailure { err ->
+            com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
+                "DynamicDeviceDirectory",
+                "LAUNCH_EXCEPTION:legacy:${err.javaClass.simpleName}"
+            )
         }.getOrDefault(false)
         return legacy to if (legacy) "direct_start_activity" else "launch_failed"
     }

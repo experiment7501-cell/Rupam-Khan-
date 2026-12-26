@@ -596,6 +596,7 @@ public class JarvisAccessibilityService extends AccessibilityService {
             AccessibilityServiceHealth.markBound(true);
             AccessibilityServiceHealth.clearDiagnostic(this);
             JarvisContextEngine.onAccessibilityBound(getApplicationContext(), true);
+            com.jarvis.assistant.overlay.SystemOverlayMicroPillController.attachService(this);
         } catch (Throwable t) {
             AccessibilityServiceHealth.recordCrashDiagnostic(this, "onServiceConnected", t);
         }
@@ -743,6 +744,47 @@ public class JarvisAccessibilityService extends AccessibilityService {
     }
 
     public String getForegroundPackageName() {
+        String selfPkg = getPackageName();
+        try {
+            List<AccessibilityWindowInfo> winList = getWindows();
+            if (winList != null && !winList.isEmpty()) {
+                String fallbackAppPkg = "";
+                for (AccessibilityWindowInfo win : winList) {
+                    if (win == null) continue;
+                    if (win.getType() == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) {
+                        continue;
+                    }
+                    if (win.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) {
+                        continue;
+                    }
+                    AccessibilityNodeInfo root = win.getRoot();
+                    if (root == null) continue;
+                    String pkg = "";
+                    try {
+                        CharSequence seq = root.getPackageName();
+                        pkg = seq != null ? seq.toString() : "";
+                    } finally {
+                        safeRecycle(root);
+                    }
+                    if (pkg.isEmpty()) continue;
+                    if (selfPkg != null && selfPkg.equals(pkg)
+                        && !com.jarvis.assistant.hyperawareness.BackgroundSurvivalLocks.isAppCurrentlyInForeground()) {
+                        continue;
+                    }
+                    if (win.isActive() || win.isFocused()) {
+                        return pkg;
+                    }
+                    if (fallbackAppPkg.isEmpty()) {
+                        fallbackAppPkg = pkg;
+                    }
+                }
+                if (!fallbackAppPkg.isEmpty()) {
+                    return fallbackAppPkg;
+                }
+            }
+        } catch (Throwable ignored) {
+            // Fall through to rootInActiveWindow when getWindows() is unavailable
+        }
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) return "";
         try {
@@ -8129,7 +8171,8 @@ public class JarvisAccessibilityService extends AccessibilityService {
                             }
                         }
                     }
-                    boolean isOverlayOrSystem = "com.jarvis.assistant".equalsIgnoreCase(pkg)
+                    String selfPkgCheck = getPackageName();
+                    boolean isOverlayOrSystem = (selfPkgCheck != null && selfPkgCheck.equalsIgnoreCase(pkg))
                         || "com.android.systemui".equalsIgnoreCase(pkg);
                     if (!isOverlayOrSystem && win.getType() == AccessibilityWindowInfo.TYPE_APPLICATION && fallbackAppRoot == null) {
                         fallbackAppRoot = root;
@@ -12428,6 +12471,7 @@ public class JarvisAccessibilityService extends AccessibilityService {
             youTubeAutoPlayArmed = false;
             instagramAutoSendArmed = false;
             stopAccessibilityScreenStream();
+            com.jarvis.assistant.overlay.SystemOverlayMicroPillController.detachService(this);
             mainHandler.removeCallbacksAndMessages(null);
             if (instance == this) {
                 instance = null;
@@ -12452,6 +12496,7 @@ public class JarvisAccessibilityService extends AccessibilityService {
             youTubeAutoPlayArmed = false;
             instagramAutoSendArmed = false;
             stopAccessibilityScreenStream();
+            com.jarvis.assistant.overlay.SystemOverlayMicroPillController.detachService(this);
             if (instance == this) {
                 instance = null;
             }
@@ -12465,6 +12510,16 @@ public class JarvisAccessibilityService extends AccessibilityService {
             AccessibilityServiceHealth.recordCrashDiagnostic(this, "onDestroy", t);
             AccessibilityServiceHealth.markBound(false);
             JarvisContextEngine.onAccessibilityBound(getApplicationContext(), false);
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        try {
+            com.jarvis.assistant.overlay.SystemOverlayMicroPillController.onConfigurationChanged();
+        } catch (Throwable t) {
+            AccessibilityServiceHealth.recordCrashDiagnostic(this, "onConfigurationChanged", t);
         }
     }
 

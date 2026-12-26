@@ -432,7 +432,7 @@ class AndroidMacroStepBackend(
         val a11y = JarvisAccessibilityService.getInstance()
             ?: return@withContext BackendActionOutcome(
                 success = false,
-                message = "JARVIS Accessibility Service is not enabled."
+                message = "Jovin Accessibility Service is not enabled."
             )
         ScreenVisionGate.withAutomationGate("Macro: Tapping $query") {
             val res = a11y.clickByTextDetailed(query)
@@ -447,7 +447,7 @@ class AndroidMacroStepBackend(
     override suspend fun tapNormalizedCoordinates(xNorm: Float, yNorm: Float): BackendActionOutcome =
         withContext(Dispatchers.IO) {
             val a11y = JarvisAccessibilityService.getInstance()
-                ?: return@withContext BackendActionOutcome(false, "JARVIS Accessibility Service is not enabled.")
+                ?: return@withContext BackendActionOutcome(false, "Jovin Accessibility Service is not enabled.")
             ScreenVisionGate.withAutomationGate("Macro: Vision tap") {
                 val res = a11y.tapAtCoordinates(xNorm, yNorm, true)
                 BackendActionOutcome(res.success, res.message)
@@ -472,7 +472,7 @@ class AndroidMacroStepBackend(
         if (appLower.contains("note") || appLower.contains("keep") || queryLower.contains("save note")) {
             val (ok, msg) = ScreenVisionGate.withAutomationGate("Macro: Saving note") {
                 deviceController.saveExternalNote(
-                    title = if (queryLower.contains("save note")) "JARVIS Task" else targetQuery.take(48),
+                    title = if (queryLower.contains("save note")) "Jovin Task" else targetQuery.take(48),
                     content = payload,
                     preferredAppName = targetApp
                 )
@@ -481,7 +481,7 @@ class AndroidMacroStepBackend(
         }
 
         val a11y = JarvisAccessibilityService.getInstance()
-            ?: return@withContext BackendActionOutcome(false, "JARVIS Accessibility Service is not enabled.")
+            ?: return@withContext BackendActionOutcome(false, "Jovin Accessibility Service is not enabled.")
         ScreenVisionGate.withAutomationGate("Macro: Typing text") {
             val shouldSubmit = queryLower.contains("search")
             val res = a11y.typeTextDetailed(payload, shouldSubmit, targetQuery.ifBlank { null })
@@ -491,7 +491,7 @@ class AndroidMacroStepBackend(
 
     override suspend fun scrollScreen(direction: String): BackendActionOutcome = withContext(Dispatchers.IO) {
         val a11y = JarvisAccessibilityService.getInstance()
-            ?: return@withContext BackendActionOutcome(false, "JARVIS Accessibility Service is not enabled.")
+            ?: return@withContext BackendActionOutcome(false, "Jovin Accessibility Service is not enabled.")
         ScreenVisionGate.withAutomationGate("Macro: Scrolling $direction") {
             val ok = a11y.performSwipe(direction.ifBlank { "down" }, 1)
             BackendActionOutcome(ok, if (ok) "Scrolled $direction." else "Scroll failed.")

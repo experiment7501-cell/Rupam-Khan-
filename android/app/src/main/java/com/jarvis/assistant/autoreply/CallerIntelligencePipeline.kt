@@ -456,14 +456,14 @@ class CallerIntelligencePipeline private constructor(private val appContext: Con
 
         private fun buildVoiceFailureDiagnostic(context: Context): String {
             if (!isNetworkAvailable(context)) {
-                return "No internet connection for JARVIS Voice."
+                return "No internet connection for Jovin Voice."
             }
             val hasCustomKey = resolveConfiguredGeminiApiKey(context).isNotEmpty()
             return when {
                 hasCustomKey && lastDirectHttpStatus in listOf(400, 401, 403) ->
                     "API key was rejected. Check your key in Settings."
                 hasCustomKey && lastDirectHttpStatus == 429 ->
-                    "JARVIS Voice is temporarily busy. Please retry shortly."
+                    "Jovin Voice is temporarily busy. Please retry shortly."
                 !hasCustomKey && lastBackendHttpStatus in listOf(401, 403, 302) ->
                     "Jovin Voice requires an API key. Add your key in Settings."
                 !hasCustomKey && lastBackendHttpStatus == 0 ->

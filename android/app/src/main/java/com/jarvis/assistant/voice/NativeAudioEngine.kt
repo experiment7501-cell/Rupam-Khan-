@@ -1320,7 +1320,8 @@ class NativeAudioEngine(private val appContext: Context) {
                     val prevSilenced = micSilencedByOs.getAndSet(silencedNow)
                     if (silencedNow && !prevSilenced) {
                         uplinkSpeechActive.set(false)
-                        onAudioStreamEndNeededCallback?.invoke("client_silenced")
+                        // Wave 5C-2 hotfix: do NOT spam audioStreamEnd on transient Android 17 OS mic-silence flickers.
+                        // Gemini Live's server-side VAD handles natural gaps; send audioStreamEnd only on explicit mute/stop/focus-loss.
                     }
                 }
             }
@@ -1353,8 +1354,7 @@ class NativeAudioEngine(private val appContext: Context) {
                     .setAudioAttributes(attrs)
                     .setOnAudioFocusChangeListener { change ->
                         when (change) {
-                            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
-                            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                                 if (!audioFocusTransientLost.getAndSet(true)) {
                                     uplinkSpeechActive.set(false)
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -1362,6 +1362,10 @@ class NativeAudioEngine(private val appContext: Context) {
                                     }
                                     onAudioStreamEndNeededCallback?.invoke("audio_focus_loss_transient")
                                 }
+                            }
+                            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                                // Do not send audioStreamEnd on brief notification ducking.
+                                uplinkSpeechActive.set(false)
                             }
                             AudioManager.AUDIOFOCUS_GAIN -> {
                                 audioFocusTransientLost.set(false)
@@ -1634,10 +1638,13 @@ class NativeAudioEngine(private val appContext: Context) {
                         }
                     }.getOrNull()
                     if (speaker != null) {
-                        JarvisPipelineDiagnostics.recordError(
-                            "NativeAudioEngine",
-                            "Blocked unexpected earpiece revert (#$attempt); re-applying TYPE_BUILTIN_SPEAKER"
+                        val alertMsg = formatCoalescedEarpieceAlert(
+                            nowMs = System.currentTimeMillis(),
+                            attempt = attempt
                         )
+                        if (alertMsg != null) {
+                            JarvisPipelineDiagnostics.recordError("NativeAudioEngine", alertMsg)
+                        }
                         runCatching { am.setCommunicationDevice(speaker) }
                     }
                 }
@@ -2020,6 +2027,44 @@ class NativeAudioEngine(private val appContext: Context) {
     }
 
     companion object {
+        const val EARPIECE_ALERT_COALESCE_WINDOW_MS = 30_000L
+
+        private val earpieceAlertLock = Any()
+        @Volatile
+        private var lastEarpieceAlertAtMs: Long = 0L
+        @Volatile
+        private var suppressedEarpieceAlerts: Int = 0
+
+        /**
+         * Coalesces repeated identical earpiece-revert warnings to at most 1 alert per 30s window
+         * (with suppressed count summary) while keeping Option B speaker lock 100% active.
+         */
+        @JvmStatic
+        fun formatCoalescedEarpieceAlert(nowMs: Long, attempt: Int): String? {
+            synchronized(earpieceAlertLock) {
+                if (lastEarpieceAlertAtMs > 0L && (nowMs - lastEarpieceAlertAtMs) < EARPIECE_ALERT_COALESCE_WINDOW_MS) {
+                    suppressedEarpieceAlerts++
+                    return null
+                }
+                val suppressed = suppressedEarpieceAlerts
+                suppressedEarpieceAlerts = 0
+                lastEarpieceAlertAtMs = nowMs
+                return if (suppressed > 0) {
+                    "Blocked unexpected earpiece revert (#$attempt, +$suppressed suppressed in last 30s); re-applying TYPE_BUILTIN_SPEAKER"
+                } else {
+                    "Blocked unexpected earpiece revert (#$attempt); re-applying TYPE_BUILTIN_SPEAKER"
+                }
+            }
+        }
+
+        @JvmStatic
+        fun resetEarpieceAlertCoalescerForTesting() {
+            synchronized(earpieceAlertLock) {
+                lastEarpieceAlertAtMs = 0L
+                suppressedEarpieceAlerts = 0
+            }
+        }
+
         const val CAPTURE_SAMPLE_RATE = 16_000
         const val PLAYBACK_SAMPLE_RATE = 24_000
         const val CAPTURE_FRAME_MS = 20L

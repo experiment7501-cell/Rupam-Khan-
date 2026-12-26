@@ -36,6 +36,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.outlined.Call
@@ -45,14 +46,19 @@ import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -231,11 +237,11 @@ fun HomeHubScreen(
         contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,
-            top = 12.dp,
-            bottom = 110.dp + navBottomPadding
+            top = if (liveState.isActive) 6.dp else 10.dp,
+            bottom = 128.dp + navBottomPadding
         ),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(if (liveState.isActive) 10.dp else 12.dp)
     ) {
         // 1. Top Utility Strip (Hidden during Stage 1 & 2, glides down cleanly at Stage 3)
         item(key = "all_time_voice_pill_row") {
@@ -368,20 +374,51 @@ fun HomeHubScreen(
                         }
                     }
                 } else {
-                    val hasMicPermission = remember(context, permissions) {
+                    val homeLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+                    var setupRefreshTick by remember { mutableIntStateOf(0) }
+                    DisposableEffect(homeLifecycleOwner) {
+                        val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                                setupRefreshTick++
+                            }
+                        }
+                        homeLifecycleOwner.lifecycle.addObserver(obs)
+                        onDispose { homeLifecycleOwner.lifecycle.removeObserver(obs) }
+                    }
+                    val assistantRoleLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                        contract = androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+                    ) {
+                        setupRefreshTick++
+                    }
+                    var quickSetupDismissed by remember(context) {
+                        mutableStateOf(
+                            com.jarvis.assistant.voice.JovinVoiceInteractionService.isQuickSetupDismissed(context)
+                        )
+                    }
+                    val hasMicPermission = remember(context, permissions, setupRefreshTick) {
                         androidx.core.content.ContextCompat.checkSelfPermission(
                             context,
                             android.Manifest.permission.RECORD_AUDIO
                         ) == android.content.pm.PackageManager.PERMISSION_GRANTED
                     }
-                    val isDefaultAssistant = remember(context, permissions) {
+                    val isDefaultAssistant = remember(context, permissions, setupRefreshTick) {
                         com.jarvis.assistant.voice.JovinVoiceInteractionService.isDefaultAssistant(context)
+                    }
+                    val batteryUnrestricted = remember(context, permissions, setupRefreshTick) {
+                        permissions.batteryOptimizationIgnored || runCatching {
+                            val pm = context.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
+                            pm?.isIgnoringBatteryOptimizations(context.packageName) == true
+                        }.getOrDefault(false)
+                    }
+                    val a11yReady = remember(context, permissions, setupRefreshTick) {
+                        permissions.accessibilityEnabled ||
+                            com.jarvis.assistant.JarvisAccessibilityService.isConnected(context)
                     }
                     val setupItems = buildList {
                         if (!hasMicPermission) {
                             add("Microphone" to { onOpenSheet(ActiveModalSheet.SETTINGS) })
                         }
-                        if (!permissions.accessibilityEnabled) {
+                        if (!a11yReady) {
                             add("Screen Control" to {
                                 runCatching {
                                     context.startActivity(
@@ -395,11 +432,14 @@ fun HomeHubScreen(
                         if (!isDefaultAssistant) {
                             add("Power-Button Assistant" to {
                                 val opened = com.jarvis.assistant.voice.JovinVoiceInteractionService
-                                    .openDefaultAssistantSettings(context)
+                                    .openDefaultAssistantSettings(
+                                        context = context,
+                                        roleRequestLauncher = { roleIntent -> assistantRoleLauncher.launch(roleIntent) }
+                                    )
                                 if (!opened) onOpenSheet(ActiveModalSheet.SETTINGS)
                             })
                         }
-                        if (!permissions.batteryOptimizationIgnored) {
+                        if (!batteryUnrestricted) {
                             add("Unrestricted Battery" to {
                                 runCatching {
                                     context.startActivity(
@@ -413,34 +453,58 @@ fun HomeHubScreen(
                             })
                         }
                     }
-                    if (setupItems.isNotEmpty()) {
+                    if (!quickSetupDismissed && setupItems.isNotEmpty()) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .widthIn(max = 390.dp)
                                 .claySurface(palette, cornerRadius = 18.dp, elevationDp = 2.dp)
-                                .padding(horizontal = 13.dp, vertical = 10.dp)
+                                .padding(start = 13.dp, end = 4.dp, top = 4.dp, bottom = 8.dp)
                                 .testTag("home_guided_setup_card"),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Row(
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                LucideShieldCheckVector(
-                                    size = 13.dp,
-                                    tint = palette.terracottaAccentText
-                                )
-                                Text(
-                                    text = "Quick setup (${setupItems.size} left)",
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    ),
-                                    color = palette.ink
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    LucideShieldCheckVector(
+                                        size = 13.dp,
+                                        tint = palette.terracottaAccentText
+                                    )
+                                    Text(
+                                        text = "Quick setup (${setupItems.size} left)",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = palette.ink
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        quickSetupDismissed = true
+                                        com.jarvis.assistant.voice.JovinVoiceInteractionService
+                                            .setQuickSetupDismissed(context, true)
+                                    },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("home_guided_setup_dismiss_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "Dismiss quick setup",
+                                        tint = palette.inkMuted,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
                             androidx.compose.foundation.layout.FlowRow(
+                                modifier = Modifier.padding(end = 9.dp),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {

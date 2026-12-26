@@ -2079,7 +2079,23 @@ fun SettingsSheet(
 
         // 5B-2. Power-Button Digital Assistant (strictly AFTER gemini_api_key_card to keep index 13 intact)
         item(key = "default_digital_assistant_card") {
-            val isDefaultAssistant = remember(context) {
+            val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+            var assistantCheckTick by remember { mutableIntStateOf(0) }
+            DisposableEffect(lifecycleOwner) {
+                val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                    if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                        assistantCheckTick++
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(obs)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+            }
+            val roleLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                contract = androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+            ) {
+                assistantCheckTick++
+            }
+            val isDefaultAssistant = remember(context, assistantCheckTick) {
                 com.jarvis.assistant.voice.JovinVoiceInteractionService.isDefaultAssistant(context)
             }
             Row(
@@ -2116,7 +2132,10 @@ fun SettingsSheet(
                     enforceMinTouchTarget = true,
                     onClick = {
                         val opened = com.jarvis.assistant.voice.JovinVoiceInteractionService
-                            .openDefaultAssistantSettings(context)
+                            .openDefaultAssistantSettings(
+                                context = context,
+                                roleRequestLauncher = { roleIntent -> roleLauncher.launch(roleIntent) }
+                            )
                         if (!opened) {
                             android.widget.Toast.makeText(
                                 context,

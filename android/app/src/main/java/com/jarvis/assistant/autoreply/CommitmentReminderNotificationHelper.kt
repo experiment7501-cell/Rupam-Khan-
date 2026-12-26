@@ -39,7 +39,7 @@ object CommitmentReminderNotificationHelper {
 
         val mainChannel = NotificationChannel(
             CHANNEL_COMMITMENT_REMINDERS,
-            "JARVIS Follow-Up & Commitment Reminders",
+            "Jovin Follow-Up & Commitment Reminders",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
             description = "Proactive voice & visual reminders for extracted chat commitments."
@@ -50,7 +50,7 @@ object CommitmentReminderNotificationHelper {
 
         val fgsChannel = NotificationChannel(
             CHANNEL_COMMITMENT_FGS,
-            "JARVIS Proactive Voice Playback",
+            "Jovin Proactive Voice Playback",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
             description = "Short-lived background audio playback for spoken commitment reminders."

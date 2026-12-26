@@ -798,19 +798,79 @@ class NativeToolExecutor(
                 } else {
                     ""
                 }
+                // Check lock-screen safety before attempting app-control launch
+                val keyguardLocked = runCatching {
+                    val km = appContext.getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
+                    km?.isKeyguardLocked == true
+                }.getOrDefault(false)
+                val lockedPrompt = com.jarvis.assistant.voice.AssistTriggerActivity.resolveLockedActionMessage(
+                    isKeyguardLocked = keyguardLocked,
+                    isAppControlAction = true
+                )
+                if (lockedPrompt != null) {
+                    return JSONObject()
+                        .put("ok", false)
+                        .put("status", "DEVICE_LOCKED")
+                        .put("stepsExecuted", 0)
+                        .put("message", lockedPrompt)
+                }
+                // Root-cause fix for Bug 2 (Goals=3, Find=0, WRONG_FOREGROUND_APP):
+                // Autonomously launch and verify the target app FIRST whenever Jovin or another app is on screen!
+                if (expectedPkg.isNotBlank()) {
+                    val currentFg = JarvisAccessibilityService.getInstance()?.foregroundPackageName.orEmpty()
+                    if (!currentFg.equals(expectedPkg, ignoreCase = true)) {
+                        val launchRes = withContext(automationDispatcher) {
+                            deviceController.dynamicDirectory.launchAndVerify(
+                                expectedPackage = expectedPkg,
+                                verifyTimeoutMs = 3_000L
+                            )
+                        }
+                        if (!launchRes.verified) {
+                            return JSONObject()
+                                .put("ok", false)
+                                .put("status", launchRes.errorCode)
+                                .put("errorCode", launchRes.errorCode)
+                                .put("expectedPackage", expectedPkg)
+                                .put("actualPackage", launchRes.actualPackage)
+                                .put("balMode", launchRes.usedBalMode)
+                                .put("stepsExecuted", 0)
+                                .put("message", launchRes.message)
+                        }
+                    }
+                }
+                com.jarvis.assistant.overlay.SystemOverlayMicroPillController.updateState(
+                    isAgentActive = true,
+                    statusLabel = if (appHint.isNotBlank()) "Opening $appHint..." else "Working..."
+                )
                 when (
-                    val leased = VisionFrameArbitrator.withAutomationLease(
-                        reason = "Autonomous goal: ${goal.take(40)}"
-                    ) {
-                        withContext(automationDispatcher) {
-                            persistentAutonomousAgent.runGoal(
-                                goal = goal,
-                                appHint = appHint,
-                                apiKey = resolvedApiKey,
-                                taskEpoch = taskEpoch,
-                                allowExtendedSteps = args.optBoolean("allow_extended_steps", false),
-                                optionalGuideHints = optionalHints,
-                                expectedPackage = expectedPkg
+                    val leased = try {
+                        VisionFrameArbitrator.withAutomationLease(
+                            reason = "Autonomous goal: ${goal.take(40)}"
+                        ) {
+                            withContext(automationDispatcher) {
+                                persistentAutonomousAgent.runGoal(
+                                    goal = goal,
+                                    appHint = appHint,
+                                    apiKey = resolvedApiKey,
+                                    taskEpoch = taskEpoch,
+                                    allowExtendedSteps = args.optBoolean("allow_extended_steps", false),
+                                    optionalGuideHints = optionalHints,
+                                    expectedPackage = expectedPkg
+                                )
+                            }
+                        }
+                    } finally {
+                        val pending = persistentAutonomousAgent.currentPendingConfirmation()
+                        if (pending != null) {
+                            com.jarvis.assistant.overlay.SystemOverlayMicroPillController.updateState(
+                                isAgentActive = true,
+                                statusLabel = pending.prompt,
+                                pendingConfirmationPrompt = pending.prompt
+                            )
+                        } else {
+                            com.jarvis.assistant.overlay.SystemOverlayMicroPillController.updateState(
+                                isAgentActive = false,
+                                pendingConfirmationPrompt = null
                             )
                         }
                     }
@@ -1860,6 +1920,18 @@ class NativeToolExecutor(
                     .put("memories", arr)
                     .put("message", "Loaded ${vault.memories.value.size} memories.")
             }
+        }
+    }
+
+    /** Routes mid-task incoming live user speech directly to AndroidAutonomousAgent steering mailbox. */
+    fun handleLiveSteeringUtterance(utterance: String): SteeringUtteranceResult =
+        persistentAutonomousAgent.handleLiveSteeringUtterance(utterance)
+
+    /** Resolves any pending Tier-C agent confirmation tapped from the system-wide top micro-pill. */
+    suspend fun resolvePendingAgentConfirmation(approved: Boolean): AutonomousAgentOutcome? {
+        if (persistentAutonomousAgent.currentPendingConfirmation() == null) return null
+        return withContext(automationDispatcher) {
+            persistentAutonomousAgent.resolvePendingConfirmation(approved = approved)
         }
     }
 }

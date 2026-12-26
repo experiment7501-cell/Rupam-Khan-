@@ -402,25 +402,31 @@ object UniversalScreenGrounder {
             val root = runCatching { service.rootInActiveWindow }.getOrNull()
             if (root != null) {
                 val winPkg = root.packageName?.toString().orEmpty()
-                val nodes = mutableListOf<ObservedNode>()
-                val privacyStripped = isPrivacyBlockedPackage(winPkg)
-                if (!privacyStripped) {
-                    collectNodes(root, 0, 0, -1, nodes, ownsNode = true)
-                } else {
+                val isSelfOverlayInBg = winPkg == service.packageName &&
+                    !com.jarvis.assistant.hyperawareness.BackgroundSurvivalLocks.isAppCurrentlyInForeground()
+                if (isSelfOverlayInBg) {
                     safeRecycle(root)
-                }
-                rawWindows.add(
-                    ObservedWindow(
-                        windowId = 0,
-                        type = ObservedWindowType.APPLICATION,
-                        packageName = winPkg,
-                        bounds = ScreenRect(0, 0, widthPx, heightPx),
-                        isActive = true,
-                        isFocused = true,
-                        isDataSensitiveStripped = privacyStripped || nodes.any { it.isAccessibilityDataSensitive },
-                        nodes = nodes
+                } else {
+                    val nodes = mutableListOf<ObservedNode>()
+                    val privacyStripped = isPrivacyBlockedPackage(winPkg)
+                    if (!privacyStripped) {
+                        collectNodes(root, 0, 0, -1, nodes, ownsNode = true)
+                    } else {
+                        safeRecycle(root)
+                    }
+                    rawWindows.add(
+                        ObservedWindow(
+                            windowId = 0,
+                            type = ObservedWindowType.APPLICATION,
+                            packageName = winPkg,
+                            bounds = ScreenRect(0, 0, widthPx, heightPx),
+                            isActive = true,
+                            isFocused = true,
+                            isDataSensitiveStripped = privacyStripped || nodes.any { it.isAccessibilityDataSensitive },
+                            nodes = nodes
+                        )
                     )
-                )
+                }
             }
         }
 

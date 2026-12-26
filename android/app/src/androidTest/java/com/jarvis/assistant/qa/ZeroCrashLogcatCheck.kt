@@ -130,7 +130,8 @@ class ZeroCrashLogcatCheck {
                 while (reader.readLine().also { line = it } != null) {
                     val l = line.orEmpty()
                     if (l.contains("FATAL EXCEPTION") ||
-                        (l.contains("AndroidRuntime") && l.contains("com.jarvis.assistant")) ||
+                        (l.contains("AndroidRuntime") && (l.contains("com.rupamkhan.jovin") || l.contains("com.jarvis.assistant"))) ||
+                        l.contains("ANR in com.rupamkhan.jovin") ||
                         l.contains("ANR in com.jarvis.assistant")
                     ) {
                         matches.add(l)

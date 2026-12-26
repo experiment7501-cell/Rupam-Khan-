@@ -79,7 +79,7 @@ object OemCompatibilityWizard {
                 "XIAOMI_HYPEROS" to "Xiaomi/HyperOS detected: Enable Background Autostart, set Battery Saver to 'No Restrictions', and grant 'Display pop-up windows while running in the background'."
 
             lowerMfg.contains("samsung") ->
-                "SAMSUNG_ONEUI" to "Samsung One UI detected: Set Battery usage to 'Unrestricted' and add JARVIS to 'Never auto sleeping apps' in Device Care."
+                "SAMSUNG_ONEUI" to "Samsung One UI detected: Set Battery usage to 'Unrestricted' and add Jovin to 'Never auto sleeping apps' in Device Care."
 
             lowerMfg.contains("oppo") ->
                 "OPPO_COLOROS" to "Oppo ColorOS detected: Enable 'Allow Auto-launch' and 'Allow Background Activity' in App Management -> Battery Usage."
@@ -163,7 +163,7 @@ object OemCompatibilityWizard {
                 key = "voice_and_dial",
                 title = "Microphone & Direct Dialing",
                 granted = voiceAndDialGranted,
-                description = "Supports JARVIS Live voice sessions and direct outbound dialing via Android Phone"
+                description = "Supports Jovin Live voice sessions and direct outbound dialing via Android Phone"
             ),
             OemPermissionCheckItem(
                 key = "contacts_lookup",
@@ -173,7 +173,7 @@ object OemCompatibilityWizard {
             ),
             OemPermissionCheckItem(
                 key = "accessibility_service",
-                title = "JARVIS Accessibility Service (Messaging Automation)",
+                title = "Jovin Accessibility Service (Messaging Automation)",
                 granted = accessibilityEnabled,
                 description = "Automates WhatsApp, Telegram, and Instagram message flows and screen vision"
             ),

@@ -39,8 +39,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -1369,8 +1371,19 @@ fun DeveloperVaultSheet(
                             modifier = Modifier.testTag("dev_vault_hw_call_aec_switch")
                         )
                     }
+                    val vaultLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+                    var assistHealthTick by remember { mutableIntStateOf(0) }
+                    DisposableEffect(vaultLifecycleOwner) {
+                        val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                                assistHealthTick++
+                            }
+                        }
+                        vaultLifecycleOwner.lifecycle.addObserver(obs)
+                        onDispose { vaultLifecycleOwner.lifecycle.removeObserver(obs) }
+                    }
                     val uiaReady = com.jarvis.assistant.JarvisAccessibilityService.getInstance() != null
-                    val defaultAssistReady = remember(context) {
+                    val defaultAssistReady = remember(context, assistHealthTick) {
                         com.jarvis.assistant.voice.JovinVoiceInteractionService.isDefaultAssistant(context)
                     }
                     val proceduralMemoryCount = remember(context) {

@@ -830,7 +830,7 @@ class AndroidAutonomousAgent(
         const val MAX_GOAL_STEPS = 12
         const val ACTIVE_TIMEOUT_MS = 60_000L
         private val TIER_C_REGEX = Regex(
-            "\\b(?:pay|pay\\s+now|place\\s+order|buy\\s+now|checkout|proceed\\s+to\\s+pay|send\\s+money|send\\s+message|delete|remove\\s+permanently|uninstall|confirm\\s+order|transfer)\\b",
+            "\\b(?:unfollow|pay|pay\\s+now|place\\s+order|buy\\s+now|checkout|proceed\\s+to\\s+pay|send\\s+money|send\\s+message|delete|remove\\s+permanently|uninstall|confirm\\s+order|confirm\\s+booking|book\\s+(?:ride|cab|auto|bike|ticket|now)|transfer)\\b",
             RegexOption.IGNORE_CASE
         )
         private val SAFE_POPUP_CONTEXT_REGEX = Regex(

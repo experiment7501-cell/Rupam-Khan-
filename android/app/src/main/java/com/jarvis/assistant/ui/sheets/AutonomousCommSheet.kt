@@ -2070,7 +2070,7 @@ fun AutonomousCommSheet(
             item(key = "comm_profile_card") {
                 val cleanName = userNameDraft.trim()
                 val cleanHonorific = if (honorificDraft.equals("None", ignoreCase = true)) "" else honorificDraft.trim()
-                val cleanAssistant = assistantDraft.trim().ifBlank { "JARVIS" }
+                val cleanAssistant = assistantDraft.trim().ifBlank { "Jovin" }
                 val addressedOwner = when {
                     cleanName.isEmpty() -> cleanHonorific.ifEmpty { "Dost" }
                     cleanHonorific.isEmpty() -> cleanName
@@ -2221,7 +2221,7 @@ fun AutonomousCommSheet(
                         tone = ClayTone.PRIMARY,
                         cornerRadius = 14.dp,
                         onClick = {
-                            val finalAssistantName = assistantDraft.trim().ifBlank { "JARVIS" }
+                            val finalAssistantName = assistantDraft.trim().ifBlank { "Jovin" }
                             onUpdateIdentity(
                                 userNameDraft.trim(),
                                 if (honorificDraft.equals("None", ignoreCase = true)) "" else honorificDraft.trim(),

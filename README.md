@@ -1,11 +1,11 @@
 <p align="center">
-  <a href="../../releases/latest/download/JARVIS-AI-Assistant-latest.apk">
+  <a href="../../releases/latest/download/Jovin-AI-Assistant-latest.apk">
     <img src="docs/assets/jarvis-hero-banner.svg" alt="Jovin — Universal Native Android &amp; Windows PC Agentic Companion created by Rupam Khan" width="100%" />
   </a>
 </p>
 
 <p align="center">
-  <a href="../../releases/latest/download/JARVIS-AI-Assistant-latest.apk">
+  <a href="../../releases/latest/download/Jovin-AI-Assistant-latest.apk">
     <img src="docs/assets/jarvis-download-apk.svg" alt="Download Jovin for Android — Official Signed APK" width="668" />
   </a>
 </p>
@@ -21,7 +21,7 @@
 </p>
 
 <p align="center">
-  <sub>Created &amp; Engineered by <strong>Rupam Khan</strong> &nbsp;·&nbsp; Package: <code>com.jarvis.assistant</code> &nbsp;·&nbsp; Direct Signed Release</sub>
+  <sub>Created &amp; Engineered by <strong>Rupam Khan</strong> &nbsp;·&nbsp; Package: <code>com.rupamkhan.jovin</code> &nbsp;·&nbsp; Direct Signed Release</sub>
 </p>
 
 <p align="center">
@@ -112,7 +112,7 @@ Useful installer flags: `-ShowQR` (re-open pairing QR), `-ResetPair` (generate f
 ## Quick Start Guide (Under 2 Minutes)
 
 ### Android (3 Steps)
-1. **Download & Install:** Tap [**Download Jovin for Android**](../../releases/latest/download/JARVIS-AI-Assistant-latest.apk) and install the APK.
+1. **Download & Install:** Tap [**Download Jovin for Android**](../../releases/latest/download/Jovin-AI-Assistant-latest.apk) and install the APK.
 2. **Add Your API Key:** Open **Settings → API Key**, tap **`Create Key`**, generate a Gemini key, paste it in, and tap **Save Key**.
 3. **Enable Core Permissions:** Turn on **Battery Unrestricted**, **Exact Alarms**, and **Accessibility / Notification Access**.
 
@@ -129,7 +129,7 @@ Useful installer flags: `-ShowQR` (re-open pairing QR), `-ResetPair` (generate f
 
 | Path | Description |
 | :--- | :--- |
-| `android/` | Native Android app (`com.jarvis.assistant`, Kotlin, Jetpack Compose, **114 capabilities**, **18 Sky RPCs**, SQLite v23, Universal OODA Agent, BT/AEC audio, FGS survival) |
+| `android/` | Native Android app (`com.rupamkhan.jovin`, Kotlin, Jetpack Compose, **114 capabilities**, **18 Sky RPCs**, SQLite v23, Universal OODA Agent, BT/AEC audio, FGS survival) |
 | `pc_daemon/` | Windows PC Companion (`pc_daemon`, **113 capabilities**, **18 Sky RPCs**, 4-Tier Execution Ladder, Chrome CDP, WinRT OCR, Durable WAL Jobs, Conditional Watchers, Glass Command Pill, System Tray, `<1ms` Win32 hooks, 1-Click PS 5.1 Installer) |
 | `docs/assets/` | Inline SVG showcase visuals |
 | `.github/workflows/` | Automated CI verification, Android builds, and Windows `pc_daemon` checks |
@@ -143,7 +143,7 @@ Useful installer flags: `-ShowQR` (re-open pairing QR), `-ResetPair` (generate f
 
 - **Creator:** Rupam Khan (`rupamkhan753` · `experiment7501-cell`)
 - **Product:** Jovin — Universal Android & Windows PC Agentic Companion (`versionName 7.5.0`, `DAEMON_VERSION 7.5.0`)
-- **Android Application ID:** `com.jarvis.assistant` (preserved for seamless in-place updates)
+- **Android Application ID:** `com.rupamkhan.jovin` (Play Store-ready direct signed release)
 - **Windows Data Directory:** `%LOCALAPPDATA%\JarvisPcDaemon` (preserved for seamless upgrades)
 
 </details>

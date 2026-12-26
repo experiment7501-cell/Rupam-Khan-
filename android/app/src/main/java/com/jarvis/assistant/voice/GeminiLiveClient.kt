@@ -1387,7 +1387,7 @@ class GeminiLiveClient(
         val errObj = msg.optJSONObject("error")
         if (errObj != null) {
             val code = errObj.optInt("code", 0)
-            val errMessage = errObj.optString("message", "JARVIS Live error")
+            val errMessage = errObj.optString("message", "Jovin Live error")
             val lower = errMessage.lowercase()
             val activeList = resolvedLiveCandidates.get()
             val curCandidate = activeList.getOrNull(modelCandidateIndex.get())
@@ -1456,7 +1456,7 @@ class GeminiLiveClient(
             if (!setupComplete.get() && isModelRejectedReason(code, lower)) {
                 strippedOptionalSetupFields.clear()
                 runCatching { ws.close(1000, "Trying fallback model") }
-                advanceCandidateOrRefreshAndRetry("JARVIS Live connection unavailable: $errMessage")
+                advanceCandidateOrRefreshAndRetry("Jovin Live connection unavailable: $errMessage")
                 return
             }
             val recentWhisperWindow = (System.currentTimeMillis() - lastWhisperSentAtMs.get()) in 0L..5_000L
