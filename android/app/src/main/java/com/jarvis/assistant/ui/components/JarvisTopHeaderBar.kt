@@ -115,7 +115,7 @@ fun JarvisTopHeaderBar(
             val narrow = maxWidth < 375.dp
             val tileSize = if (narrow) 36.dp else 40.dp
             val tileCorner = if (narrow) 12.dp else 13.dp
-            val tileSpacing = if (narrow) 5.dp else 6.dp
+            val tileSpacing = if (narrow) 0.dp else 2.dp
             val iconSize = if (narrow) 17.dp else 18.dp
             val brandBadgeSize = if (narrow) 31.dp else 33.dp
 
