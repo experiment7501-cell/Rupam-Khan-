@@ -123,15 +123,15 @@ object JovinSelfDiagnosticAnalyzer {
         }
 
         val maxStaleDrops = maxOf(
-            snapshot?.stalePcmDroppedCount ?: 0,
+            snapshot?.stalePcmDroppedCount ?: 0L,
             events.filter { it.domain == FlightDomain.AUDIO_TTS }
-                .mapNotNull { it.meta["stale_drops"]?.toIntOrNull() }
-                .maxOrNull() ?: 0
+                .mapNotNull { it.meta["stale_drops"]?.toLongOrNull() }
+                .maxOrNull() ?: 0L
         )
-        if (maxStaleDrops > 50) {
+        if (maxStaleDrops > 50L) {
             verdict = SubsystemVerdict.RED
             anomalies.add("Excessive stale PCM drops ($maxStaleDrops)")
-        } else if (maxStaleDrops > 20) {
+        } else if (maxStaleDrops > 20L) {
             if (verdict == SubsystemVerdict.GREEN) verdict = SubsystemVerdict.YELLOW
             anomalies.add("Stale PCM drops ($maxStaleDrops > 20)")
         }
