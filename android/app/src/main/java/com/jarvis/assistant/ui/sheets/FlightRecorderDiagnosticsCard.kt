@@ -92,7 +92,7 @@ fun FlightRecorderDiagnosticsCard(
     defaultAssistEnabled: Boolean
 ) {
     val context = LocalContext.current
-    val palette = JarvisTheme.colors
+    val palette = JarvisTheme.clay
     val scope = rememberCoroutineScope()
     val eventsVersion by JovinFlightRecorder.eventsVersion.collectAsState()
 
