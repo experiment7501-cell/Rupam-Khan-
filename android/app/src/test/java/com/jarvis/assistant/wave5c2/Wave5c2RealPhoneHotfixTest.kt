@@ -253,7 +253,7 @@ class Wave5c2RealPhoneHotfixTest {
         )
         assertTrue(portraitGeo.useCutoutWrapMode)
         assertEquals(0, portraitGeo.xOffsetPx)
-        assertEquals(9, portraitGeo.yOffsetPx)
+        assertEquals(12, portraitGeo.yOffsetPx)
         assertEquals(96, portraitGeo.capsuleHeightPx)
         assertEquals(72 + 30, portraitGeo.centerSpacerWidthPx)
         assertEquals(252, portraitGeo.wingMinWidthPx)

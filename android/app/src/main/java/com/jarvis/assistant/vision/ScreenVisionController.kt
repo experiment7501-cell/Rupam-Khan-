@@ -79,7 +79,18 @@ class ScreenVisionController(
     @Volatile
     private var onStateChangedCallback: ((Boolean, String) -> Unit)? = null
 
+    private val trimHook: () -> Unit = {
+        latestCachedFrame.set(null)
+        previousFrameBytes = null
+        if (!ScreenVisionGate.isScreenVisionStreamActive()) {
+            while (frameChannel.tryReceive().isSuccess) {
+                // Drain queued idle decode frames immediately on TRIM_MEMORY_UI_HIDDEN
+            }
+        }
+    }
+
     init {
+        com.jarvis.assistant.diagnostics.MemoryTrimCoordinator.registerUiHiddenHook(trimHook)
         dispatchScope.launch {
             for (packet in frameChannel) {
                 if (ScreenVisionGate.isPaused() || packet.generationId != ScreenVisionGate.currentGeneration()) {
@@ -344,6 +355,7 @@ class ScreenVisionController(
      */
     fun release() {
         if (!released.compareAndSet(false, true)) return
+        com.jarvis.assistant.diagnostics.MemoryTrimCoordinator.unregisterUiHiddenHook(trimHook)
         stop()
         detach()
         runCatching { frameChannel.close() }

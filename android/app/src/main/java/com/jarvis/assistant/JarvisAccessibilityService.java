@@ -12569,21 +12569,7 @@ public class JarvisAccessibilityService extends AccessibilityService {
     @Override
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
-        com.jarvis.assistant.diagnostics.FlightSeverity sev =
-            (level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_MODERATE)
-                ? com.jarvis.assistant.diagnostics.FlightSeverity.WARN
-                : com.jarvis.assistant.diagnostics.FlightSeverity.DEBUG;
-        java.util.Map<String, String> meta = new java.util.HashMap<>();
-        meta.put("level", String.valueOf(level));
-        meta.put("source", "a11y");
-        com.jarvis.assistant.diagnostics.JovinFlightRecorder.record(
-            com.jarvis.assistant.diagnostics.FlightDomain.SYSTEM_HEALTH,
-            sev,
-            "TRIM_MEMORY",
-            "AccessibilityService onTrimMemory level=" + level,
-            null,
-            meta
-        );
+        com.jarvis.assistant.diagnostics.MemoryTrimCoordinator.onTrimMemory("a11y", level);
     }
 
     @Override

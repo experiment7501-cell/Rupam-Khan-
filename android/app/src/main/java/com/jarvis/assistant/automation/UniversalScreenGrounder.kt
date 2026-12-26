@@ -518,4 +518,46 @@ object UniversalScreenGrounder {
             before.packageName != after.packageName ||
             before.elementCount != after.elementCount
     }
+
+    /**
+     * Soft-priority Tier-1 grounding boost using verified [ProceduralHint] entries.
+     * STRICT DRIFT GUARD: checks that `liveForegroundPackage` matches `hint.packageName`
+     * before boosting any element. Returns `matchedHintId` alongside reordered elements so
+     * callers can call `recordHintMiss()` if the hinted node is absent on live screen!
+     */
+    @JvmStatic
+    fun boostElementsWithProceduralHint(
+        elements: List<GroundedUiElement>,
+        liveForegroundPackage: String,
+        hints: List<com.jarvis.assistant.memory.ProceduralHint>
+    ): Pair<List<GroundedUiElement>, String?> {
+        if (elements.isEmpty() || hints.isEmpty() || liveForegroundPackage.isBlank()) {
+            return elements to null
+        }
+        val fg = liveForegroundPackage.trim()
+        val compatible = hints.firstOrNull { h ->
+            h.packageName.equals(fg, ignoreCase = true) && h.targetSemanticHint.isNotBlank()
+        } ?: return elements to null
+
+        val needle = compatible.targetSemanticHint.trim().lowercase()
+        val boostedIdx = elements.indexOfFirst { el ->
+            !el.isPassword && (
+                el.viewId.equals(needle, ignoreCase = true) ||
+                    el.viewId.lowercase().endsWith(needle) ||
+                    el.label.equals(needle, ignoreCase = true) ||
+                    el.label.lowercase().contains(needle)
+                )
+        }
+        if (boostedIdx < 0) {
+            return elements to compatible.id
+        }
+        val target = elements[boostedIdx]
+        val reordered = buildList(elements.size) {
+            add(target)
+            for (i in elements.indices) {
+                if (i != boostedIdx) add(elements[i])
+            }
+        }
+        return reordered to null
+    }
 }

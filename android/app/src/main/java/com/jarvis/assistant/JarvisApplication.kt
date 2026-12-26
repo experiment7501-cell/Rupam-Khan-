@@ -2,9 +2,8 @@ package com.jarvis.assistant
 
 import android.app.Application
 import com.jarvis.assistant.autoreply.UserConfigRepository
-import com.jarvis.assistant.diagnostics.FlightDomain
-import com.jarvis.assistant.diagnostics.FlightSeverity
 import com.jarvis.assistant.diagnostics.JovinFlightRecorder
+import com.jarvis.assistant.diagnostics.MemoryTrimCoordinator
 import com.jarvis.assistant.hyperawareness.BackgroundSurvivalLocks
 
 /**
@@ -28,17 +27,6 @@ class JarvisApplication : Application() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        val severity = if (level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_MODERATE) {
-            FlightSeverity.WARN
-        } else {
-            FlightSeverity.DEBUG
-        }
-        JovinFlightRecorder.record(
-            domain = FlightDomain.SYSTEM_HEALTH,
-            severity = severity,
-            event = "TRIM_MEMORY",
-            message = "Application onTrimMemory level=$level",
-            meta = mapOf("level" to level.toString())
-        )
+        MemoryTrimCoordinator.onTrimMemory("application", level)
     }
 }

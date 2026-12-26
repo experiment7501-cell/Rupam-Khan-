@@ -164,6 +164,9 @@ fun JarvisApp(
     val autoReplyHistoryState by viewModel.autoReplyHistoryState.collectAsStateWithLifecycle()
     val unbriefedAutoReplySummary by viewModel.unbriefedAutoReplySummary.collectAsStateWithLifecycle()
     val autonomousCommInitialTab by viewModel.autonomousCommInitialTab.collectAsStateWithLifecycle()
+    val showAccessibilityDisclosure by viewModel.showAccessibilityDisclosure.collectAsStateWithLifecycle()
+    val eyeFreeVoiceModeEnabled by viewModel.eyeFreeVoiceModeEnabled.collectAsStateWithLifecycle()
+    val learnedAppHintsCount by viewModel.learnedAppHintsCount.collectAsStateWithLifecycle()
     val oemCompatibilityReport by viewModel.oemCompatibilityReport.collectAsStateWithLifecycle()
     val zeroTouchTunnelSnapshot by viewModel.zeroTouchTunnelSnapshot.collectAsStateWithLifecycle()
     val lastExportedPcBundle by viewModel.lastExportedPcBundle.collectAsStateWithLifecycle()
@@ -519,7 +522,8 @@ fun JarvisApp(
                                     bondStage = bondState.effectiveStageAt(
                                         nowMs = nowMs,
                                         socialReceptivityScore = autoReplyConfig.socialReceptivityScore
-                                    )
+                                    ),
+                                    onRequestAccessibilityWithDisclosure = viewModel::requestOpenAccessibilitySettings
                                 )
                             } else {
                                 val resolvedChatHeaderTitle = remember(activeSession) {
@@ -882,6 +886,10 @@ fun JarvisApp(
                                     onMissingMicPermission = onRequestRuntimePermissions
                                 )
                             },
+                            eyeFreeVoiceModeEnabled = eyeFreeVoiceModeEnabled,
+                            onToggleEyeFreeVoiceMode = viewModel::setEyeFreeVoiceModeEnabled,
+                            learnedAppHintsCount = learnedAppHintsCount,
+                            onClearLearnedAppHints = viewModel::clearLearnedAppHints,
                             onSaveApiKey = viewModel::saveGeminiApiKey,
                             onTestVoice = { viewModel.previewVoiceEngine() },
                             onPreviewVoiceEngine = viewModel::previewVoiceEngine,
@@ -917,7 +925,13 @@ fun JarvisApp(
                             onExportOfflinePcBundle = viewModel::exportOfflinePcDaemonBundle,
                             onShareExportedPcBundle = viewModel::shareExportedPcDaemonBundle,
                             onRequestRuntimePermissions = onRequestRuntimePermissions,
-                            onOpenSystemSettings = viewModel.deviceController::openAndroidSettingsScreen,
+                            onOpenSystemSettings = { screen ->
+                                if (screen == "accessibility") {
+                                    viewModel.requestOpenAccessibilitySettings()
+                                } else {
+                                    viewModel.deviceController.openAndroidSettingsScreen(screen)
+                                }
+                            },
                             onRefreshPermissions = viewModel::refreshPermissionsHealth,
                             onCopyDiagnostics = {
                                 viewModel.showToast("Redacted diagnostics copied.")
@@ -1153,6 +1167,17 @@ fun JarvisApp(
                 onExploreApp = viewModel::completeWelcomeExploreApp,
                 onAddKey = viewModel::completeWelcomeAddKey,
                 onCloseManual = viewModel::closeQuickGuide
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showAccessibilityDisclosure,
+            enter = if (reducedMotion) EnterTransition.None else fadeIn(animationSpec = tween(180)),
+            exit = if (reducedMotion) ExitTransition.None else fadeOut(animationSpec = tween(180))
+        ) {
+            com.jarvis.assistant.ui.onboarding.AccessibilityDisclosureScreen(
+                onAgreeAndOpenSettings = viewModel::onAccessibilityDisclosureAgreed,
+                onDeclineNotNow = viewModel::onAccessibilityDisclosureDeclined
             )
         }
         }

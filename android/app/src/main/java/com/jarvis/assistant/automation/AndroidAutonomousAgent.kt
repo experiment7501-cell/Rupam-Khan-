@@ -42,18 +42,23 @@ data class PendingTierCConfirmation(
 data class ActiveGoalSessionSnapshot(
     val goalId: String = "",
     val goalText: String = "",
-    val status: String = "IDLE", // IDLE | RUNNING | AWAITING_CONFIRMATION | COMPLETED | FAILED | CANCELLED | BLOCKED
+    val status: String = "IDLE", // IDLE | RUNNING | AWAITING_CONFIRMATION | AWAITING_CLARIFICATION | COMPLETED | FAILED | CANCELLED | BLOCKED
     val currentStep: String = "",
     val stepsExecuted: Int = 0,
     val confirmationId: String = "",
+    val expectedPackageName: String = "",
     val lastOutcomeMessage: String = "",
     val updatedAtMs: Long = 0L
 )
 
-/** Thread-safe live & last-known goal session holder for mid-call continuity ("kya hua usko?"). */
+/** Thread-safe live & last-known goal session holder for mid-call continuity ("kya hua usko?") + 10-step breadcrumb stack. */
 object ActiveGoalSession {
+    const val MAX_BREADCRUMBS = 10
+
     @Volatile
     private var snapshot: ActiveGoalSessionSnapshot = ActiveGoalSessionSnapshot()
+    private val breadcrumbLock = Any()
+    private val breadcrumbStack = ArrayDeque<NavigationBreadcrumb>(MAX_BREADCRUMBS)
 
     @JvmStatic
     fun current(): ActiveGoalSessionSnapshot = snapshot
@@ -66,6 +71,7 @@ object ActiveGoalSession {
         currentStep: String = snapshot.currentStep,
         stepsExecuted: Int = snapshot.stepsExecuted,
         confirmationId: String = snapshot.confirmationId,
+        expectedPackageName: String = snapshot.expectedPackageName,
         lastOutcomeMessage: String = snapshot.lastOutcomeMessage,
         nowMs: Long = System.currentTimeMillis()
     ) {
@@ -76,9 +82,48 @@ object ActiveGoalSession {
             currentStep = currentStep,
             stepsExecuted = stepsExecuted,
             confirmationId = confirmationId,
+            expectedPackageName = expectedPackageName,
             lastOutcomeMessage = lastOutcomeMessage,
             updatedAtMs = nowMs
         )
+        if (status == "COMPLETED" || status == "CANCELLED" || status == "FAILED" || status == "EXHAUSTED") {
+            com.jarvis.assistant.memory.SessionNotetaker.clear()
+        }
+    }
+
+    @JvmStatic
+    fun pushBreadcrumb(packageName: String, screenTitleOrHash: String, nowMs: Long = System.currentTimeMillis()) {
+        val pkg = packageName.trim()
+        val label = screenTitleOrHash.trim().take(64)
+        if (pkg.isEmpty() && label.isEmpty()) return
+        synchronized(breadcrumbLock) {
+            val top = breadcrumbStack.lastOrNull()
+            if (top != null && top.packageName == pkg && top.screenTitleOrHash == label) return
+            while (breadcrumbStack.size >= MAX_BREADCRUMBS) {
+                breadcrumbStack.removeFirst()
+            }
+            breadcrumbStack.addLast(NavigationBreadcrumb(pkg, label, nowMs))
+        }
+    }
+
+    @JvmStatic
+    fun popBreadcrumb(): NavigationBreadcrumb? = synchronized(breadcrumbLock) {
+        if (breadcrumbStack.isEmpty()) null else breadcrumbStack.removeLast()
+    }
+
+    @JvmStatic
+    fun peekPreviousBreadcrumb(): NavigationBreadcrumb? = synchronized(breadcrumbLock) {
+        if (breadcrumbStack.size >= 2) breadcrumbStack[breadcrumbStack.size - 2] else breadcrumbStack.lastOrNull()
+    }
+
+    @JvmStatic
+    fun breadcrumbs(): List<NavigationBreadcrumb> = synchronized(breadcrumbLock) {
+        breadcrumbStack.toList()
+    }
+
+    @JvmStatic
+    fun clearBreadcrumbs() {
+        synchronized(breadcrumbLock) { breadcrumbStack.clear() }
     }
 
     @JvmStatic
@@ -88,6 +133,7 @@ object ActiveGoalSession {
         return when (s.status) {
             "RUNNING" -> "Abhi '${s.goalText.take(48)}' chal raha hai — step ${s.stepsExecuted}: ${s.currentStep.ifBlank { "aage badh raha hoon" }}."
             "AWAITING_CONFIRMATION" -> "Yeh aapke confirm ka wait kar raha hai: ${s.lastOutcomeMessage.ifBlank { s.currentStep }}."
+            "AWAITING_CLARIFICATION" -> "Yeh aapke jawab ka wait kar raha hai: ${s.lastOutcomeMessage.ifBlank { s.currentStep }}."
             "COMPLETED" -> "Pichla kaam ('${s.goalText.take(42)}') poora ho gaya tha: ${s.lastOutcomeMessage.ifBlank { "done." }}"
             else -> "Pichla kaam ('${s.goalText.take(42)}') ruk gaya tha: ${s.lastOutcomeMessage.ifBlank { s.status }}."
         }
@@ -96,6 +142,8 @@ object ActiveGoalSession {
     @JvmStatic
     fun resetForTesting() {
         snapshot = ActiveGoalSessionSnapshot()
+        clearBreadcrumbs()
+        com.jarvis.assistant.memory.SessionNotetaker.clear()
     }
 }
 
@@ -273,6 +321,7 @@ class AndroidAutonomousAgent(
     private val visionEngine: AndroidVisionSomEngine = AndroidVisionSomEngine(),
     private val skillCache: ProceduralSkillCache = ProceduralSkillCache(),
     private val proceduralMemory: ProceduralMemoryStore? = null,
+    private val semanticMemory: com.jarvis.assistant.memory.ProceduralMemoryStore? = null,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val steeringMailbox: AgentSteeringMailbox = AgentSteeringMailbox,
     private val isCallOrLockActive: () -> Boolean = { false }
@@ -375,6 +424,7 @@ class AndroidAutonomousAgent(
         }
         val effEpoch = if (taskEpoch > 0L) taskEpoch else TaskEpochCoordinator.beginNewEpoch()
         val goalId = java.util.UUID.randomUUID().toString()
+        com.jarvis.assistant.memory.SessionNotetaker.beginSession(goalId)
         ActiveGoalSession.update(
             goalId = goalId,
             goalText = cleanGoal,
@@ -382,6 +432,7 @@ class AndroidAutonomousAgent(
             currentStep = "starting",
             stepsExecuted = 0,
             confirmationId = "",
+            expectedPackageName = expectedPackage,
             lastOutcomeMessage = "",
             nowMs = clockMs()
         )
@@ -793,12 +844,34 @@ class AndroidAutonomousAgent(
                     )
                 )
                 if (changed) {
-                    completedSubgoals.add("${planned.action}:${matchedLabel.ifBlank { planned.targetText }.take(16)}")
+                    val stepDesc = "${planned.action}:${matchedLabel.ifBlank { planned.targetText }.take(16)}"
+                    completedSubgoals.add(stepDesc)
                     TaskEpochCoordinator.recordVerifiedStep(
                         epoch = effEpoch,
-                        stepSummary = "${planned.action}:${matchedLabel.ifBlank { planned.targetText }.take(16)}",
+                        stepSummary = stepDesc,
                         screenState = after.packageName
                     )
+                    val screenTitle = after.elements.firstOrNull { !it.isPassword && it.label.isNotBlank() }?.label
+                        ?: after.fingerprint.signatureHash
+                    ActiveGoalSession.pushBreadcrumb(after.packageName, screenTitle, clockMs())
+                    if (deltaVerif.verified && deltaVerif.status == "VERIFIED_SUCCESS") {
+                        val tappedEl = if (planned.targetId > 0) before.findById(planned.targetId) else null
+                        val semanticTarget = tappedEl?.viewId?.takeIf { it.isNotBlank() }
+                            ?: matchedLabel.ifBlank { planned.targetText }
+                        val contextText = before.elements.take(12).joinToString(" ") { it.label }
+                        semanticMemory?.recordVerifiedHint(
+                            packageName = before.packageName,
+                            intentCategory = activeGoal.take(48),
+                            screenContextSignature = before.fingerprint.signatureHash,
+                            targetSemanticHint = semanticTarget,
+                            actionType = planned.action,
+                            verifiedSuccess = true,
+                            isFlagSecure = before.privacyBlocked || before.blockReason == "SENSITIVE_OR_SECURE_SCREEN",
+                            isPasswordNode = tappedEl?.isPassword == true,
+                            screenContextText = contextText,
+                            nowMs = clockMs()
+                        )
+                    }
                 }
                 if (!changed && planned.action in listOf("tap_element", "tap_xy", "scroll")) {
                     zeroLieRetries++
@@ -963,6 +1036,45 @@ class AndroidAutonomousAgent(
             enqueueIfSteering = true
         )
 
+    /** Safe navigation undo ("Wapas jao" / "Pichli screen pe chalo" / "Go back"): executes GLOBAL_ACTION_BACK and verifies screen change. */
+    suspend fun performSafeBackUndo(): AutonomousAgentOutcome {
+        val before = withContext(Dispatchers.Default) { backend.captureSnapshot() }
+        val popped = ActiveGoalSession.popBreadcrumb()
+        val backRes = gestureEngine.performBack()
+        val after = withContext(Dispatchers.Default) { backend.captureSnapshot() }
+        val changed = backRes.ok && UniversalScreenGrounder.hasScreenChanged(before.fingerprint, after.fingerprint)
+        val landedTitle = after.elements.firstOrNull { !it.isPassword && it.label.isNotBlank() }?.label?.take(40)
+            ?: popped?.screenTitleOrHash?.take(40)
+            ?: after.packageName.substringAfterLast('.')
+        return if (changed) {
+            AutonomousAgentOutcome(
+                ok = true,
+                status = "COMPLETED",
+                message = if (landedTitle.isNotBlank()) "Wapas '$landedTitle' par aa gaya." else "Pichli screen par wapas aa gaya.",
+                stepsExecuted = 1
+            )
+        } else {
+            AutonomousAgentOutcome(
+                ok = false,
+                status = "BLOCKED",
+                message = "Pichli screen par wapas jaana confirm nahi ho paya.",
+                stepsExecuted = 0
+            )
+        }
+    }
+
+    /** Returns plain-human 2-3 sentence summary of the current live screen. */
+    suspend fun explainCurrentScreenSimply(): String {
+        val snap = withContext(Dispatchers.Default) { backend.captureSnapshot() }
+        if (snap.privacyBlocked) {
+            return "Ye suraksha wali screen hai, isliye main iska text nahi padh sakta."
+        }
+        return com.jarvis.assistant.voice.EyeFreeAccessibilityNarrator.explainScreenSimply(
+            elements = snap.elements,
+            appName = snap.packageName.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+        )
+    }
+
     private suspend fun executeSingleAction(
         action: PlannedAgentAction,
         screen: GroundedScreenSnapshot,
@@ -1031,6 +1143,22 @@ class AndroidAutonomousAgent(
             .filter { it.length >= 3 && it !in STOP_WORDS }
         val screenSig = screen.fingerprint.signatureHash
 
+        // 0. Soft-priority ProceduralMemoryStore boost (verified foreground package drift guard!)
+        val liveHints = semanticMemory?.lookupHintsForForeground(
+            liveForegroundPackage = screen.packageName,
+            intentCategory = goal.take(48),
+            screenContextSignature = screenSig,
+            nowMs = clockMs()
+        ).orEmpty()
+        val (candidateElements, missedHintId) = UniversalScreenGrounder.boostElementsWithProceduralHint(
+            elements = screen.elements,
+            liveForegroundPackage = screen.packageName,
+            hints = liveHints
+        )
+        if (missedHintId != null) {
+            semanticMemory?.recordHintMiss(missedHintId, clockMs())
+        }
+
         // 1. Generic row-level grounding when goal pairs an action verb with a target entity
         val actionKeywords = buildList {
             if (g.contains("unfollow") || g.contains("following")) {
@@ -1085,7 +1213,7 @@ class AndroidAutonomousAgent(
             }
         }
 
-        val clickable = screen.elements.filter { it.isClickable && !it.isPassword && it.label.isNotBlank() }
+        val clickable = candidateElements.filter { it.isClickable && !it.isPassword && it.label.isNotBlank() }
         val bestHit = clickable.firstOrNull { el ->
             val lbl = el.label.lowercase()
             val alreadyTappedHere = history.any {
