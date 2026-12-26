@@ -203,7 +203,7 @@ class Wave5b2AndroidAgenticEngineTest {
         val res = dir.launchAndVerify(expectedPackage = "com.example.targetapp", verifyTimeoutMs = 400L)
         assertFalse(res.ok)
         assertFalse(res.verified)
-        assertEquals("LAUNCH_BLOCKED_OR_TIMEOUT", res.errorCode)
+        assertEquals("FOREGROUND_TIMEOUT:actual=com.android.launcher", res.errorCode)
         assertEquals("com.android.launcher", res.actualPackage)
 
         backend.locked = true
