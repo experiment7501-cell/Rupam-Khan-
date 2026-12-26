@@ -17,14 +17,14 @@ object HumanSpokenErrorFormatter {
     private const val WB_END = "(?![\\p{L}\\p{N}_])"
 
     private val AFFIRMATIVE_PATTERNS = listOf(
-        Regex("${WB_START}(?:yes|yeah|yep|yup|sure|ok|okay|confirm|confirmed|approve|approved|proceed|do\\s+it|go\\s+ahead|send\\s+it|delete\\s+it)${WB_END}", RegexOption.IGNORE_CASE),
-        Regex("${WB_START}(?:haan|han|ha|ji|kar\\s+do|kar\\s+de|karo|bhej\\s+do|bhej\\s+de|pakka|theek\\s+hai|thik\\s+hai|chalo|bilkul|aage\\s+badho|हां|हाँ|ठीक\\s+है|कर\\s+दो|भेज\\s+दो)${WB_END}", RegexOption.IGNORE_CASE),
+        Regex("${WB_START}(?:yes|yeah|yep|yup|sure|ok|okay|allow|confirm|confirmed|approve|approved|proceed|do\\s+it|go\\s+ahead|send\\s+it|delete\\s+it)${WB_END}", RegexOption.IGNORE_CASE),
+        Regex("${WB_START}(?:haan|han|ha|ji|kar\\s+do|kar\\s+de|karo|bhej\\s+do|bhej\\s+de|pakka|theek\\s+hai|thik\\s+hai|chalo|bilkul|aage\\s+badho|हां|हाँ|हां\\s+कर\\s+दो|हाँ\\s+कर\\s+दो|ठीक\\s+है|कर\\s+दो|भेज\\s+दो|अलाउ|कन्फर्म)${WB_END}", RegexOption.IGNORE_CASE),
         Regex("${WB_START}(?:hya|hyan|hae|kore\\s+dao|pathiye\\s+dao|thik\\s+ache|egolo|korun|হ্যাঁ|করে\\s+দাও|পাঠিয়ে\\s+দাও|ঠিক\\s+আছে)${WB_END}", RegexOption.IGNORE_CASE)
     )
 
     private val NEGATIVE_PATTERNS = listOf(
         Regex("${WB_START}(?:no|not|nope|never|cancel|stop|abort|don'?t|won'?t|skip|wait|hold\\s+on|leave\\s+it|never\\s+mind)${WB_END}", RegexOption.IGNORE_CASE),
-        Regex("${WB_START}(?:mat|nahi|nahin|naa|na|ruko|ruk\\s+ja|band|band\\s+karo|rehne\\s+do|chhodo|chhod\\s+do|skip\\s+karo|मत|नहीं|रुको|रुक\\s+जाओ|बंद|बंद\\s+करो|रहने\\s+दो|छोड़ो)${WB_END}", RegexOption.IGNORE_CASE),
+        Regex("${WB_START}(?:mat|nahi|nahin|naa|na|ruko|ruk\\s+ja|band|band\\s+karo|rehne\\s+do|chhodo|chhod\\s+do|skip\\s+karo|मत|नहीं|रुको|रुक\\s+जाओ|बंद|बंद\\s+करो|रहने\\s+दो|छोड़ो|कैंसिल)${WB_END}", RegexOption.IGNORE_CASE),
         Regex("${WB_START}(?:korona|koro\\s+na|koris\\s+na|pathio\\s+na|pathiyo\\s+na|lagbe\\s+na|bad\\s+dao|thamo|bondho\\s+koro|না|করো\\s+না|করিস\\s+না|পাঠিও\\s+না|লাগবে\\s+না|বাদ\\s+দাও|থামো|বন্ধ\\s+করো)${WB_END}", RegexOption.IGNORE_CASE)
     )
 

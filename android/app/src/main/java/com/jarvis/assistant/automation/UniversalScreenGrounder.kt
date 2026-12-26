@@ -84,6 +84,70 @@ data class GroundedScreenSnapshot(
             ?: elements.firstOrNull { it.label.lowercase().contains(q) }
             ?: elements.firstOrNull { it.viewId.lowercase().contains(q) }
     }
+
+    /**
+     * Generic Row-Level Grounding (zero app/person hardcoding):
+     * Pairs a user-mentioned target entity with an action button inside the SAME
+     * list-item container/row (shared parent chain OR tight vertical band overlap),
+     * rejecting unrelated top tabs/headers.
+     */
+    fun findActionButtonInSameRow(
+        entityQuery: String,
+        actionKeywords: List<String>
+    ): GroundedUiElement? {
+        val entityLow = entityQuery.trim().lowercase()
+        val keywords = actionKeywords.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+        if (entityLow.isEmpty() || keywords.isEmpty()) return null
+
+        val entityNode = elements.firstOrNull { el ->
+            !el.isPassword && el.label.lowercase().contains(entityLow)
+        } ?: return null
+
+        val byId = elements.associateBy { it.id }
+        val entityAncestors = mutableSetOf<Int>()
+        var cur: Int = entityNode.parentNodeId
+        var depth = 0
+        while (cur > 0 && depth < 3) {
+            entityAncestors.add(cur)
+            cur = byId[cur]?.parentNodeId ?: -1
+            depth++
+        }
+
+        val rowTolerancePx = maxOf(entityNode.bottom - entityNode.top, (heightPx * 0.04f).toInt()).coerceAtLeast(36)
+        val candidates = elements.filter { el ->
+            if (!el.isClickable || el.isPassword || el.id == entityNode.id) return@filter false
+            val lbl = el.label.lowercase()
+            if (lbl.isEmpty()) return@filter false
+            val matchesAction = keywords.any { kw -> lbl == kw || Regex("\\b${Regex.escape(kw)}\\b").containsMatchIn(lbl) }
+            if (!matchesAction) return@filter false
+
+            // Reject giant screen containers or top header tabs well above the entity row
+            val area = (el.right - el.left).coerceAtLeast(0).toLong() * (el.bottom - el.top).coerceAtLeast(0).toLong()
+            val screenArea = widthPx.coerceAtLeast(1).toLong() * heightPx.coerceAtLeast(1).toLong()
+            if (area > screenArea * 0.40) return@filter false
+
+            val sharesContainer = if (entityAncestors.isNotEmpty() && el.parentNodeId > 0) {
+                var p = el.parentNodeId
+                var d = 0
+                var shared = false
+                while (p > 0 && d < 3) {
+                    if (p in entityAncestors) {
+                        shared = true
+                        break
+                    }
+                    p = byId[p]?.parentNodeId ?: -1
+                    d++
+                }
+                shared
+            } else {
+                false
+            }
+            val sameVerticalBand = kotlin.math.abs(el.centerY - entityNode.centerY) <= rowTolerancePx
+            sharesContainer || sameVerticalBand
+        }
+
+        return candidates.minByOrNull { kotlin.math.abs(it.centerY - entityNode.centerY) }
+    }
 }
 
 /**

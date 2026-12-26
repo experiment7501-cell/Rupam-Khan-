@@ -26,6 +26,7 @@ import com.jarvis.assistant.voice.LiveWebSearchEngine
 import com.jarvis.assistant.voice.SearchDepth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -53,6 +54,15 @@ class NativeToolExecutor(
         Thread(runnable, "JarvisAutomationWorker").apply { isDaemon = true }
     }
     private val automationDispatcher = automationExecutor.asCoroutineDispatcher()
+    private val asyncAgentScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + automationDispatcher
+    )
+    @Volatile
+    private var activeGoalJob: kotlinx.coroutines.Job? = null
+
+    /** Delivers async goal milestones, Tier-C prompts, FLAG_SECURE pauses, and final verified outcomes to Gemini Live (`Puck`). */
+    @Volatile
+    var onAsyncGoalEvent: ((status: String, message: String, confirmationPrompt: String?) -> Unit)? = null
 
     private val mutatingDedupGuard = MutatingToolDedupGuard()
 
@@ -75,6 +85,7 @@ class NativeToolExecutor(
     }
 
     companion object {
+        const val ASYNC_GOAL_WAKELOCK_MAX_MS: Long = 180_000L
         val sharedGestureEngine: UniversalGestureEngine by lazy { UniversalGestureEngine() }
         val sharedAutonomousAgent: AndroidAutonomousAgent by lazy {
             AndroidAutonomousAgent(gestureEngine = sharedGestureEngine)
@@ -779,6 +790,7 @@ class NativeToolExecutor(
                 val goal = args.optString("goal", "").trim()
                 val appHint = args.optString("app_hint", "").trim()
                 val taskEpoch = args.optLong("task_epoch", TaskEpochCoordinator.beginNewEpoch())
+                val goalId = UUID.randomUUID().toString()
                 val resolvedApiKey = com.jarvis.assistant.autoreply.CallerIntelligencePipeline
                     .resolveConfiguredGeminiApiKey(appContext)
                     .ifBlank { settingsStore.current.geminiApiKey }
@@ -815,93 +827,148 @@ class NativeToolExecutor(
                         .put("stepsExecuted", 0)
                         .put("message", lockedPrompt)
                 }
-                // Root-cause fix for Bug 2 (Goals=3, Find=0, WRONG_FOREGROUND_APP):
-                // Autonomously launch and verify the target app FIRST whenever Jovin or another app is on screen!
-                if (expectedPkg.isNotBlank()) {
-                    val currentFg = JarvisAccessibilityService.getInstance()?.foregroundPackageName.orEmpty()
-                    if (!currentFg.equals(expectedPkg, ignoreCase = true)) {
-                        val launchRes = withContext(automationDispatcher) {
-                            deviceController.dynamicDirectory.launchAndVerify(
-                                expectedPackage = expectedPkg,
-                                verifyTimeoutMs = 3_000L
-                            )
-                        }
-                        if (!launchRes.verified) {
-                            return JSONObject()
-                                .put("ok", false)
-                                .put("status", launchRes.errorCode)
-                                .put("errorCode", launchRes.errorCode)
-                                .put("expectedPackage", expectedPkg)
-                                .put("actualPackage", launchRes.actualPackage)
-                                .put("balMode", launchRes.usedBalMode)
-                                .put("stepsExecuted", 0)
-                                .put("message", launchRes.message)
-                        }
-                    }
+                // Check if user already has a pending confirmation on screen
+                val existingPending = persistentAutonomousAgent.currentPendingConfirmation()
+                if (existingPending != null && args.optBoolean("resume_only", false)) {
+                    return JSONObject()
+                        .put("ok", true)
+                        .put("status", "AWAITING_CONFIRMATION")
+                        .put("goal_id", goalId)
+                        .put("confirmation_id", existingPending.confirmationId)
+                        .put("question", existingPending.prompt)
+                        .put("message", existingPending.prompt)
                 }
+
+                val isClearRecents = persistentAutonomousAgent.isClearRecentsGoal(goal)
                 com.jarvis.assistant.overlay.SystemOverlayMicroPillController.updateState(
                     isAgentActive = true,
                     statusLabel = if (appHint.isNotBlank()) "Opening $appHint..." else "Working..."
                 )
-                when (
-                    val leased = try {
-                        VisionFrameArbitrator.withAutomationLease(
-                            reason = "Autonomous goal: ${goal.take(40)}"
-                        ) {
-                            withContext(automationDispatcher) {
+                ActiveGoalSession.update(
+                    goalId = goalId,
+                    goalText = goal,
+                    status = "RUNNING",
+                    currentStep = if (appHint.isNotBlank()) "Opening $appHint" else "Starting",
+                    stepsExecuted = 0,
+                    confirmationId = "",
+                    lastOutcomeMessage = ""
+                )
+
+                val allowExtended = args.optBoolean("allow_extended_steps", true)
+                activeGoalJob?.cancel()
+                activeGoalJob = asyncAgentScope.launch {
+                    val pm = appContext.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+                    val wakeLock = runCatching {
+                        pm?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "jovin:agent_goal_wl")?.apply {
+                            setReferenceCounted(false)
+                            acquire(ASYNC_GOAL_WAKELOCK_MAX_MS)
+                        }
+                    }.getOrNull()
+                    try {
+                        if (isClearRecents) {
+                            runCatching {
+                                JarvisAccessibilityService.getInstance()
+                                    ?.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_RECENTS)
+                            }
+                            kotlinx.coroutines.delay(500L)
+                        }
+                        // Root-cause fix: autonomously launch and verify target app FIRST when specified
+                        if (expectedPkg.isNotBlank()) {
+                            val currentFg = JarvisAccessibilityService.getInstance()?.foregroundPackageName.orEmpty()
+                            if (!currentFg.equals(expectedPkg, ignoreCase = true)) {
+                                val launchRes = deviceController.dynamicDirectory.launchAndVerify(
+                                    expectedPackage = expectedPkg,
+                                    verifyTimeoutMs = 3_000L
+                                )
+                                if (!launchRes.verified) {
+                                    com.jarvis.assistant.overlay.SystemOverlayMicroPillController.updateState(
+                                        isAgentActive = false,
+                                        pendingConfirmationPrompt = null
+                                    )
+                                    ActiveGoalSession.update(
+                                        goalId = goalId,
+                                        goalText = goal,
+                                        status = "FAILED",
+                                        currentStep = launchRes.errorCode,
+                                        lastOutcomeMessage = launchRes.message
+                                    )
+                                    onAsyncGoalEvent?.invoke(launchRes.errorCode, launchRes.message, null)
+                                    return@launch
+                                }
+                            }
+                        }
+
+                        when (
+                            val leased = VisionFrameArbitrator.withAutomationLease(
+                                reason = "Autonomous goal: ${goal.take(40)}"
+                            ) {
                                 persistentAutonomousAgent.runGoal(
                                     goal = goal,
                                     appHint = appHint,
                                     apiKey = resolvedApiKey,
+                                    maxSteps = AndroidAutonomousAgent.MAX_GOAL_STEPS,
                                     taskEpoch = taskEpoch,
-                                    allowExtendedSteps = args.optBoolean("allow_extended_steps", false),
+                                    allowExtendedSteps = allowExtended,
                                     optionalGuideHints = optionalHints,
                                     expectedPackage = expectedPkg
                                 )
                             }
+                        ) {
+                            is AutomationLeaseOutcome.Completed -> {
+                                val outcome = leased.value
+                                val pending = outcome.pendingConfirmation ?: persistentAutonomousAgent.currentPendingConfirmation()
+                                if (pending != null) {
+                                    com.jarvis.assistant.overlay.SystemOverlayMicroPillController.updateState(
+                                        isAgentActive = true,
+                                        statusLabel = pending.prompt,
+                                        pendingConfirmationPrompt = pending.prompt
+                                    )
+                                    onAsyncGoalEvent?.invoke("AWAITING_CONFIRMATION", outcome.message, pending.prompt)
+                                } else {
+                                    com.jarvis.assistant.overlay.SystemOverlayMicroPillController.updateState(
+                                        isAgentActive = false,
+                                        pendingConfirmationPrompt = null
+                                    )
+                                    onAsyncGoalEvent?.invoke(outcome.status, outcome.message, null)
+                                }
+                            }
+                            is AutomationLeaseOutcome.Blocked -> {
+                                com.jarvis.assistant.overlay.SystemOverlayMicroPillController.updateState(
+                                    isAgentActive = false,
+                                    pendingConfirmationPrompt = null
+                                )
+                                onAsyncGoalEvent?.invoke(leased.code, leased.message, null)
+                            }
+                            AutomationLeaseOutcome.TimedOut -> {
+                                com.jarvis.assistant.overlay.SystemOverlayMicroPillController.updateState(
+                                    isAgentActive = false,
+                                    pendingConfirmationPrompt = null
+                                )
+                                onAsyncGoalEvent?.invoke("AUTOMATION_TIMEOUT", "Kaam mein zyada time lag gaya, isliye main ruk gaya hoon.", null)
+                            }
+                            AutomationLeaseOutcome.CancelledByReplacement -> {
+                                com.jarvis.assistant.overlay.SystemOverlayMicroPillController.updateState(
+                                    isAgentActive = false,
+                                    pendingConfirmationPrompt = null
+                                )
+                            }
                         }
                     } finally {
-                        val pending = persistentAutonomousAgent.currentPendingConfirmation()
-                        if (pending != null) {
-                            com.jarvis.assistant.overlay.SystemOverlayMicroPillController.updateState(
-                                isAgentActive = true,
-                                statusLabel = pending.prompt,
-                                pendingConfirmationPrompt = pending.prompt
-                            )
-                        } else {
-                            com.jarvis.assistant.overlay.SystemOverlayMicroPillController.updateState(
-                                isAgentActive = false,
-                                pendingConfirmationPrompt = null
-                            )
+                        runCatching {
+                            if (wakeLock != null && wakeLock.isHeld) {
+                                wakeLock.release()
+                            }
                         }
                     }
-                ) {
-                    is AutomationLeaseOutcome.Completed -> {
-                        val outcome = leased.value
-                        JSONObject()
-                            .put("ok", outcome.ok)
-                            .put("status", outcome.status)
-                            .put("stepsExecuted", outcome.stepsExecuted)
-                            .put("taskEpoch", taskEpoch)
-                            .put("message", outcome.message)
-                    }
-                    is AutomationLeaseOutcome.Blocked -> JSONObject()
-                        .put("ok", false)
-                        .put("status", leased.code)
-                        .put("stepsExecuted", 0)
-                        .put("openAccessibilitySettings", leased.openAccessibilitySettingsRecommended)
-                        .put("message", leased.message)
-                    AutomationLeaseOutcome.TimedOut -> JSONObject()
-                        .put("ok", false)
-                        .put("status", "AUTOMATION_TIMEOUT")
-                        .put("stepsExecuted", 0)
-                        .put("message", "Automation timed out after 45 seconds.")
-                    AutomationLeaseOutcome.CancelledByReplacement -> JSONObject()
-                        .put("ok", false)
-                        .put("status", "AUTOMATION_REPLACED")
-                        .put("stepsExecuted", 0)
-                        .put("message", "Cancelled by a newer automation command.")
                 }
+
+                // Return fast structured STARTED response (<= 1.5s) so Gemini Live NEVER times out or emits tool_call_cancelled!
+                JSONObject()
+                    .put("ok", true)
+                    .put("status", "STARTED")
+                    .put("goal_id", goalId)
+                    .put("taskEpoch", taskEpoch)
+                    .put("message", if (appHint.isNotBlank()) "Theek hai, $appHint par yeh kaam start kar diya hai." else "Theek hai, yeh kaam start kar diya hai.")
             }
 
             "android_ui_act" -> {
@@ -1927,6 +1994,17 @@ class NativeToolExecutor(
     /** Routes mid-task incoming live user speech directly to AndroidAutonomousAgent steering mailbox. */
     fun handleLiveSteeringUtterance(utterance: String): SteeringUtteranceResult =
         persistentAutonomousAgent.handleLiveSteeringUtterance(utterance)
+
+    fun hasPendingAgentConfirmation(): Boolean =
+        persistentAutonomousAgent.currentPendingConfirmation() != null
+
+    /** Immediately resolves any pending Tier-C agent confirmation via live multilingual speech. */
+    suspend fun resolvePendingAgentConfirmationByVoice(utterance: String): AutonomousAgentOutcome? {
+        if (persistentAutonomousAgent.currentPendingConfirmation() == null) return null
+        return withContext(automationDispatcher) {
+            persistentAutonomousAgent.resolvePendingConfirmationByVoice(utterance)
+        }
+    }
 
     /** Resolves any pending Tier-C agent confirmation tapped from the system-wide top micro-pill. */
     suspend fun resolvePendingAgentConfirmation(approved: Boolean): AutonomousAgentOutcome? {

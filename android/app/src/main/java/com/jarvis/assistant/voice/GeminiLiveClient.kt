@@ -146,6 +146,15 @@ class GeminiLiveClient(
 
     private val wasResumingWithHandleOnCurrentSocket = AtomicBoolean(false)
 
+    // Wave 6A-1 Live resilience:
+    // - Post-1011 silent-freeze fix: replay in-flight spoken prompt via realtimeInput.text on setupComplete
+    // - 2x consecutive 1011 failover to next healthy Live model
+    // - In-flight toolCall audio gate (<= 1.5s) preventing realtimeInput.audio colliding with open toolCall
+    private val pendingUnspokenLivePrompt = AtomicReference<String?>(null)
+    private val consecutive1011Count = AtomicInteger(0)
+    private val inFlightToolCallCount = AtomicInteger(0)
+    private val toolAudioGateOpenedAtMs = AtomicLong(0L)
+
     // Wave 4.5: Poisoned-session & silent-turn auto-heal circuit breaker (max 2 / 60s)
     private val poisonedRecoveryTimestamps = ArrayDeque<Long>()
     private val currentTurnHasAudio = AtomicBoolean(false)
@@ -213,8 +222,10 @@ class GeminiLiveClient(
                     }
 
                     // 2. Drain live PCM audio while yielding immediately if a high-priority payload arrives
+                    //    AND pausing audio emission during the <= 1.5s in-flight toolCall -> toolResponse window
+                    //    (prevents server-side WS 1011 disconnects caused by audio colliding with open toolCalls).
                     var audioBatchCount = 0
-                    while (audioBatchCount < 6) {
+                    while (audioBatchCount < 6 && !isToolAudioGateActive()) {
                         val preempt = prioritySendChannel.tryReceive().getOrNull()
                         if (preempt != null) {
                             didSend = true
@@ -455,6 +466,9 @@ class GeminiLiveClient(
             pendingTurnBoundaryWhispers.clear()
             clearOutboundQueues()
             clearReplayTrackingState()
+            resetToolAudioGate()
+            resetConsecutive1011Count()
+            pendingUnspokenLivePrompt.set(null)
             activeWs = webSocket
             webSocket = null
         }
@@ -587,6 +601,73 @@ class GeminiLiveClient(
             )
         }
         enqueueTrackedStructuredFrame(payload.toString())
+    }
+
+    /**
+     * Universal async update injection via `realtimeInput.text` (supported across Gemini 2.5 and 3.x Live models).
+     * Never collides with `clientContent` turn state or triggers WS-1007 mid-stream disconnects.
+     */
+    fun sendRealtimeText(text: String): Boolean {
+        val clean = text.trim()
+        if (intentionallyClosed.get() || clean.isEmpty()) return false
+        if (!setupComplete.get()) {
+            // Preserve in-flight prompt for automatic replay right after setupComplete
+            pendingUnspokenLivePrompt.set(clean)
+            return true
+        }
+        val payload = buildRealtimeTextPayload(clean)
+        val sent = prioritySendChannel.trySend(payload.toString()).isSuccess
+        if (sent) {
+            writerWakeSignal.trySend(Unit)
+        }
+        return sent
+    }
+
+    /** Stores a concise prompt to replay via `realtimeInput.text` once `setupComplete` arrives after reconnect/1011. */
+    fun setPendingUnspokenLivePrompt(prompt: String?) {
+        pendingUnspokenLivePrompt.set(prompt?.trim()?.takeIf { it.isNotEmpty() })
+    }
+
+    fun consumePendingUnspokenLivePrompt(): String? =
+        pendingUnspokenLivePrompt.getAndSet(null)
+
+    internal fun openToolAudioGate(nowMs: Long = clockMs()) {
+        val count = inFlightToolCallCount.incrementAndGet()
+        if (count == 1) {
+            toolAudioGateOpenedAtMs.set(nowMs)
+        }
+    }
+
+    internal fun closeToolAudioGate() {
+        val remaining = inFlightToolCallCount.updateAndGet { cur -> (cur - 1).coerceAtLeast(0) }
+        if (remaining == 0) {
+            toolAudioGateOpenedAtMs.set(0L)
+            writerWakeSignal.trySend(Unit)
+        }
+    }
+
+    internal fun resetToolAudioGate() {
+        inFlightToolCallCount.set(0)
+        toolAudioGateOpenedAtMs.set(0L)
+    }
+
+    internal fun isToolAudioGateActive(nowMs: Long = clockMs()): Boolean {
+        if (inFlightToolCallCount.get() <= 0) return false
+        val openedAt = toolAudioGateOpenedAtMs.get()
+        if (openedAt <= 0L) return false
+        val elapsed = (nowMs - openedAt).coerceAtLeast(0L)
+        if (elapsed >= TOOL_AUDIO_GATE_MAX_MS) {
+            return false
+        }
+        return true
+    }
+
+    internal fun record1011AndShouldFailover(): Boolean {
+        return consecutive1011Count.incrementAndGet() >= CONSECUTIVE_1011_FAILOVER_THRESHOLD
+    }
+
+    internal fun resetConsecutive1011Count() {
+        consecutive1011Count.set(0)
     }
 
     /**
@@ -883,9 +964,22 @@ class GeminiLiveClient(
                 override fun onClosed(ws: WebSocket, code: Int, reason: String) {
                     if (intentionallyClosed.get() || gen != socketGeneration.get()) return
                     cancelInFlightToolCalls(null)
+                    resetToolAudioGate()
                     val wasSetup = setupComplete.getAndSet(false)
 
                     val lowerReason = reason.lowercase(Locale.ROOT)
+                    if (code == 1011 && record1011AndShouldFailover()) {
+                        resetConsecutive1011Count()
+                        latestResumptionHandle = null
+                        if (modelCandidateIndex.get() + 1 < candidates.size) {
+                            strippedOptionalSetupFields.clear()
+                            advanceCandidateOrRefreshAndRetry(
+                                failureDetail = "Gemini Live internal error 1011 repeated on $selectedModel — failing over.",
+                                reasonCode = 1011
+                            )
+                            return
+                        }
+                    }
                     if (isAuthFailureReason(code, lowerReason)) {
                         val isInvalidKey = lowerReason.contains("api_key_invalid") ||
                             lowerReason.contains("api key not valid") ||
@@ -964,12 +1058,25 @@ class GeminiLiveClient(
                 override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
                     if (intentionallyClosed.get() || gen != socketGeneration.get()) return
                     cancelInFlightToolCalls(null)
+                    resetToolAudioGate()
                     val wasSetup = setupComplete.getAndSet(false)
 
                     val httpCode = response?.code ?: 0
                     val respErr = try { response?.body?.string()?.lowercase(Locale.ROOT).orEmpty() } catch (_: Exception) { "" }
                     val closeFallback = receivedServerClose.get()
                     val effectiveCode = if (httpCode != 0) httpCode else (closeFallback?.first ?: 0)
+                    if (effectiveCode == 1011 && record1011AndShouldFailover()) {
+                        resetConsecutive1011Count()
+                        latestResumptionHandle = null
+                        if (modelCandidateIndex.get() + 1 < candidates.size) {
+                            strippedOptionalSetupFields.clear()
+                            advanceCandidateOrRefreshAndRetry(
+                                failureDetail = "Gemini Live internal error 1011 repeated on $selectedModel — failing over.",
+                                reasonCode = 1011
+                            )
+                            return
+                        }
+                    }
                     val closeReason = closeFallback?.second.orEmpty()
                     val errMsg = buildString {
                         append(t.message.orEmpty())
@@ -1546,6 +1653,13 @@ class GeminiLiveClient(
                     runCatching { onGapAwareSessionOpenerCallback?.invoke(opener, gapMs) }
                 }
             }
+            // Wave 6A-1 post-1011 silent-freeze fix: replay in-flight spoken prompt via realtimeInput.text
+            consumePendingUnspokenLivePrompt()?.let { pending ->
+                sendRealtimeText(pending)
+            }
+            VoiceOutputArbiter.drainPendingLivePrompts().forEach { queued ->
+                sendRealtimeText(queued)
+            }
             callbacks.onStateChanged(LiveConnectionState.LISTENING, "Live connected")
             return
         }
@@ -1633,6 +1747,7 @@ class GeminiLiveClient(
                             }
                             if (pcm != null && pcm.isNotEmpty()) {
                                 currentTurnHasAudio.set(true)
+                                resetConsecutive1011Count()
                                 silentTurnWatchdogJob?.cancel()
                                 resetPoisonedRecoveryBudgetOnValidPcm()
                                 if (!currentlyInSpeakingState.getAndSet(true)) {
@@ -1703,6 +1818,8 @@ class GeminiLiveClient(
                 val fnName = callObj.optString("name", "")
                 val args = callObj.optJSONObject("args") ?: JSONObject()
                 if (callId.isNotEmpty() && cancelledToolCallIds.contains(callId)) continue
+                openToolAudioGate()
+                VoiceOutputArbiter.setToolRunning(true)
                 val job = scope.launch {
                     var cancelledOrStale = false
                     var responseEntry: JSONObject? = null
@@ -1794,6 +1911,10 @@ class GeminiLiveClient(
                                 armSilentTurnWatchdog()
                             }
                         }
+                        closeToolAudioGate()
+                        if (activeToolJobs.isEmpty() && inFlightToolCallCount.get() <= 0) {
+                            VoiceOutputArbiter.setToolRunning(false)
+                        }
                     }
                 }
                 if (callId.isNotEmpty()) {
@@ -1830,6 +1951,8 @@ class GeminiLiveClient(
         const val DEFAULT_LIVE_TEMPERATURE = 0.9
         const val TOOL_RESPONSE_MAX_TIMEOUT_MS = 12_000L
         const val TOOL_PROGRESS_HEARTBEAT_MS = 2_500L
+        const val TOOL_AUDIO_GATE_MAX_MS = 1_500L
+        const val CONSECUTIVE_1011_FAILOVER_THRESHOLD = 2
         const val SILENT_TURN_WATCHDOG_MS = 6_500L
         const val POISONED_RECOVERY_WINDOW_MS = 60_000L
         const val MAX_POISONED_RECOVERIES_PER_WINDOW = 2
@@ -2277,6 +2400,13 @@ class GeminiLiveClient(
                         .put("mimeType", "image/jpeg")
                         .put("data", base64Jpeg)
                 )
+            )
+        }
+
+        fun buildRealtimeTextPayload(text: String): JSONObject {
+            return JSONObject().put(
+                "realtimeInput",
+                JSONObject().put("text", text.trim())
             )
         }
 

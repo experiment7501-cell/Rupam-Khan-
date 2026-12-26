@@ -39,6 +39,12 @@ object OfflineEyesFreeTts {
     ): Boolean {
         val clean = message.trim()
         if (clean.isEmpty()) return false
+        // Wave 6A-1 Single-Voice Hard Lock: NEVER speak robotic offline Android TTS while Live Voice is active or recovering.
+        if (!VoiceOutputArbiter.shouldAllowLocalAndroidTts()) {
+            stop()
+            VoiceOutputArbiter.enqueuePendingLivePrompt(clean)
+            return false
+        }
         val appCtx = context.applicationContext
         val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         val ringerMode = runCatching { am?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL }
@@ -62,7 +68,7 @@ object OfflineEyesFreeTts {
                         val active = instance ?: tts
                         val pending = pendingUtterance
                         pendingUtterance = null
-                        if (active != null && !pending.isNullOrBlank()) {
+                        if (active != null && !pending.isNullOrBlank() && VoiceOutputArbiter.shouldAllowLocalAndroidTts()) {
                             dispatchSpeak(active, pending, pendingLanguageTag)
                         }
                     } else {
@@ -82,6 +88,10 @@ object OfflineEyesFreeTts {
     }
 
     private fun dispatchSpeak(engine: TextToSpeech, text: String, languageTag: String): Boolean {
+        if (!VoiceOutputArbiter.shouldAllowLocalAndroidTts()) {
+            runCatching { engine.stop() }
+            return false
+        }
         return runCatching {
             val locale = when {
                 languageTag.startsWith("eng", ignoreCase = true) -> Locale("en", "IN")
@@ -102,6 +112,13 @@ object OfflineEyesFreeTts {
             }
             engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jovin_offline_cue") == TextToSpeech.SUCCESS
         }.getOrDefault(false)
+    }
+
+    @JvmStatic
+    fun stop() {
+        pendingUtterance = null
+        val cur = tts
+        runCatching { cur?.stop() }
     }
 
     fun shutdown() {

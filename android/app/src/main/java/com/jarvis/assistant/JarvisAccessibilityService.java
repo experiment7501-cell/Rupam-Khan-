@@ -588,6 +588,8 @@ public class JarvisAccessibilityService extends AccessibilityService {
         }
     }
 
+    private android.content.BroadcastReceiver screenOffOverlayReceiver;
+
     @Override
     protected void onServiceConnected() {
         try {
@@ -597,6 +599,22 @@ public class JarvisAccessibilityService extends AccessibilityService {
             AccessibilityServiceHealth.clearDiagnostic(this);
             JarvisContextEngine.onAccessibilityBound(getApplicationContext(), true);
             com.jarvis.assistant.overlay.SystemOverlayMicroPillController.attachService(this);
+            if (screenOffOverlayReceiver == null) {
+                screenOffOverlayReceiver = new android.content.BroadcastReceiver() {
+                    @Override
+                    public void onReceive(Context context, Intent intent) {
+                        if (Intent.ACTION_SCREEN_OFF.equals(intent != null ? intent.getAction() : null)) {
+                            com.jarvis.assistant.overlay.SystemOverlayMicroPillController.onScreenOff();
+                        }
+                    }
+                };
+                android.content.IntentFilter filter = new android.content.IntentFilter(Intent.ACTION_SCREEN_OFF);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    registerReceiver(screenOffOverlayReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+                } else {
+                    registerReceiver(screenOffOverlayReceiver, filter);
+                }
+            }
         } catch (Throwable t) {
             AccessibilityServiceHealth.recordCrashDiagnostic(this, "onServiceConnected", t);
         }
@@ -12471,6 +12489,10 @@ public class JarvisAccessibilityService extends AccessibilityService {
             youTubeAutoPlayArmed = false;
             instagramAutoSendArmed = false;
             stopAccessibilityScreenStream();
+            if (screenOffOverlayReceiver != null) {
+                try { unregisterReceiver(screenOffOverlayReceiver); } catch (Throwable ignored) {}
+                screenOffOverlayReceiver = null;
+            }
             com.jarvis.assistant.overlay.SystemOverlayMicroPillController.detachService(this);
             mainHandler.removeCallbacksAndMessages(null);
             if (instance == this) {
@@ -12496,6 +12518,10 @@ public class JarvisAccessibilityService extends AccessibilityService {
             youTubeAutoPlayArmed = false;
             instagramAutoSendArmed = false;
             stopAccessibilityScreenStream();
+            if (screenOffOverlayReceiver != null) {
+                try { unregisterReceiver(screenOffOverlayReceiver); } catch (Throwable ignored) {}
+                screenOffOverlayReceiver = null;
+            }
             com.jarvis.assistant.overlay.SystemOverlayMicroPillController.detachService(this);
             if (instance == this) {
                 instance = null;

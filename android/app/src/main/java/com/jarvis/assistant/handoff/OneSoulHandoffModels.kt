@@ -218,11 +218,11 @@ enum class UnifiedConfirmationDecision {
 object MultiScriptConfirmationMatcher {
     private val APPROVE_PHRASES = listOf(
         // English
-        "yes", "yeah", "yep", "sure", "okay", "ok", "confirm", "approved", "approve", "go ahead", "do it", "proceed", "send it",
+        "yes", "yeah", "yep", "sure", "okay", "ok", "allow", "confirm", "confirmed", "approved", "approve", "go ahead", "do it", "proceed", "send it",
         // Hinglish
-        "haan", "han", "haanji", "ha ji", "haan ji", "kar do", "kardo", "bhej do", "bhejdo", "chalao", "theek hai", "thik hai", "bilkul", "han kar do", "yes kar do",
+        "haan", "ha", "han", "haanji", "ha ji", "haan ji", "kar do", "kardo", "bhej do", "bhejdo", "chalao", "theek hai", "thik hai", "bilkul", "han kar do", "haan kar do", "ha kar do", "yes kar do", "allow kar do",
         // Hindi (Devanagari)
-        "हाँ", "हां", "हा", "जी हाँ", "कर दो", "भेज दो", "ठीक है", "बिल्कुल", "मंजूर",
+        "हाँ", "हां", "हा", "जी हाँ", "हाँ कर दो", "हां कर दो", "हा कर दो", "कर दो", "भेज दो", "ठीक है", "बिल्कुल", "मंजूर", "अलाउ", "कन्फर्म",
         // Bengali
         "হ্যাঁ", "হ্যা", "করো", "পাঠাও", "ঠিক আছে", "করে দাও", "পাঠিয়ে দাও", "haan kore dao", "kore dao", "ha kore dao", "hya"
     )
@@ -233,7 +233,7 @@ object MultiScriptConfirmationMatcher {
         // Hinglish
         "nahi", "nahin", "mat karo", "mat bhejo", "ruko", "rok do", "rehne do", "band karo", "cancel kar do", "naa", "no mat karo",
         // Hindi (Devanagari)
-        "नहीं", "नही", "मत करो", "मत भेजो", "रुको", "रोक दो", "रहने दो", "रद्द करो", "बंद करो",
+        "नहीं", "नही", "मत करो", "मत भेजो", "रुको", "रोक दो", "रहने दो", "रद्द करो", "कैंसिल", "बंद करो",
         // Bengali
         "না", "করো না", "পাঠিও না", "থামো", "বাদ দাও", "বন্ধ করো", "na koro na", "koro na", "thamo"
     )
