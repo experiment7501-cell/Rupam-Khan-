@@ -28,7 +28,10 @@ data class VisionSomTapTarget(
     val xPct: Float = 50f,
     val yPct: Float = 50f,
     val label: String = "",
-    val reason: String = ""
+    val reason: String = "",
+    val pxX: Int = -1,
+    val pxY: Int = -1,
+    val hasExactPixelBounds: Boolean = false
 )
 
 /**
@@ -44,7 +47,7 @@ class AndroidVisionSomEngine(
         .writeTimeout(10, TimeUnit.SECONDS)
         .addInterceptor(com.jarvis.assistant.privacy.NetworkUrlPolicy.okHttpInterceptor())
         .build(),
-    private val screenshotRateLimiter: ScreenshotRateLimiter = ScreenshotRateLimiter()
+    private val screenshotRateLimiter: ScreenshotRateLimiter = ScreenshotRateLimiter(minIntervalMs = MIN_THROTTLE_MS)
 ) {
 
     suspend fun locateTargetWithVision(
@@ -54,8 +57,10 @@ class AndroidVisionSomEngine(
         service: JarvisAccessibilityService? = JarvisAccessibilityService.getInstance(),
         clickableHints: List<GroundedUiElement> = emptyList()
     ): VisionSomTapTarget {
-        if (UniversalScreenGrounder.isPrivacyBlockedPackage(activePackageName)) {
-            return VisionSomTapTarget(false, reason = "PRIVACY_FIREWALL_BLOCKED")
+        if (UniversalScreenGrounder.isPrivacyBlockedPackage(activePackageName) ||
+            hasSensitiveOrPasswordHints(clickableHints)
+        ) {
+            return VisionSomTapTarget(false, reason = "SENSITIVE_OR_SECURE_SCREEN")
         }
         if (service == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             return VisionSomTapTarget(false, reason = "SCREENSHOT_API_UNAVAILABLE")
@@ -83,8 +88,19 @@ class AndroidVisionSomEngine(
             return VisionSomTapTarget(false, reason = "SCREENSHOT_RATE_LIMITED")
         }
 
-        val rawBitmap = captureRamBitmap(service)
+        val captureResult = captureRamBitmapWithStatus(service)
+        if (captureResult.errorCode == AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) {
+            return VisionSomTapTarget(false, reason = "SCREENSHOT_RATE_LIMITED")
+        }
+        val rawBitmap = captureResult.bitmap
             ?: return VisionSomTapTarget(false, reason = "SCREENSHOT_FAILED")
+
+        // Critical Android FLAG_SECURE / UPI / banking check: Android returns onSuccess with a
+        // redacted/solid-black frame rather than a dedicated error constant.
+        if (isBitmapLikelyRedactedOrBlack(rawBitmap)) {
+            if (!rawBitmap.isRecycled) rawBitmap.recycle()
+            return VisionSomTapTarget(false, reason = "SENSITIVE_OR_SECURE_SCREEN")
+        }
 
         val safeMarks = clickableHints
             .filter { it.isClickable && !it.isPassword && it.right > it.left && it.bottom > it.top }
@@ -211,7 +227,10 @@ class AndroidVisionSomEngine(
                     ok = true,
                     xPct = resolvedX,
                     yPct = resolvedY,
-                    label = chosenEl?.label?.ifBlank { parsed.optString("label", "") } ?: parsed.optString("label", "")
+                    label = chosenEl?.label?.ifBlank { parsed.optString("label", "") } ?: parsed.optString("label", ""),
+                    pxX = chosenEl?.centerX ?: -1,
+                    pxY = chosenEl?.centerY ?: -1,
+                    hasExactPixelBounds = chosenEl != null
                 )
             } catch (_: Exception) {
                 failReason = "VISION_PARSE_ERROR"
@@ -250,43 +269,95 @@ class AndroidVisionSomEngine(
         return mutable
     }
 
+    private data class ScreenshotCaptureResult(
+        val bitmap: Bitmap?,
+        val errorCode: Int = 0
+    )
+
     companion object {
         const val MAX_SOM_TAGS = 32
+        const val MIN_THROTTLE_MS = 1_100L
+        private val SENSITIVE_HINT_REGEX = Regex(
+            "\\b(?:otp|pin|mpin|upi\\s+pin|password|passcode|cvv|card\\s+number|netbanking)\\b",
+            RegexOption.IGNORE_CASE
+        )
+
+        /** Pre-screenshot check: refuse VisionSoM capture if password/OTP/UPI hints are on screen. */
+        fun hasSensitiveOrPasswordHints(hints: List<GroundedUiElement>): Boolean =
+            hints.any { el ->
+                el.isPassword || SENSITIVE_HINT_REGEX.containsMatchIn("${el.text} ${el.contentDescription}")
+            }
+
+        /**
+         * Post-capture redacted/solid-black frame detector for `FLAG_SECURE` windows:
+         * samples a deterministic grid across the bitmap and flags frames where virtually
+         * all sampled pixels are pure black / uniform dark redaction.
+         */
+        fun isBitmapLikelyRedactedOrBlack(bitmap: Bitmap): Boolean {
+            val w = bitmap.width
+            val h = bitmap.height
+            if (w <= 0 || h <= 0) return true
+            val stepX = (w / 10).coerceAtLeast(1)
+            val stepY = (h / 10).coerceAtLeast(1)
+            var total = 0
+            var dark = 0
+            var y = stepY / 2
+            while (y < h) {
+                var x = stepX / 2
+                while (x < w) {
+                    val px = bitmap.getPixel(x, y)
+                    val r = (px shr 16) and 0xFF
+                    val g = (px shr 8) and 0xFF
+                    val b = px and 0xFF
+                    if (r <= 6 && g <= 6 && b <= 6) dark++
+                    total++
+                    x += stepX
+                }
+                y += stepY
+            }
+            return total > 0 && dark * 100 >= total * 97
+        }
     }
 
-    private suspend fun captureRamBitmap(service: JarvisAccessibilityService): Bitmap? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+    private suspend fun captureRamBitmapWithStatus(service: JarvisAccessibilityService): ScreenshotCaptureResult {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return ScreenshotCaptureResult(bitmap = null, errorCode = -1)
+        }
         return withTimeoutOrNull(2_000L) {
-            suspendCancellableCoroutine<Bitmap?> { cont ->
+            suspendCancellableCoroutine<ScreenshotCaptureResult> { cont ->
                 try {
                     service.takeScreenshot(
                         Display.DEFAULT_DISPLAY,
                         service.mainExecutor,
                         object : AccessibilityService.TakeScreenshotCallback {
                             override fun onSuccess(screenshot: AccessibilityService.ScreenshotResult) {
-                                val buf = screenshot.hardwareBuffer
-                                val bmp = try {
-                                    val wrapped = Bitmap.wrapHardwareBuffer(buf, screenshot.colorSpace)
-                                    wrapped?.copy(Bitmap.Config.ARGB_8888, false).also {
-                                        if (wrapped != null && !wrapped.isRecycled) wrapped.recycle()
-                                    }
-                                } catch (_: Exception) {
+                                val buf: android.hardware.HardwareBuffer? = screenshot.hardwareBuffer
+                                val bmp = if (buf == null) {
                                     null
-                                } finally {
-                                    buf.close()
+                                } else {
+                                    try {
+                                        val wrapped = Bitmap.wrapHardwareBuffer(buf, screenshot.colorSpace)
+                                        wrapped?.copy(Bitmap.Config.ARGB_8888, false).also {
+                                            if (wrapped != null && !wrapped.isRecycled) wrapped.recycle()
+                                        }
+                                    } catch (_: Exception) {
+                                        null
+                                    } finally {
+                                        buf.close()
+                                    }
                                 }
-                                if (cont.isActive) cont.resume(bmp)
+                                if (cont.isActive) cont.resume(ScreenshotCaptureResult(bitmap = bmp))
                             }
 
                             override fun onFailure(errorCode: Int) {
-                                if (cont.isActive) cont.resume(null)
+                                if (cont.isActive) cont.resume(ScreenshotCaptureResult(bitmap = null, errorCode = errorCode))
                             }
                         }
                     )
                 } catch (_: Exception) {
-                    if (cont.isActive) cont.resume(null)
+                    if (cont.isActive) cont.resume(ScreenshotCaptureResult(bitmap = null, errorCode = -1))
                 }
             }
-        }
+        } ?: ScreenshotCaptureResult(bitmap = null, errorCode = -1)
     }
 }

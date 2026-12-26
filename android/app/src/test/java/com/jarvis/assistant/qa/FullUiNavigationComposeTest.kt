@@ -110,7 +110,7 @@ class FullUiNavigationComposeTest {
         val vm = viewModel()
 
         // 1. Home Hub renders Warm Cotton controls, top header bar, All-Time Voice pill & 4-tab dock
-        composeRule.onNodeWithText("JARVIS").assertIsDisplayed()
+        composeRule.onNodeWithText("JOVIN").assertIsDisplayed()
         composeRule.onNodeWithTag("home_settings_button").assertIsDisplayed()
         composeRule.onNodeWithTag("home_all_time_voice_button").assertIsDisplayed()
         composeRule.onNodeWithTag("dock_tab_home").assertIsDisplayed()
@@ -250,7 +250,7 @@ class FullUiNavigationComposeTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("pc_toggle_manual_pair_button").clickInModalSheet()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_lazy_list").performScrollToNode(hasText("JARVIS AI Assistant"))
+        composeRule.onNodeWithTag("settings_lazy_list").performScrollToNode(hasText("Jovin AI Assistant"))
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("pc_pair_secure_tunnel_button").performScrollTo()
         composeRule.waitForIdle()

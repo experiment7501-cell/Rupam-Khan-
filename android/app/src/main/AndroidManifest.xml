@@ -72,9 +72,22 @@
         </intent>
         <intent>
             <action android:name="android.intent.action.DIAL" />
+            <data android:scheme="tel" />
         </intent>
         <intent>
             <action android:name="android.intent.action.SENDTO" />
+            <data android:scheme="smsto" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SENDTO" />
+            <data android:scheme="mailto" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.INSERT" />
+            <data android:mimeType="vnd.android.cursor.dir/event" />
+        </intent>
+        <intent>
+            <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
         </intent>
         <intent>
             <action android:name="android.intent.action.SET_ALARM" />
@@ -201,11 +214,30 @@
         <!-- Native Jetpack Compose Auto-Reply Settings Activity -->
         <activity
             android:name=".autoreply.AutoReplySettingsActivity"
-            android:label="JARVIS Message Auto-Reply"
+            android:label="Jovin Message Auto-Reply"
             android:theme="@style/AppTheme.NoActionBarLaunch"
             android:exported="false" />
 
-        <!-- Native Foreground Service for Pure Native Gemini Live Voice & Vision -->
+        <!-- Official Android 14-17 Power-Button Digital Assistant (Zero background wake-word ML) -->
+        <service
+            android:name=".voice.JovinVoiceInteractionService"
+            android:label="Jovin"
+            android:permission="android.permission.BIND_VOICE_INTERACTION"
+            android:exported="true">
+            <meta-data
+                android:name="android.voice_interaction"
+                android:resource="@xml/voice_interaction_service" />
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionService" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".voice.JovinVoiceInteractionSessionService"
+            android:permission="android.permission.BIND_VOICE_INTERACTION"
+            android:exported="false" />
+
+        <!-- Native Foreground Service for Pure Native Live Voice & Vision -->
         <service
             android:name=".voice.JarvisLiveForegroundService"
             android:enabled="true"
@@ -240,7 +272,7 @@
         <!-- Native NotificationListenerService for Continuous Message Auto-Reply & RemoteInput Replies -->
         <service
             android:name=".autoreply.JarvisNotificationListenerService"
-            android:label="JARVIS Auto-Reply Message Monitor"
+            android:label="Jovin Auto-Reply Message Monitor"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
             android:exported="true">
             <intent-filter>
@@ -384,7 +416,7 @@
         <!-- V7 Local Intruder Selfie Device Admin Receiver (watches failed unlock attempts >= 2) -->
         <receiver
             android:name=".sentinel.SmartGuardDeviceAdminReceiver"
-            android:label="JARVIS Smart Guards Intruder Watch"
+            android:label="Jovin Smart Guards Intruder Watch"
             android:description="@string/smart_guard_device_admin_description"
             android:permission="android.permission.BIND_DEVICE_ADMIN"
             android:exported="true">

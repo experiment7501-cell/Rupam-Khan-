@@ -24,7 +24,11 @@ data class GroundedUiElement(
     val isEditable: Boolean,
     val isScrollable: Boolean,
     val isHorizontalScrollContainer: Boolean = false,
-    val isPassword: Boolean = false
+    val isPassword: Boolean = false,
+    val supportsScrollForward: Boolean = false,
+    val supportsScrollBackward: Boolean = false,
+    val imeObscured: Boolean = false,
+    val parentNodeId: Int = -1
 ) {
     val label: String
         get() = text.ifBlank { contentDescription }.trim()
@@ -123,7 +127,8 @@ object UniversalScreenGrounder {
             append(activityHint.trim().lowercase()).append('|')
             append(elements.size)
             for (el in elements.take(30)) {
-                append('|').append(el.label.take(24)).append('@')
+                val stableLabel = AndroidOodaRuntime.stripVolatileTimestamps(el.label.take(24))
+                append('|').append(stableLabel).append('@')
                     .append(el.centerX / 16).append(',').append(el.centerY / 16)
             }
         }
@@ -204,7 +209,11 @@ object UniversalScreenGrounder {
                         n.className.contains("ViewPager", ignoreCase = true) ||
                         (n.bounds.width > n.bounds.height * 2 && n.bounds.height < h * 0.45)
                     ),
-                isPassword = n.isPassword
+                isPassword = n.isPassword,
+                supportsScrollForward = n.supportsScrollForward,
+                supportsScrollBackward = n.supportsScrollBackward,
+                imeObscured = n.imeObscured,
+                parentNodeId = n.parentNodeId
             )
         }
         val fp = computeFingerprint(activePkg, collected, nowMs = nowMs)
@@ -307,6 +316,9 @@ object UniversalScreenGrounder {
                 val dataSensitive = isDataSensitiveCompat(node)
                 val thisId = nextNodeId++
 
+                val actions = runCatching { node.actionList }.getOrNull().orEmpty()
+                val canScrollFwd = actions.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD }
+                val canScrollBwd = actions.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD }
                 out.add(
                     ObservedNode(
                         nodeId = thisId,
@@ -329,7 +341,9 @@ object UniversalScreenGrounder {
                         focused = node.isFocused,
                         isPassword = isPwd,
                         isAccessibilityDataSensitive = dataSensitive,
-                        parentNodeId = parentNodeId
+                        parentNodeId = parentNodeId,
+                        supportsScrollForward = canScrollFwd,
+                        supportsScrollBackward = canScrollBwd
                     )
                 )
 

@@ -233,7 +233,7 @@ class JarvisLiveForegroundService : Service() {
         val stopPending = PendingIntent.getService(this, 102, stopIntent, immutableFlag)
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("J.A.R.V.I.S. Live Voice Active")
+            .setContentTitle("Jovin Live Voice Active")
             .setContentText(if (muted) "Microphone muted · Tap to resume" else statusText)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -256,10 +256,10 @@ class JarvisLiveForegroundService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "JARVIS Live Voice & Vision",
+                "Jovin Live Voice & Vision",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Keeps JARVIS real-time Live voice and vision active"
+                description = "Keeps Jovin real-time Live voice and vision active"
                 setShowBadge(false)
             }
             val nm = getSystemService(NotificationManager::class.java)

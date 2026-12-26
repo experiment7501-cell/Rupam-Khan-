@@ -31,6 +31,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
@@ -80,7 +81,7 @@ fun JarvisTopHeaderBar(
     modifier: Modifier = Modifier,
     bootIntroPhase: BootIntroPhase = BootIntroPhase.DONE,
     onOpenHistoryDrawer: (() -> Unit)? = null,
-    companionName: String = "JARVIS",
+    companionName: String = "JOVIN",
     onBrandHeaderTap: (() -> Unit)? = null,
     currentPage: Int = 0
 ) {
@@ -147,8 +148,14 @@ fun JarvisTopHeaderBar(
                     horizontalArrangement = Arrangement.spacedBy(if (narrow) 8.dp else 10.dp)
                 ) {
                     JarvisBrandCrest(size = brandBadgeSize, showOuterBezel = false)
+                    val rawBrand = companionName.trim()
+                    val displayBrand = if (rawBrand.isBlank() || rawBrand.equals("JARVIS", ignoreCase = true)) {
+                        "JOVIN"
+                    } else {
+                        rawBrand.uppercase()
+                    }
                     Text(
-                        text = companionName.trim().ifBlank { "JARVIS" }.uppercase(),
+                        text = displayBrand,
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontFamily = BricolageFontFamily,
                             fontSize = if (narrow) 13.5.sp else 14.5.sp,
@@ -168,6 +175,7 @@ fun JarvisTopHeaderBar(
                     Box {
                         ClayButtonContainer(
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .size(tileSize)
                                 .testTag("top_notifications_button"),
                             tone = if (showNotificationsPopover) ClayTone.PRIMARY else ClayTone.SOFT,
@@ -195,6 +203,7 @@ fun JarvisTopHeaderBar(
                     // 2. Theme Toggle (Moon in Warm Cotton / Warm Amber Sun in Warm Espresso)
                     ClayButtonContainer(
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .size(tileSize)
                             .testTag("top_theme_toggle_button"),
                         tone = ClayTone.SOFT,
@@ -216,6 +225,7 @@ fun JarvisTopHeaderBar(
                         // 3A. Home Hub: Contacts
                         ClayButtonContainer(
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .size(tileSize)
                                 .testTag("top_contacts_button"),
                             tone = ClayTone.SOFT,
@@ -237,6 +247,7 @@ fun JarvisTopHeaderBar(
                         // 4A. Home Hub: Autonomous Reply (monochrome exact Settings icon, opens AutonomousCommSheet directly)
                         ClayButtonContainer(
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .size(tileSize)
                                 .testTag("top_autonomous_reply_button"),
                             tone = ClayTone.SOFT,
@@ -258,6 +269,7 @@ fun JarvisTopHeaderBar(
                         // 3B. Chat Page: History (Contacts removed on Chat)
                         ClayButtonContainer(
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .size(tileSize)
                                 .testTag("top_history_button"),
                             tone = ClayTone.SOFT,
@@ -289,6 +301,7 @@ fun JarvisTopHeaderBar(
                     }
                     ClayButtonContainer(
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .size(tileSize)
                             .testTag(settingsTag),
                         tone = ClayTone.SOFT,

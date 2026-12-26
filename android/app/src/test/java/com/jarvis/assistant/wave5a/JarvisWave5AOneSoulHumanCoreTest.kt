@@ -331,7 +331,7 @@ class JarvisWave5AOneSoulHumanCoreTest {
         assertEquals("START_SENSITIVITY_LOW", vad.getString("startOfSpeechSensitivity"))
         assertEquals("END_SENSITIVITY_LOW", vad.getString("endOfSpeechSensitivity"))
         assertEquals(300, vad.getInt("prefixPaddingMs"))
-        assertEquals(850, vad.getInt("silenceDurationMs"))
+        assertEquals(1100, vad.getInt("silenceDurationMs"))
 
         val g25Setup = GeminiLiveClient.buildSetupPayload(
             systemInstruction = "Be concise.",

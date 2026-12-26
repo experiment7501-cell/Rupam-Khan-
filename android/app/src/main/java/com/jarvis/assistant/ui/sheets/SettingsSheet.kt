@@ -706,7 +706,7 @@ fun SettingsSheet(
                             color = palette.ink
                         )
                         Text(
-                            text = "Choose how JARVIS speaks",
+                            text = "Choose how Jovin speaks",
                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
                             color = palette.inkMuted
                         )
@@ -1028,7 +1028,7 @@ fun SettingsSheet(
                             ClayTextField(
                                 value = memoryDraft,
                                 onValueChange = { memoryDraft = it },
-                                placeholder = "Teach JARVIS a personal fact or preference...",
+                                placeholder = "Teach Jovin a personal fact or preference...",
                                 singleLine = false,
                                 maxLines = 3
                             )
@@ -1112,7 +1112,7 @@ fun SettingsSheet(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "No saved memories yet. Tap + Add or ask JARVIS to remember anything.",
+                            text = "No saved memories yet. Tap + Add or ask Jovin to remember anything.",
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.inkMuted,
                             textAlign = TextAlign.Center
@@ -1127,7 +1127,7 @@ fun SettingsSheet(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "No navigation guides yet. Teach JARVIS custom app workflows.",
+                            text = "No navigation guides yet. Teach Jovin custom app workflows.",
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.inkMuted,
                             textAlign = TextAlign.Center
@@ -1666,7 +1666,7 @@ fun SettingsSheet(
                                     text = if (screenShareActive) {
                                         "Active · Streaming visual context"
                                     } else {
-                                        "Share screen with JARVIS on demand"
+                                        "Share screen with Jovin on demand"
                                     },
                                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
                                     color = if (screenShareActive) palette.tealAccentText else palette.inkMuted
@@ -2072,6 +2072,65 @@ fun SettingsSheet(
                         text = "Create Key",
                         style = MaterialTheme.typography.labelLarge,
                         color = if (!hasSavedKey) Color.White else palette.inkMuted
+                    )
+                }
+            }
+        }
+
+        // 5B-2. Power-Button Digital Assistant (strictly AFTER gemini_api_key_card to keep index 13 intact)
+        item(key = "default_digital_assistant_card") {
+            val isDefaultAssistant = remember(context) {
+                com.jarvis.assistant.voice.JovinVoiceInteractionService.isDefaultAssistant(context)
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .claySurface(palette, cornerRadius = 22.dp, elevationDp = 4.dp)
+                    .padding(horizontal = 16.dp, vertical = 13.dp)
+                    .testTag("settings_default_assistant_card"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Power-Button Assistant",
+                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.5.sp),
+                        color = palette.ink
+                    )
+                    Text(
+                        text = if (isDefaultAssistant) {
+                            "Jovin is set as your default assistant"
+                        } else {
+                            "Long-press power button to summon Jovin safely"
+                        },
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                        color = palette.inkMuted
+                    )
+                }
+                ClayButtonContainer(
+                    modifier = Modifier
+                        .height(38.dp)
+                        .testTag("settings_set_default_assistant_button"),
+                    tone = if (isDefaultAssistant) ClayTone.TEAL else ClayTone.PRIMARY,
+                    cornerRadius = 13.dp,
+                    enforceMinTouchTarget = true,
+                    onClick = {
+                        val opened = com.jarvis.assistant.voice.JovinVoiceInteractionService
+                            .openDefaultAssistantSettings(context)
+                        if (!opened) {
+                            android.widget.Toast.makeText(
+                                context,
+                                "Open Settings → Apps → Default apps → Digital assistant app.",
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                ) {
+                    Text(
+                        text = if (isDefaultAssistant) "Manage" else "Set Default",
+                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 12.dp)
                     )
                 }
             }
@@ -2646,7 +2705,7 @@ fun SettingsSheet(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = "JARVIS AI Assistant",
+                            text = "Jovin AI Assistant",
                             style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
                             color = palette.ink
                         )

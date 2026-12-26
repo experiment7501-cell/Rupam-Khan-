@@ -510,8 +510,8 @@ class JarvisFullAppForensicAuditTest {
             assertFalse(liveCandidates.any { it.modelId.contains(retiredLive) })
 
             val chatCandidates = GeminiModelResolver.resolveChatModels(context, apiKey)
-            assertTrue(chatCandidates.contains("gemini-2.5-flash"))
-            assertTrue(chatCandidates.contains("gemini-2.5-flash-lite"))
+            assertFalse(chatCandidates.contains("gemini-2.5-flash"))
+            assertFalse(chatCandidates.contains("gemini-2.5-flash-lite"))
             assertFalse(chatCandidates.any { it.contains("tts") || it.contains("native-audio") })
 
             // Verify 6h cache hit does not issue extra ListModels HTTP requests
@@ -627,15 +627,15 @@ class JarvisFullAppForensicAuditTest {
                 val path = request.path.orEmpty()
                 return when {
                     path.contains("/v1alpha/models") && request.method == "GET" -> MockResponse().setResponseCode(200).setBody(
-                        """{"models":[{"name":"models/gemini-2.5-flash","supportedGenerationMethods":["generateContent"]}]}"""
+                        """{"models":[{"name":"models/gemini-3.8-flash","supportedGenerationMethods":["generateContent"]}]}"""
                     )
                     path.contains("/v1beta/models") && request.method == "GET" -> MockResponse().setResponseCode(200).setBody(
-                        """{"models":[{"name":"models/gemini-2.5-flash-lite","supportedGenerationMethods":["generateContent"]}]}"""
+                        """{"models":[{"name":"models/gemini-3.5-flash-lite","supportedGenerationMethods":["generateContent"]}]}"""
                     )
                     path.contains("/models/bad-manual-override:streamGenerateContent") -> MockResponse()
                         .setResponseCode(404)
                         .setBody("""{"error":{"code":404,"message":"models/bad-manual-override is not found"}}""")
-                    path.contains("/models/gemini-2.5-flash:streamGenerateContent") -> {
+                    path.contains("/models/gemini-3.8-flash:streamGenerateContent") -> {
                         val bodyJson = JSONObject(request.body.readUtf8())
                         val hasThinking = bodyJson.getJSONObject("generationConfig").has("thinkingConfig")
                         sawThinkingOnSecondCall.add(hasThinking)
@@ -676,7 +676,7 @@ class JarvisFullAppForensicAuditTest {
                 executeTool = { _, _ -> JSONObject() }
             )
             assertEquals(null, result.error)
-            assertEquals("gemini-2.5-flash", result.modelUsed)
+            assertEquals("gemini-3.8-flash", result.modelUsed)
             assertEquals("Ekdum badhiya hoon!", result.finalText)
             assertEquals(listOf(true, false), sawThinkingOnSecondCall)
         } finally {

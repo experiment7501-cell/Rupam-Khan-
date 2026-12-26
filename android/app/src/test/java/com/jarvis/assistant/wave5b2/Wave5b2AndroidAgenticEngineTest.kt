@@ -462,8 +462,18 @@ class Wave5b2AndroidAgenticEngineTest {
 
     @Test
     fun humanCoreDefaults_disableAffectiveDialog_banReceptionistClichés_andRegisterPcJobTools() {
-        val defaultSetup = GeminiLiveClient.buildSetupPayload(systemInstruction = "test")
-        assertFalse(defaultSetup.getJSONObject("setup").getJSONObject("generationConfig").has("enableAffectiveDialog"))
+        val defaultSetup = GeminiLiveClient.buildSetupPayload(
+            systemInstruction = "test",
+            modelId = "gemini-2.5-flash-native-audio-preview-12-2025",
+            enableAffectiveDialog = true
+        )
+        assertTrue(defaultSetup.getJSONObject("setup").getJSONObject("generationConfig").optBoolean("enableAffectiveDialog", false))
+        val live1Setup = GeminiLiveClient.buildSetupPayload(
+            systemInstruction = "test",
+            modelId = "gemini-live-1",
+            enableAffectiveDialog = true
+        )
+        assertFalse(live1Setup.getJSONObject("setup").getJSONObject("generationConfig").has("enableAffectiveDialog"))
         assertTrue(GeminiLiveClient.buildWebSocketUrl("key").contains("v1beta"))
 
         assertTrue(UnifiedJarvisSoulProvider.containsBannedCorporateGreeting("Main aapki madad ke liye taiyaar hoon"))

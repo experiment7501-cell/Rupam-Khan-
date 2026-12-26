@@ -148,10 +148,10 @@ fun LiveVoiceScreen(
 
     val orbCaption = when (liveState.connectionState) {
         LiveConnectionState.IDLE -> "Ready when you are · Tap Call below"
-        LiveConnectionState.CONNECTING -> "Connecting to JARVIS Live..."
+        LiveConnectionState.CONNECTING -> "Connecting to Jovin Live..."
         LiveConnectionState.RECONNECTING -> "Reconnecting automatically..."
         LiveConnectionState.LISTENING -> if (liveState.isMuted) "Microphone muted" else "Listening to your voice..."
-        LiveConnectionState.SPEAKING -> "JARVIS is speaking..."
+        LiveConnectionState.SPEAKING -> "Jovin is speaking..."
         LiveConnectionState.THINKING -> liveState.activeToolStatus.ifBlank { "Thinking..." }
         LiveConnectionState.CONNECTED -> if (liveState.isMuted) "Microphone muted" else "Connected · Speak anytime"
         LiveConnectionState.AUTH_ERROR -> "API key required"
@@ -210,7 +210,7 @@ fun LiveVoiceScreen(
                         JarvisMarkIcon(size = 18.dp, tint = palette.terracottaAccentText)
                     }
                     Text(
-                        text = "JARVIS",
+                        text = "JOVIN",
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontFamily = BricolageFontFamily,
                             fontSize = 16.sp,
@@ -371,7 +371,7 @@ fun LiveVoiceScreen(
                         liveState.isActive && voiceAwareness.state == LiveVoiceAwarenessState.SILENT_HOLD ->
                             "Silent Hold · Say \"Jarvis\" or tap orb to resume"
                         liveState.isActive && voiceAwareness.state == LiveVoiceAwarenessState.AMBIENT_HUMAN_CONVERSATION_GUARD ->
-                            "Human Chat Guard · Staying quiet until you call JARVIS"
+                            "Human Chat Guard · Staying quiet until you call Jovin"
                         liveState.isActive && voiceAwareness.state == LiveVoiceAwarenessState.SUSPENDED_HARDWARE_OR_CALL ->
                             "Paused for active phone / VoIP call"
                         else -> orbCaption

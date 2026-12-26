@@ -357,26 +357,32 @@ object ModelHealthAndQuotaTracker {
 object GeminiModelResolver {
 
     const val CACHE_TTL_MS: Long = 24L * 60L * 60L * 1000L
+    const val QUARANTINE_404_TTL_MS: Long = 24L * 60L * 60L * 1000L
     const val MAX_CHAT_MODELS_PER_TURN: Int = 3
     private const val PREFS_OVERRIDES = "jarvis_dev_model_overrides_v1"
     private const val PREFS_CATALOG_CACHE = "jarvis_model_resolver_cache_v1"
     private const val KEY_MANUAL_LIVE_OVERRIDE = "manual_live_model_override"
     private const val KEY_MANUAL_CHAT_OVERRIDE = "manual_chat_model_override"
     private const val CATALOG_KEY_PREFIX = "catalog_"
+    private const val KEY_QUARANTINE_404_PREFIX = "q404_"
     private const val DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com"
     private val RETIRED_LIVE_PREFIX = "gemini-2.0-" + "flash-live"
 
     /**
-     * Exact-ID dead Chat REST models pruned ONLY from the active Chat REST chain.
+     * Exact-ID dead/invalid Chat REST models pruned ONLY from the active Chat REST chain.
      * CRITICAL: Never substring-match these IDs and never apply them to Live Voice
      * WebSocket models (e.g. `models/gemini-2.5-flash-native-audio-preview-*`).
      */
     val DEAD_CHAT_REST_EXACT_IDS: Set<String> = setOf(
         "gemini-4-argon",
+        "gemini-4-helium",
         "gemini-2.5-flash",
         "gemini-2.5-pro",
         "gemini-2.5-flash-lite"
     )
+
+    private val groundingUnavailableByKeyAndModel = ConcurrentHashMap<String, Boolean>()
+    private val runtime404QuarantineByKeyAndModel = ConcurrentHashMap<String, Long>()
 
     private val JSON_RETRY_DELAY_REGEX = Regex("""retryDelay["']?\s*[:=]\s*["']?(\d+(?:\.\d+)?)s""", RegexOption.IGNORE_CASE)
     private val LIMIT_ZERO_REGEX = Regex("""\blimit\s*[:=]\s*0\b|["']limit["']\s*:\s*0\b|quotaValue["']?\s*[:=]\s*["']0["']""", RegexOption.IGNORE_CASE)
@@ -542,6 +548,8 @@ object GeminiModelResolver {
 
     fun clearModelCacheOnly(context: Context? = null) {
         cacheByKeyFingerprint.clear()
+        groundingUnavailableByKeyAndModel.clear()
+        runtime404QuarantineByKeyAndModel.clear()
         resolveCtx(context)?.let { ctx ->
             runCatching {
                 ctx.getSharedPreferences(PREFS_CATALOG_CACHE, Context.MODE_PRIVATE)
@@ -711,6 +719,8 @@ object GeminiModelResolver {
             }
         }
         cacheByKeyFingerprint.clear()
+        groundingUnavailableByKeyAndModel.clear()
+        runtime404QuarantineByKeyAndModel.clear()
         ModelHealthAndQuotaTracker.clearAll()
         activeUserChatTurns.set(0)
         chatDailyQuotaBlockedUntilMs.set(0L)
@@ -736,6 +746,72 @@ object GeminiModelResolver {
     fun isDeadChatRestModelExact(modelId: String): Boolean {
         val clean = normalizeShortModelId(modelId).lowercase(Locale.ROOT)
         return clean in DEAD_CHAT_REST_EXACT_IDS
+    }
+
+    fun markGroundingUnavailable(apiKey: String, modelId: String) {
+        val fp = keyFingerprint(JarvisSettings.sanitizeGeminiApiKey(apiKey)).ifBlank { "default" }
+        val clean = normalizeShortModelId(modelId).lowercase(Locale.ROOT)
+        if (clean.isNotEmpty()) {
+            groundingUnavailableByKeyAndModel["$fp:$clean"] = true
+        }
+    }
+
+    fun isGroundingUnavailable(apiKey: String, modelId: String): Boolean {
+        val fp = keyFingerprint(JarvisSettings.sanitizeGeminiApiKey(apiKey)).ifBlank { "default" }
+        val clean = normalizeShortModelId(modelId).lowercase(Locale.ROOT)
+        return groundingUnavailableByKeyAndModel["$fp:$clean"] == true
+    }
+
+    fun clearGroundingUnavailableCacheForTesting() {
+        groundingUnavailableByKeyAndModel.clear()
+        runtime404QuarantineByKeyAndModel.clear()
+    }
+
+    fun quarantine404Model(
+        modelId: String,
+        apiKeyFingerprint: String = _stateFlow.value.apiKeyFingerprint,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        val clean = normalizeShortModelId(modelId).lowercase(Locale.ROOT)
+        if (clean.isEmpty()) return
+        val fp = apiKeyFingerprint.ifBlank { "default" }
+        val untilMs = nowMs + QUARANTINE_404_TTL_MS
+        runtime404QuarantineByKeyAndModel["$fp:$clean"] = untilMs
+        resolveCtx(null)?.let { ctx ->
+            runCatching {
+                ctx.getSharedPreferences(PREFS_CATALOG_CACHE, Context.MODE_PRIVATE)
+                    .edit()
+                    .putLong("$KEY_QUARANTINE_404_PREFIX${fp}_$clean", untilMs)
+                    .apply()
+            }
+        }
+    }
+
+    fun isQuarantined404(
+        modelId: String,
+        apiKeyFingerprint: String = _stateFlow.value.apiKeyFingerprint,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val clean = normalizeShortModelId(modelId).lowercase(Locale.ROOT)
+        if (clean.isEmpty()) return false
+        val fp = apiKeyFingerprint.ifBlank { "default" }
+        val memKey = "$fp:$clean"
+        val memUntil = runtime404QuarantineByKeyAndModel[memKey]
+        if (memUntil != null) {
+            if (nowMs < memUntil) return true
+            runtime404QuarantineByKeyAndModel.remove(memKey)
+        }
+        val persistedUntil = resolveCtx(null)?.let { ctx ->
+            runCatching {
+                ctx.getSharedPreferences(PREFS_CATALOG_CACHE, Context.MODE_PRIVATE)
+                    .getLong("$KEY_QUARANTINE_404_PREFIX${fp}_$clean", 0L)
+            }.getOrDefault(0L)
+        } ?: 0L
+        if (persistedUntil > nowMs) {
+            runtime404QuarantineByKeyAndModel[memKey] = persistedUntil
+            return true
+        }
+        return false
     }
 
     fun beginUserChatTurn() {
@@ -895,7 +971,8 @@ object GeminiModelResolver {
             if (candidate.equals(cleanOverride, ignoreCase = true)) {
                 return@filter false
             }
-            !ModelHealthAndQuotaTracker.isTemporarilyOrPermanentlySkipped(ModelLane.CHAT, candidate, nowMs)
+            !ModelHealthAndQuotaTracker.isTemporarilyOrPermanentlySkipped(ModelLane.CHAT, candidate, nowMs) &&
+                !isQuarantined404(candidate, nowMs = nowMs)
         }
 
         val hasNonDeadFlash = strictEligible.any { id ->
@@ -907,9 +984,10 @@ object GeminiModelResolver {
         } else {
             val relaxed = normalized.filter { candidate ->
                 val lower = candidate.lowercase(Locale.ROOT)
-                if (lower == "gemini-4-argon") return@filter false
+                if (lower == "gemini-4-argon" || lower == "gemini-4-helium") return@filter false
                 if (candidate.equals(cleanOverride, ignoreCase = true)) return@filter false
-                !ModelHealthAndQuotaTracker.isTemporarilyOrPermanentlySkipped(ModelLane.CHAT, candidate, nowMs)
+                !ModelHealthAndQuotaTracker.isTemporarilyOrPermanentlySkipped(ModelLane.CHAT, candidate, nowMs) &&
+                    !isQuarantined404(candidate, nowMs = nowMs)
             }
             if (relaxed.isNotEmpty()) relaxed else strictEligible
         }
@@ -1057,6 +1135,9 @@ object GeminiModelResolver {
             cooldownMsOverride = cooldownMsOverride,
             nowMs = nowMs
         )
+        if (httpOrWsCode == 404 && cleanFailed.isNotBlank()) {
+            quarantine404Model(cleanFailed, fp, nowMs)
+        }
         if (cached != null) {
             publishStates(
                 entry = cached,
@@ -1396,6 +1477,8 @@ object GeminiModelResolver {
             val lower = model.shortId.lowercase(Locale.ROOT)
             if (!lower.startsWith("gemini-")) return@filter false
             if (lower.contains(RETIRED_LIVE_PREFIX) || lower.endsWith("-live")) return@filter false
+            if (lower in DEAD_CHAT_REST_EXACT_IDS) return@filter false
+            if (lower.startsWith("gemini-2.0-") || lower.startsWith("gemini-1.")) return@filter false
             NON_TEXT_CHAT_EXCLUDED_FRAGMENTS.none { lower.contains(it) }
         }
     }
@@ -1422,16 +1505,22 @@ object GeminiModelResolver {
         if (lower.contains("latest")) score += 45
         score += extractPreviewDateScore(lower)
         if (lower.contains("-exp")) score -= 40
-        if (model.discoveredApiVersions.contains(GeminiLiveClient.LIVE_API_VERSION_AFFECTIVE)) score += 500
+        if (model.discoveredApiVersions.contains(GeminiLiveClient.LIVE_API_VERSION_COMPAT)) score += 500
         return score
     }
 
     private fun scoreChatModel(model: DiscoveredGeminiModel): Int {
         val lower = model.shortId.lowercase(Locale.ROOT)
         var score = 0
-        // Flagship Helium preference #1 (stable over preview) whenever exposed by ListModels; gracefully falls back to Hydrogen -> Flash -> Pro
-        if (lower.contains("helium")) score += 300_000
-        else if (lower.contains("hydrogen")) score += 200_000
+        // Official active model ranking: gemini-helium > gemini-3.5-flash-lite / gemini-3.8-flash / gemini-3.6-flash > gemini-4-neon / gemini-4-hydrogen
+        when {
+            lower == "gemini-helium" || lower.startsWith("gemini-helium-") -> score += 320_000
+            lower.contains("3.5-flash-lite") -> score += 280_000
+            lower.contains("3.8-flash") -> score += 260_000
+            lower.contains("3.6-flash") -> score += 240_000
+            lower.contains("4-neon") -> score += 220_000
+            lower.contains("4-hydrogen") || lower.contains("hydrogen") -> score += 200_000
+        }
         score += extractMajorMinorScore(lower) * 1_000
         when {
             lower.contains("helium") -> score += 500
@@ -1445,6 +1534,8 @@ object GeminiModelResolver {
         if (!lower.contains("preview") && !lower.contains("exp")) score += 25
         score += extractPreviewDateScore(lower)
         if (lower.contains("exp") || lower.contains("thinking")) score -= 60
+        // Deprioritize May 7, 2027 retiring gemini-3.1-flash-lite whenever newer healthy models exist
+        if (lower.startsWith("gemini-3.1-flash-lite")) score -= 80_000
         if (lower.contains("gemini-1.")) score -= 50_000
         return score
     }
@@ -1454,10 +1545,12 @@ object GeminiModelResolver {
         var score = 0
         val isFlagshipChatFamily = lower.contains("helium") || lower.contains("hydrogen")
         when {
+            lower.contains("3.5-flash-lite") -> score += 200_000
             lower.contains("flash-lite") || lower.contains("lite") -> score += 120_000
             lower.contains("flash") && !isFlagshipChatFamily -> score += 60_000
             isFlagshipChatFamily -> score -= 20_000 // Protect flagship Chat quota (helium/hydrogen) from background jobs
         }
+        if (lower.startsWith("gemini-3.1-flash-lite")) score -= 80_000
         score += extractMajorMinorScore(lower) * 1_000
         if (lower.contains("latest")) score += 40
         if (!lower.contains("preview") && !lower.contains("exp")) score += 25

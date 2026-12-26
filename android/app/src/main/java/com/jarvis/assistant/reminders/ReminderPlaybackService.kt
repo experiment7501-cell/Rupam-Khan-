@@ -80,7 +80,7 @@ class ReminderPlaybackService : Service() {
                 ReminderNotificationHelper.postMainReminderNotification(
                     context = applicationContext,
                     reminder = reminder,
-                    subtitleOverride = "Tap to hear JARVIS announce this reminder",
+                    subtitleOverride = "Tap to hear Jovin announce this reminder",
                     includeTapToHearAction = true
                 )
             }

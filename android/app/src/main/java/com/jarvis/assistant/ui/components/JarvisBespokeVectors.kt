@@ -202,7 +202,7 @@ fun JarvisBrandCrest(
                     Modifier
                 }
             )
-            .semantics { contentDescription = "JARVIS Official Crest" },
+            .semantics { contentDescription = "Jovin Official Crest" },
         contentAlignment = Alignment.Center
     ) {
         val crestSize = if (showOuterBezel) size * 0.80f else size

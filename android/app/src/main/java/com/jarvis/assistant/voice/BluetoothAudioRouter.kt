@@ -60,6 +60,8 @@ object BluetoothAudioRouter {
 
     const val BT_COLD_START_GRACE_MS = 8_000L
     const val BT_ROUTE_SETTLE_MS = 400L
+    const val SPEAKER_CONFIRM_TIMEOUT_MS = 300L
+    const val MAX_EARPIECE_REVERT_RETRIES = 3
     const val SILENCE_PRIMER_DURATION_MS = 60
     const val TRANSIENT_CALL_FGS_HOLD_MAX_MS = 10L * 60_000L
 
@@ -69,6 +71,9 @@ object BluetoothAudioRouter {
      * 2. TYPE_BLUETOOTH_SCO (HFP Bluetooth)
      * 3. TYPE_USB_HEADSET / TYPE_WIRED_HEADSET
      * 4. TYPE_BUILTIN_SPEAKER
+     *
+     * Note: TYPE_BUILTIN_EARPIECE is permanently excluded (returns 99) so audio
+     * NEVER quietly leaks into the tiny top calling earpiece.
      */
     fun devicePriority(type: Int): Int = when (type) {
         AudioDeviceInfo.TYPE_BLE_HEADSET -> 1
@@ -102,6 +107,24 @@ object BluetoothAudioRouter {
 
     fun isBluetoothCommType(type: Int): Boolean =
         type == AudioDeviceInfo.TYPE_BLE_HEADSET || type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+
+    fun isEarpieceType(type: Int): Boolean =
+        type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+
+    /**
+     * Permanent earpiece-revert guard: returns `true` when Android asynchronously switched
+     * communication output to `TYPE_BUILTIN_EARPIECE` while no headset is connected and
+     * retries remain within [MAX_EARPIECE_REVERT_RETRIES].
+     */
+    fun shouldReapplySpeakerOnEarpieceRevert(
+        newDeviceType: Int,
+        hasHeadsetConnected: Boolean,
+        hardwareCallAecEnabled: Boolean,
+        retryCount: Int
+    ): Boolean = hardwareCallAecEnabled &&
+        !hasHeadsetConnected &&
+        isEarpieceType(newDeviceType) &&
+        retryCount < MAX_EARPIECE_REVERT_RETRIES
 
     /**
      * Matches an `AudioRecord` input device matching the selected Bluetooth output device

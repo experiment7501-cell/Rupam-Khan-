@@ -353,9 +353,9 @@ class JarvisV75DynamicOsAgentAndVoiceTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("dev_vault_yt_auto_ad_skip_row").assertIsDisplayed()
         composeRule.onNodeWithTag("developer_vault_sheet")
-            .performScrollToNode(hasText("Wave 4.5 Voice", substring = true))
+            .performScrollToNode(hasText("Android Agent", substring = true))
         composeRule.waitForIdle()
-        assertTrue(composeRule.onAllNodesWithText("CtrlStrip=3", substring = true).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(composeRule.onAllNodesWithText("Earpiece=BLOCKED", substring = true).fetchSemanticsNodes().isNotEmpty())
         assertTrue(composeRule.onAllNodesWithText("TierC=1", substring = true).fetchSemanticsNodes().isNotEmpty())
     }
 }

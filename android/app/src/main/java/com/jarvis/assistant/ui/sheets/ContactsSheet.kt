@@ -202,17 +202,17 @@ fun ContactsSheet(
                     val (title, body, confirmLabel) = when (confirm) {
                         ContactsInlineConfirm.UnsyncPhonebook -> Triple(
                             "Unsync Device Phonebook?",
-                            "Removes device-synced contacts from JARVIS's private local vault. Your phone's Contacts app is never modified, and manual/custom entries stay safe.",
+                            "Removes device-synced contacts from Jovin's private local vault. Your phone's Contacts app is never modified, and manual/custom entries stay safe.",
                             "Unsync & Clear"
                         )
                         is ContactsInlineConfirm.DeleteContact -> Triple(
                             "Delete ${confirm.contact.name}?",
-                            "Removes this contact from JARVIS's private local vault only (your phone's Contacts app stays untouched).",
+                            "Removes this contact from Jovin's private local vault only (your phone's Contacts app stays untouched).",
                             "Delete"
                         )
                         is ContactsInlineConfirm.DeleteAlias -> Triple(
                             "Remove \"${confirm.alias.alias}\"?",
-                            "Deletes this learned spoken nickname mapping from JARVIS.",
+                            "Deletes this learned spoken nickname mapping from Jovin.",
                             "Remove"
                         )
                     }
@@ -306,7 +306,7 @@ fun ContactsSheet(
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "Contacts stay private inside JARVIS's local vault so JARVIS can dial, WhatsApp, and recognize spoken names or nicknames.",
+                        text = "Contacts stay private inside JARVIS's local vault so Jovin can dial, WhatsApp, and recognize spoken names or nicknames.",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.inkMuted,
                         textAlign = TextAlign.Center
@@ -517,7 +517,7 @@ fun ContactsSheet(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (editingContactId != null) "Edit Contact & Nicknames" else "New Contact in JARVIS Vault",
+                                text = if (editingContactId != null) "Edit Contact & Nicknames" else "New Contact in Jovin Vault",
                                 style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.5.sp),
                                 color = palette.ink
                             )

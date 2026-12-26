@@ -220,7 +220,7 @@ class JarvisReliabilityAndAutomationRescueTest {
             rawError = "GenerateRequestsPerDayPerProjectPerModel-FreeTier exceeded",
             httpStatus = 429
         )
-        assertTrue(rpdMsg.contains("Daily free-tier API quota reached", ignoreCase = true))
+        assertTrue(rpdMsg.contains("Daily limit reached", ignoreCase = true))
         assertFalse(rpdMsg.contains("Gemini", ignoreCase = true))
         assertFalse(rpdMsg.contains("models/", ignoreCase = true))
     }
@@ -405,7 +405,7 @@ class JarvisReliabilityAndAutomationRescueTest {
 
     @Test
     fun audioBufferAndAntiRepetitionHygiene_matchProductionLocks() {
-        assertEquals(24_000 * 2 * 160 / 1000, NativeAudioEngine.HARDWARE_BUFFER_MIN_BYTES)
+        assertEquals(24_000 * 2 * 200 / 1000, NativeAudioEngine.HARDWARE_BUFFER_MIN_BYTES)
         assertEquals(180L, NativeAudioEngine.POST_SPEECH_ECHO_LOCKOUT_MS)
         assertEquals(120L, NativeAudioEngine.HARDWARE_AEC_ECHO_LOCKOUT_MS)
         assertEquals(5, AssistantPersonality.MAX_MEMORY_RECALL_ITEMS)

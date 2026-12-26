@@ -129,7 +129,7 @@ fun AutoReplySettingsScreen(
             ) {
                 Column {
                     Text(
-                        text = "JARVIS",
+                        text = "Jovin",
                         color = Color(0xFF63BEB9),
                         fontSize = 12.sp,
                         fontFamily = FontFamily.Monospace,
@@ -267,7 +267,7 @@ fun AutoReplySettingsScreen(
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "Auto-detects system display names plus handles you add (e.g. MR.ALEX) so JARVIS never replies to itself.",
+                            text = "Auto-detects system display names plus handles you add (e.g. MR.ALEX) so Jovin never replies to itself.",
                             color = Color(0xFFA89C8E),
                             fontSize = 11.sp
                         )

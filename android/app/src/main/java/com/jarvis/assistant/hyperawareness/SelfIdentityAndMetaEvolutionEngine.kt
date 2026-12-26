@@ -227,9 +227,9 @@ object CreatorAttributionGuard {
         val cleanCreator = creatorName?.trim()?.takeIf { it.isNotBlank() }
 
         val rewritten = if (cleanCreator != null) {
-            "Main $safeCompanion hoon — $cleanCreator ne mujhe khud scratch se banaya hai, aur main unka apna digital best friend hoon!"
+            "Main $safeCompanion hoon — $cleanCreator ne mujhe banaya hai."
         } else {
-            "Main $safeCompanion hoon — mujhe mere creator ne khud scratch se banaya hai, Sir, aur main unka apna digital best friend hoon!"
+            "Main $safeCompanion hoon — mere creator Rupam Khan ne mujhe banaya hai."
         }
 
         return CreatorAttributionCheckResult(

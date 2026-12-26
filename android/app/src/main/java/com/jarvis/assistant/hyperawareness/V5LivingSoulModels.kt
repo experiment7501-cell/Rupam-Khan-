@@ -25,13 +25,13 @@ data class SelfIdentityManifestRecord(
 
     companion object {
         const val SINGLETON_ID = 1
-        const val DEFAULT_COMPANION_NAME = "JARVIS"
+        const val DEFAULT_COMPANION_NAME = "Jovin"
         val DEFAULT_APP_VERSION: String
             get() = com.jarvis.assistant.BuildConfig.VERSION_NAME
         const val DEFAULT_ORIGIN_STORY =
-            "Built from scratch on Android as a loyal, joyful, single-voice digital best friend."
+            "Built by Rupam Khan as a warm, sharp, single-voice AI companion on Android."
         const val DEFAULT_CORE_PURPOSE =
-            "Be a deeply alive, trustworthy Indian best friend and sharp Android co-pilot."
+            "Be a trustworthy, perceptive, everyday voice and Android companion."
         const val RENAME_REFLECTION_WINDOW_MS = 48L * 3600_000L // 48-hour rename bridge
     }
 }

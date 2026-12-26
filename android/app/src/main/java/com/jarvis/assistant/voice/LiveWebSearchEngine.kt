@@ -329,7 +329,8 @@ class LiveWebSearchEngine(
             val curNow = nowMsProvider()
             val healthyCandidates = initialCandidates.filter { cand ->
                 val until = perModelQuotaBlockedUntilMs[cand.lowercase(Locale.ROOT)] ?: 0L
-                curNow >= until
+                val groundingBlocked = useDynamicResolver && GeminiModelResolver.isGroundingUnavailable(cleanKey, cand)
+                curNow >= until && !groundingBlocked
             }
             if (healthyCandidates.isEmpty()) {
                 val earliestUntil = initialCandidates.minOfOrNull { cand ->
@@ -399,6 +400,11 @@ class LiveWebSearchEngine(
                         perModelQuotaBlockedUntilMs[model.lowercase(Locale.ROOT)] = nowAfter + QUOTA_CIRCUIT_BREAKER_MS
                         lastFailure = attemptResult
                         if (useDynamicResolver) {
+                            if (attemptResult.message.contains("grounding", ignoreCase = true) ||
+                                attemptResult.message.contains("search", ignoreCase = true)
+                            ) {
+                                GeminiModelResolver.markGroundingUnavailable(cleanKey, model)
+                            }
                             GeminiModelResolver.recordModelFailure(
                                 lane = ModelLane.BACKGROUND,
                                 modelId = model,
@@ -412,6 +418,17 @@ class LiveWebSearchEngine(
 
                     is SearchResult.BadRequestOrModel -> {
                         lastFailure = attemptResult
+                        val errLower = attemptResult.message.lowercase(Locale.ROOT)
+                        val isGroundingReject = errLower.contains("google_search") ||
+                            errLower.contains("googlesearch") ||
+                            errLower.contains("grounding") ||
+                            errLower.contains("search tool") ||
+                            errLower.contains("paid tier") ||
+                            errLower.contains("billing") ||
+                            attemptResult.httpCode == 403
+                        if (isGroundingReject && useDynamicResolver) {
+                            GeminiModelResolver.markGroundingUnavailable(cleanKey, model)
+                        }
                         if (useDynamicResolver) {
                             GeminiModelResolver.recordModelFailure(
                                 lane = ModelLane.BACKGROUND,
@@ -532,6 +549,11 @@ class LiveWebSearchEngine(
     private fun classifyHttpError(code: Int, sanitizedErr: String): SearchResult {
         val lower = sanitizedErr.lowercase(Locale.ROOT)
         return when {
+            code == 403 && (lower.contains("grounding") || lower.contains("google_search") || lower.contains("googlesearch") || lower.contains("search tool") || lower.contains("paid") || lower.contains("billing") || lower.contains("not available on free")) ->
+                SearchResult.BadRequestOrModel(
+                    403,
+                    sanitizedErr.ifBlank { "Grounding unavailable on free tier for this model" }
+                )
             code == 401 || code == 403 -> SearchResult.InvalidApiKey(
                 HumanSpokenErrorFormatter.toPlainSpokenMessage("INVALID_API_KEY", "english")
             )

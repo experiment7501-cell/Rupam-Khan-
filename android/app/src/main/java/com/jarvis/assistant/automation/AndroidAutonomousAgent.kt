@@ -199,7 +199,9 @@ class AndroidAutonomousAgent(
     private val visionEngine: AndroidVisionSomEngine = AndroidVisionSomEngine(),
     private val skillCache: ProceduralSkillCache = ProceduralSkillCache(),
     private val proceduralMemory: ProceduralMemoryStore? = null,
-    private val clockMs: () -> Long = { System.currentTimeMillis() }
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val steeringMailbox: AgentSteeringMailbox = AgentSteeringMailbox,
+    private val isCallOrLockActive: () -> Boolean = { false }
 ) {
     private val gestureEngine: UniversalGestureEngine =
         gestureEngine ?: UniversalGestureEngine(backend = backend)
@@ -251,24 +253,95 @@ class AndroidAutonomousAgent(
         }
         val effEpoch = if (taskEpoch > 0L) taskEpoch else TaskEpochCoordinator.beginNewEpoch()
 
-        // Tier-0 direct intent accelerator (Maps navigation / Flipkart / Amazon / Meesho / Myntra)
+        // Pre-action smart slot-filling (1 crisp clarifying question before blind tapping)
+        val slotQuestion = AndroidOodaRuntime.evaluateSlotFillingRequirement(cleanGoal)
+        if (slotQuestion != null && expectedPackage.isBlank()) {
+            return AutonomousAgentOutcome(
+                ok = true,
+                status = "AWAITING_CONFIRMATION",
+                message = slotQuestion,
+                stepsExecuted = 0
+            )
+        }
+
+        // Tier-0 / Tier-1 direct OS intent accelerator (Maps / Dial / Alarm / Timer / Calendar / Email / Media / Shopping)
         val tier0 = gestureEngine.tryTier0DirectIntent(cleanGoal)
         if (tier0 != null && tier0.ok) {
             return AutonomousAgentOutcome(true, "COMPLETED", tier0.message, stepsExecuted = 1)
         }
 
+        var activeGoal = cleanGoal
         val history = mutableListOf<String>()
+        val completedSubgoals = mutableListOf<String>()
+        val extractedFacts = mutableListOf<String>()
+        val recentActionScreenPairs = ArrayDeque<String>()
         val executedActions = mutableListOf<PlannedAgentAction>()
         var zeroLieRetries = 0
+        var sawExpectedPackage = false
+        var driftBackAttempted = false
+        var stepBudgetUsed = 0
+        var goalStartedAtMs = clockMs()
         val walCachedSteps = if (expectedPackage.isNotBlank()) {
-            proceduralMemory?.lookup(expectedPackage, cleanGoal)?.decodeSteps()
+            proceduralMemory?.lookup(expectedPackage, activeGoal)?.decodeSteps()
         } else {
             null
         }
-        val cachedSteps = walCachedSteps?.takeIf { it.isNotEmpty() } ?: skillCache.lookup(cleanGoal, appHint)
-        val stepLimit = maxSteps.coerceIn(1, 8)
+        val cachedSteps = walCachedSteps?.takeIf { it.isNotEmpty() } ?: skillCache.lookup(activeGoal, appHint)
+        val stepLimit = maxSteps.coerceIn(1, if (allowExtendedSteps) MAX_GOAL_STEPS else MAX_AUTONOMOUS_CHECKIN_STEPS)
 
-        for (step in 0 until stepLimit) {
+        var step = 0
+        while (stepBudgetUsed < stepLimit) {
+            // 1. Live Mid-Task Steering Mailbox ("Tokne se raasta khud badal le")
+            when (val directive = steeringMailbox.poll()) {
+                is SteeringDirective.HardStop -> {
+                    TaskEpochCoordinator.abortAndPivot(directive.reason)
+                    return AutonomousAgentOutcome(
+                        ok = false,
+                        status = "CANCELLED",
+                        message = "Theek hai, turant rok diya.",
+                        stepsExecuted = step
+                    )
+                }
+                is SteeringDirective.CourseCorrect -> {
+                    activeGoal = "$activeGoal | Update: ${directive.newInstruction}"
+                    stepBudgetUsed = 0
+                    recentActionScreenPairs.clear()
+                    history.add("course_correct:${directive.newInstruction.take(24)}")
+                    extractedFacts.add("Steered: ${directive.newInstruction.take(40)}")
+                }
+                is SteeringDirective.SwitchGoal -> {
+                    activeGoal = directive.newGoal
+                    stepBudgetUsed = 0
+                    goalStartedAtMs = clockMs()
+                    completedSubgoals.clear()
+                    recentActionScreenPairs.clear()
+                    history.add("switch_goal:${directive.newGoal.take(24)}")
+                }
+                null -> Unit
+            }
+
+            // 2. Real-life call / lock-screen safety halt before EVERY step
+            if (isCallOrLockActive()) {
+                TaskEpochCoordinator.completeEpoch(effEpoch)
+                return AutonomousAgentOutcome(
+                    ok = false,
+                    status = "PAUSED_CALL_OR_LOCK",
+                    message = "Call ya lock screen ki wajah se main suraksha se ruk gaya hoon.",
+                    stepsExecuted = step
+                )
+            }
+
+            // 3. Active execution timeout (60s cap excluding confirmation wait)
+            if ((clockMs() - goalStartedAtMs) > ACTIVE_TIMEOUT_MS) {
+                TaskEpochCoordinator.completeEpoch(effEpoch)
+                return AutonomousAgentOutcome(
+                    ok = false,
+                    status = "EXHAUSTED",
+                    message = "Is kaam mein zyada time lag gaya, isliye main ruk gaya hoon.",
+                    stepsExecuted = step
+                )
+            }
+
             if (!TaskEpochCoordinator.isCurrent(effEpoch)) {
                 return AutonomousAgentOutcome(
                     ok = false,
@@ -277,7 +350,7 @@ class AndroidAutonomousAgent(
                     stepsExecuted = step
                 )
             }
-            if (!allowExtendedSteps && step >= MAX_AUTONOMOUS_CHECKIN_STEPS) {
+            if (!allowExtendedSteps && stepBudgetUsed >= MAX_AUTONOMOUS_CHECKIN_STEPS) {
                 return AutonomousAgentOutcome(
                     ok = false,
                     status = "CHECKIN_REQUIRED",
@@ -316,17 +389,30 @@ class AndroidAutonomousAgent(
                     stepsExecuted = step
                 )
             }
-            // Strict Dynamic Foreground App-Lock: NEVER click/type inside an unrelated app!
+            // Strict Foreground App-Lock on step 0; mid-task drift triggers 1x GLOBAL_ACTION_BACK re-orientation!
             if (situation.type == SituationType.WRONG_FOREGROUND_APP) {
+                if (sawExpectedPackage && !driftBackAttempted &&
+                    AndroidOodaRuntime.detectOffTaskDrift(expectedPackage, before.packageName)
+                ) {
+                    driftBackAttempted = true
+                    history.add("drift_reorient_back:${before.packageName}")
+                    gestureEngine.performBack()
+                    step++
+                    stepBudgetUsed++
+                    continue
+                }
                 return AutonomousAgentOutcome(
                     ok = false,
                     status = "WRONG_FOREGROUND_APP",
                     message = "Abhi '${before.packageName}' khula hai, '${expectedPackage}' saamne nahi hai — isliye suraksha se ruk gaya hoon.",
                     stepsExecuted = step
                 )
+            } else if (expectedPackage.isNotBlank() && before.packageName.equals(expectedPackage, ignoreCase = true)) {
+                sawExpectedPackage = true
+                driftBackAttempted = false
             }
 
-            // Strictly allowlisted benign cookie/newsletter banner auto-dismiss
+            // Strictly allowlisted benign popup/ad/promo auto-dismiss (zero ad engagement)
             val safeDismissBtn = before.elements.firstOrNull { it.isClickable && isSafeBenignPopupDismiss(before, it) }
             if (safeDismissBtn != null && history.none { it.startsWith("auto_dismiss:") }) {
                 val dismissAct = PlannedAgentAction(
@@ -338,17 +424,53 @@ class AndroidAutonomousAgent(
                 val disRes = executeSingleAction(dismissAct, before, effEpoch)
                 if (disRes.ok) {
                     history.add("auto_dismiss:${safeDismissBtn.label.take(18)}")
+                    completedSubgoals.add("dismiss:${safeDismissBtn.label.take(16)}")
                     TaskEpochCoordinator.recordVerifiedStep(effEpoch, "dismiss_popup", before.packageName)
+                    step++
+                    stepBudgetUsed++
                     continue
                 }
             }
 
-            val planned = cachedSteps?.getOrNull(step)
-                ?: findLocalAccessibilityFallbackAction(cleanGoal, before, history).takeIf { apiKey.trim().length < 16 || GeminiModelResolver.isChatQuotaBlockedNow(clockMs()) }
-                ?: planner.planNextActionWithHints(cleanGoal, before, history, apiKey, optionalGuideHints)
-                ?: findLocalAccessibilityFallbackAction(cleanGoal, before, history)
+            // Stuck-loop detection: >= 2 identical (action, fingerprint) pairs forces alternative route
+            val stuckLoopDetected = recentActionScreenPairs.size >= 2 &&
+                recentActionScreenPairs.groupingBy { it }.eachCount().values.any { it >= 2 }
+            if (stuckLoopDetected) {
+                history.add("repeat_failure_detected")
+            }
+
+            // Live VisionSoM escalation whenever accessibility tree is empty (canvas/WebView/Find=0)
+            val forceVisionOnEmpty = before.elements.isEmpty() && apiKey.trim().length >= 16 &&
+                !GeminiModelResolver.isChatQuotaBlockedNow(clockMs())
+
+            val planned = if (forceVisionOnEmpty) {
+                val vis = visionEngine.locateTargetWithVision(
+                    goal = activeGoal,
+                    activePackageName = before.packageName,
+                    apiKey = apiKey,
+                    clickableHints = before.elements
+                )
+                if (vis.ok) {
+                    PlannedAgentAction(
+                        action = "tap_xy",
+                        targetText = vis.label,
+                        xPct = vis.xPct,
+                        yPct = vis.yPct,
+                        rationale = "vision_som"
+                    )
+                } else {
+                    null
+                }
+            } else {
+                null
+            } ?: cachedSteps?.takeIf { !stuckLoopDetected }?.getOrNull(step)
+                ?: findLocalAccessibilityFallbackAction(activeGoal, before, history).takeIf {
+                    !stuckLoopDetected && (apiKey.trim().length < 16 || GeminiModelResolver.isChatQuotaBlockedNow(clockMs()))
+                }
+                ?: planner.planNextActionWithHints(activeGoal, before, history, apiKey, optionalGuideHints)
+                ?: findLocalAccessibilityFallbackAction(activeGoal, before, history)
                 ?: run {
-                    // Tier 3: Vision SoM fallback ONLY when Accessibility is online & quota is NOT blocked
+                    // Tier 3: Vision SoM fallback when Accessibility planner found no move
                     if (GeminiModelResolver.isChatQuotaBlockedNow(clockMs())) {
                         TaskEpochCoordinator.completeEpoch(effEpoch)
                         return AutonomousAgentOutcome(
@@ -359,7 +481,7 @@ class AndroidAutonomousAgent(
                         )
                     }
                     val vis = visionEngine.locateTargetWithVision(
-                        goal = cleanGoal,
+                        goal = activeGoal,
                         activePackageName = before.packageName,
                         apiKey = apiKey,
                         clickableHints = before.elements
@@ -375,7 +497,7 @@ class AndroidAutonomousAgent(
                                 HumanSpokenErrorFormatter.toPlainSpokenMessage("MISSING_API_KEY", "hinglish")
                             "QUOTA_EXCEEDED_429" ->
                                 HumanSpokenErrorFormatter.toPlainSpokenMessage("QUOTA_429", "hinglish")
-                            "PRIVACY_FIREWALL_BLOCKED" ->
+                            "SENSITIVE_OR_SECURE_SCREEN", "PRIVACY_FIREWALL_BLOCKED" ->
                                 HumanSpokenErrorFormatter.toPlainSpokenMessage("BANK_PROTECTED_SCREEN", "hinglish")
                             else ->
                                 HumanSpokenErrorFormatter.toPlainSpokenMessage("UNAVAILABLE", "hinglish")
@@ -391,8 +513,15 @@ class AndroidAutonomousAgent(
 
             if (planned.action == "done") {
                 val targetPkg = expectedPackage.ifBlank { appHint.ifBlank { before.packageName } }
-                skillCache.putVerified(cleanGoal, targetPkg, executedActions)
-                proceduralMemory?.saveVerified(targetPkg, cleanGoal, executedActions, "TIER_1_A11Y", clockMs())
+                val goalVerified = verifyGoalCompletionOnScreen(activeGoal, before, executedActions)
+                if (!goalVerified && executedActions.isEmpty() && stepBudgetUsed == 0) {
+                    history.add("goal_completion_unverified")
+                    step++
+                    stepBudgetUsed++
+                    continue
+                }
+                skillCache.putVerified(activeGoal, targetPkg, executedActions)
+                proceduralMemory?.saveVerified(targetPkg, activeGoal, executedActions, "TIER_1_A11Y", clockMs())
                 return AutonomousAgentOutcome(true, "COMPLETED", "Kaam complete ho gaya.", stepsExecuted = step)
             }
 
@@ -402,13 +531,13 @@ class AndroidAutonomousAgent(
                 else -> ""
             }
 
-            // Non-Blocking Tier-C Confirmation State Machine (45s TTL)
+            // Non-Blocking Tier-C Voice-First Pre-Commit Verification (reads actual option + fare/recipient!)
             if (isTierCRiskyAction(planned, matchedLabel)) {
                 val label = matchedLabel.ifBlank { planned.targetText.ifBlank { "ye action" } }
-                val prompt = "Confirm kar dijiye: kya main '$label' pe proceed karoon? Haan ya nahi bata dijiye."
+                val prompt = AndroidOodaRuntime.buildPreCommitVoiceConfirmation(label, before.elements)
                 val pending = PendingTierCConfirmation(
                     action = planned,
-                    goal = cleanGoal,
+                    goal = activeGoal,
                     prompt = prompt,
                     expiresAtMs = clockMs() + TIER_C_TTL_MS
                 )
@@ -424,12 +553,23 @@ class AndroidAutonomousAgent(
             }
 
             val res = executeSingleAction(planned, before, effEpoch)
+            if (res.method == "HUMAN_TOUCH_PAUSED") {
+                TaskEpochCoordinator.completeEpoch(effEpoch)
+                return AutonomousAgentOutcome(
+                    ok = false,
+                    status = "PAUSED_HUMAN_TOUCH",
+                    message = "Aapne screen touch ki, isliye maine pause kar diya.",
+                    stepsExecuted = step
+                )
+            }
             val actionSig = if (planned.action == "tap_element") {
                 "tap_element:${before.fingerprint.signatureHash}:${planned.targetId}:${if (res.ok) "ok" else "fail"}"
             } else {
                 "${planned.action}:${if (res.ok) "ok" else "fail"}"
             }
             history.add(actionSig)
+            if (recentActionScreenPairs.size >= 6) recentActionScreenPairs.removeFirst()
+            recentActionScreenPairs.addLast("${planned.action}:${planned.targetId}:${before.fingerprint.signatureHash}")
             if (res.ok) {
                 executedActions.add(planned)
                 val after = withContext(Dispatchers.Default) { backend.captureSnapshot() }
@@ -443,6 +583,7 @@ class AndroidAutonomousAgent(
                 )
                 val changed = deltaVerif.verified || UniversalScreenGrounder.hasScreenChanged(before.fingerprint, after.fingerprint)
                 if (changed) {
+                    completedSubgoals.add("${planned.action}:${matchedLabel.ifBlank { planned.targetText }.take(16)}")
                     TaskEpochCoordinator.recordVerifiedStep(
                         epoch = effEpoch,
                         stepSummary = "${planned.action}:${matchedLabel.ifBlank { planned.targetText }.take(16)}",
@@ -451,11 +592,12 @@ class AndroidAutonomousAgent(
                 }
                 if (!changed && planned.action in listOf("tap_element", "tap_xy", "scroll")) {
                     zeroLieRetries++
+                    history.add("no_effect_detected:${planned.action}")
                     JarvisPipelineDiagnostics.recordAndroidZeroLieRetry()
                     if (cachedSteps != null) {
                         val decayPkg = expectedPackage.ifBlank { appHint.ifBlank { before.packageName } }
-                        skillCache.invalidate(cleanGoal, appHint)
-                        proceduralMemory?.recordOutcome(decayPkg, cleanGoal, success = false, nowMs = clockMs())
+                        skillCache.invalidate(activeGoal, appHint)
+                        proceduralMemory?.recordOutcome(decayPkg, activeGoal, success = false, nowMs = clockMs())
                     }
                     if (zeroLieRetries > 2) {
                         TaskEpochCoordinator.completeEpoch(effEpoch)
@@ -468,6 +610,8 @@ class AndroidAutonomousAgent(
                     }
                 }
             }
+            step++
+            stepBudgetUsed++
         }
         TaskEpochCoordinator.completeEpoch(effEpoch)
         if (executedActions.isNotEmpty()) {
@@ -479,6 +623,19 @@ class AndroidAutonomousAgent(
             )
         }
         return AutonomousAgentOutcome(false, "EXHAUSTED", "Main is screen par sahi agla step confirm nahi kar paya.")
+    }
+
+    internal fun verifyGoalCompletionOnScreen(
+        goal: String,
+        screen: GroundedScreenSnapshot,
+        executedActions: List<PlannedAgentAction>
+    ): Boolean {
+        if (executedActions.isNotEmpty()) return true
+        if (screen.privacyBlocked || screen.elements.isEmpty()) return false
+        val tokens = goal.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 4 && it !in STOP_WORDS }
+        if (tokens.isEmpty()) return true
+        val visibleText = screen.elements.joinToString(" ") { it.label.lowercase() }
+        return tokens.any { visibleText.contains(it) }
     }
 
     suspend fun resolvePendingConfirmation(approved: Boolean): AutonomousAgentOutcome {
@@ -509,14 +666,34 @@ class AndroidAutonomousAgent(
 
     suspend fun resolvePendingConfirmationByVoice(utterance: String): AutonomousAgentOutcome? {
         if (currentPendingConfirmation() == null) return null
-        return when {
-            HumanSpokenErrorFormatter.isAffirmativeVoiceConfirmation(utterance) ->
-                resolvePendingConfirmation(approved = true)
-            HumanSpokenErrorFormatter.isNegativeVoiceConfirmation(utterance) ->
+        return when (val routed = steeringMailbox.classifyAndRoute(utterance, confirmationPending = true)) {
+            SteeringUtteranceResult.ApprovePending -> resolvePendingConfirmation(approved = true)
+            SteeringUtteranceResult.DenyOnly -> resolvePendingConfirmation(approved = false)
+            is SteeringUtteranceResult.DenyAndCourseCorrect -> {
                 resolvePendingConfirmation(approved = false)
-            else -> null
+                AutonomousAgentOutcome(
+                    ok = true,
+                    status = "COURSE_CORRECTED",
+                    message = "Theek hai, cancel karke '${routed.correction}' ke hisaab se badal raha hoon."
+                )
+            }
+            else -> when {
+                HumanSpokenErrorFormatter.isAffirmativeVoiceConfirmation(utterance) ->
+                    resolvePendingConfirmation(approved = true)
+                HumanSpokenErrorFormatter.isNegativeVoiceConfirmation(utterance) ->
+                    resolvePendingConfirmation(approved = false)
+                else -> null
+            }
         }
     }
+
+    /** Routes any live mid-task utterance into either Confirmation precedence or the Steering Mailbox. */
+    fun handleLiveSteeringUtterance(utterance: String): SteeringUtteranceResult =
+        steeringMailbox.classifyAndRoute(
+            utterance = utterance,
+            confirmationPending = currentPendingConfirmation() != null,
+            enqueueIfSteering = true
+        )
 
     private suspend fun executeSingleAction(
         action: PlannedAgentAction,
@@ -534,9 +711,8 @@ class AndroidAutonomousAgent(
                     screen.findByQuery(action.targetText)
                 }
                 if (target != null) {
-                    val xPct = (target.centerX.toFloat() / screen.widthPx.coerceAtLeast(1)) * 100f
-                    val yPct = (target.centerY.toFloat() / screen.heightPx.coerceAtLeast(1)) * 100f
-                    gestureEngine.tapNormalized(xPct, yPct)
+                    // Semantic-first tap ladder (IME guard + node.refresh + <=4 ancestors + >85% backdrop reject + gesture fallback)
+                    gestureEngine.smartTapElement(target, screen)
                 } else {
                     GestureExecutionResult(false, "tap_element", "Target element nahi mila.")
                 }
@@ -546,7 +722,13 @@ class AndroidAutonomousAgent(
             "next_reel" -> gestureEngine.flickReelOrShort(next = true)
             "prev_reel" -> gestureEngine.flickReelOrShort(next = false)
             "pinch_zoom" -> gestureEngine.pinchZoom(action.zoomIn)
-            "clear_and_type" -> gestureEngine.smartTypeText(action.text, action.targetText)
+            "clear_and_type" -> {
+                val typed = gestureEngine.smartTypeText(action.text, action.targetText)
+                if (typed.ok && Regex("\\b(search|find|dhundo|submit)\\b", RegexOption.IGNORE_CASE).containsMatchIn(action.rationale)) {
+                    backend.submitImeEnter()
+                }
+                typed
+            }
             "back" -> gestureEngine.performBack()
             "home" -> gestureEngine.performHome()
             else -> GestureExecutionResult(false, action.action, "Unsupported action.")
@@ -645,6 +827,8 @@ class AndroidAutonomousAgent(
     companion object {
         const val TIER_C_TTL_MS = 120_000L
         const val MAX_AUTONOMOUS_CHECKIN_STEPS = 8
+        const val MAX_GOAL_STEPS = 12
+        const val ACTIVE_TIMEOUT_MS = 60_000L
         private val TIER_C_REGEX = Regex(
             "\\b(?:pay|pay\\s+now|place\\s+order|buy\\s+now|checkout|proceed\\s+to\\s+pay|send\\s+money|send\\s+message|delete|remove\\s+permanently|uninstall|confirm\\s+order|transfer)\\b",
             RegexOption.IGNORE_CASE

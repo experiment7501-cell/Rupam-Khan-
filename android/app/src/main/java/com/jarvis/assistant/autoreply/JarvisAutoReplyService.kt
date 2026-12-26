@@ -210,10 +210,10 @@ class JarvisAutoReplyService : Service() {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "JARVIS Message Auto-Reply Engine",
+                "Jovin Message Auto-Reply Engine",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Monitors incoming chat notifications for JARVIS Message Auto-Reply"
+                description = "Monitors incoming chat notifications for Jovin Message Auto-Reply"
                 setShowBadge(false)
             }
             nm.createNotificationChannel(channel)

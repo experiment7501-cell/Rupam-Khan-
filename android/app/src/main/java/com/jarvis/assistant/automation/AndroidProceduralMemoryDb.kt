@@ -326,6 +326,12 @@ class AndroidSqliteProceduralMemoryDb private constructor(context: Context) :
         }.getOrDefault(false)
     }
 
+    fun count(): Int = runCatching {
+        readableDatabase.rawQuery("SELECT COUNT(*) FROM $TABLE_SKILLS", null).use { c ->
+            if (c.moveToFirst()) c.getInt(0) else 0
+        }
+    }.getOrDefault(0)
+
     companion object {
         const val DB_NAME = "jarvis_procedural_memory.db"
         const val DB_VERSION = 1

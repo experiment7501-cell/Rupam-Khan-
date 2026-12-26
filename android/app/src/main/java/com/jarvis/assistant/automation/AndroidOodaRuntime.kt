@@ -99,7 +99,9 @@ data class ObservedNode(
     val isPassword: Boolean,
     val isAccessibilityDataSensitive: Boolean = false,
     val imeObscured: Boolean = false,
-    val parentNodeId: Int = -1
+    val parentNodeId: Int = -1,
+    val supportsScrollForward: Boolean = false,
+    val supportsScrollBackward: Boolean = false
 ) {
     /** Always computes true content text: empty when Android shows placeholder hint text! */
     val effectiveText: String
@@ -158,8 +160,12 @@ data class MultiWindowObservation(
     val activePackageName: String
         get() = activeAppWindow?.packageName.orEmpty()
 
+    /** Strictly requires a genuinely visible IME window (> max(100px, 10% screenHeight)). */
     val imeWindow: ObservedWindow?
-        get() = windows.firstOrNull { it.type == ObservedWindowType.INPUT_METHOD && it.bounds.height > 0 }
+        get() = windows.firstOrNull {
+            it.type == ObservedWindowType.INPUT_METHOD &&
+                AndroidOodaRuntime.isGenuineImeWindowVisible(it.bounds, screenHeight)
+        }
 
     val imeBounds: ScreenRect?
         get() = imeWindow?.bounds
@@ -182,10 +188,12 @@ data class MultiWindowObservation(
         val nodes = allNodes
         sb.append(nodes.size).append('|')
         for (n in nodes.take(36)) {
+            val stableText = AndroidOodaRuntime.stripVolatileTimestamps(n.effectiveText.take(24))
+            val stableDesc = AndroidOodaRuntime.stripVolatileTimestamps(n.contentDesc.take(18))
             sb.append(n.nodeId).append(':')
                 .append(n.semanticRole).append(':')
-                .append(n.effectiveText.take(24)).append(':')
-                .append(n.contentDesc.take(18)).append(':')
+                .append(stableText).append(':')
+                .append(stableDesc).append(':')
                 .append(if (n.checked) 'K' else '-')
                 .append(if (n.focused) 'F' else '-')
                 .append(if (n.enabled) 'E' else 'D')
@@ -270,16 +278,36 @@ object AndroidOodaRuntime {
     const val MAX_DEPTH = 28
     const val OBS_TIMEOUT_MS = 1_500L
     const val MIN_SCREENSHOT_INTERVAL_MS = 1_050L
-    const val MAX_ANCESTOR_CLIMB_DEPTH = 6
+    const val MAX_ANCESTOR_CLIMB_DEPTH = 4
+    const val GIANT_BACKDROP_AREA_RATIO = 0.85f
     const val DEFAULT_DEDUP_WINDOW_MS = 4_000L
     const val END_OF_LIST_UNCHANGED_LIMIT = 2
     const val EXTRA_IS_SENSITIVE_COMPAT = "android.content.extra.IS_SENSITIVE"
+    private val VOLATILE_TIMESTAMP_REGEX = Regex("\\b\\d{1,2}:\\d{2}(?::\\d{2})?\\b")
+
+    /** Filters ticking clocks / video timers (`0:01 -> 0:02`) so UI-settle & end-of-list stay stable. */
+    fun stripVolatileTimestamps(text: String): String =
+        VOLATILE_TIMESTAMP_REGEX.replace(text, "[T]").trim()
+
+    /** Returns true ONLY when the IME window bounds are genuinely visible on screen. */
+    fun isGenuineImeWindowVisible(bounds: ScreenRect?, screenHeight: Int): Boolean {
+        if (bounds == null || bounds.width <= 0 || bounds.height <= 0) return false
+        val minVisibleHeight = maxOf(100, (screenHeight.coerceAtLeast(1) * 0.10f).toInt())
+        return bounds.height > minVisibleHeight
+    }
+
+    /** Rejects giant transparent/backdrop containers covering >85% of the screen area. */
+    fun isGiantBackdropContainer(bounds: ScreenRect, screenWidth: Int, screenHeight: Int): Boolean {
+        val totalArea = screenWidth.coerceAtLeast(1).toLong() * screenHeight.coerceAtLeast(1).toLong()
+        val nodeArea = bounds.width.coerceAtLeast(0).toLong() * bounds.height.coerceAtLeast(0).toLong()
+        return nodeArea > (totalArea * GIANT_BACKDROP_AREA_RATIO)
+    }
 
     /**
      * Bounded, zero-ANR pruner for raw multi-window observations:
      * - Drops invisible/zero-area containers.
      * - Redacts password nodes to `"[REDACTED_PASSWORD]"`.
-     * - Flags `imeObscured = true` whenever a node overlaps the active `TYPE_INPUT_METHOD` window.
+     * - Flags `imeObscured = true` ONLY when a node overlaps a genuinely visible `TYPE_INPUT_METHOD` window.
      * - Stops cleanly at `maxNodes` (default 350) so 2,000-node apps never cause ANRs.
      */
     fun pruneMultiWindow(
@@ -293,7 +321,10 @@ object AndroidOodaRuntime {
         screenshotBlankOrSecure: Boolean = false,
         capturedAtMs: Long = System.currentTimeMillis()
     ): MultiWindowObservation {
-        val imeRect = windows.firstOrNull { it.type == ObservedWindowType.INPUT_METHOD && it.bounds.height > 0 }?.bounds
+        val imeRect = windows.firstOrNull {
+            it.type == ObservedWindowType.INPUT_METHOD &&
+                isGenuineImeWindowVisible(it.bounds, screenHeight)
+        }?.bounds
         var rawTotal = 0
         var keptTotal = 0
         val prunedWindows = mutableListOf<ObservedWindow>()
@@ -343,20 +374,105 @@ object AndroidOodaRuntime {
     }
 
     /**
-     * Climbs parent pointers (bounded depth `<= 6`) to find the nearest clickable ancestor
-     * when a matched label/icon node itself has `clickable == false`.
+     * Climbs parent pointers (bounded depth `<= 4`) to find the nearest clickable, enabled ancestor
+     * while rejecting giant backdrop containers covering `>85%` of total screen area.
      */
-    fun findClickableAncestor(node: ObservedNode, allNodes: List<ObservedNode>): ObservedNode? {
-        if (node.clickable) return node
+    fun findClickableAncestor(
+        node: ObservedNode,
+        allNodes: List<ObservedNode>,
+        screenWidth: Int = 1080,
+        screenHeight: Int = 2400
+    ): ObservedNode? {
+        if (node.clickable && node.enabled && !isGiantBackdropContainer(node.bounds, screenWidth, screenHeight)) {
+            return node
+        }
         val byId = allNodes.associateBy { it.nodeId }
         var cur: ObservedNode? = byId[node.parentNodeId]
         var depth = 0
         while (cur != null && depth < MAX_ANCESTOR_CLIMB_DEPTH) {
-            if (cur.clickable) return cur
+            if (cur.clickable && cur.enabled && !isGiantBackdropContainer(cur.bounds, screenWidth, screenHeight)) {
+                return cur
+            }
             cur = byId[cur.parentNodeId]
             depth++
         }
         return null
+    }
+
+    /**
+     * Scores scrollable containers by visible area + intended scroll direction AND checks
+     * `supportsScrollForward`/`supportsScrollBackward` action availability.
+     */
+    fun selectBestScrollableContainer(
+        nodes: List<ObservedNode>,
+        direction: String,
+        requireActionSupport: Boolean = true
+    ): ObservedNode? {
+        val dir = direction.trim().lowercase(Locale.ROOT)
+        val wantsForward = dir == "down" || dir == "right"
+        val wantsHorizontal = dir == "left" || dir == "right"
+        return nodes
+            .filter { it.scrollable && it.enabled && it.bounds.width > 40 && it.bounds.height > 40 }
+            .filter { n ->
+                if (!requireActionSupport) return@filter true
+                val hasAction = if (wantsForward) n.supportsScrollForward else n.supportsScrollBackward
+                hasAction
+            }
+            .maxByOrNull { n ->
+                val area = n.bounds.width.toLong() * n.bounds.height.toLong()
+                val looksHorizontal = n.className.contains("HorizontalScrollView", ignoreCase = true) ||
+                    n.className.contains("ViewPager", ignoreCase = true) ||
+                    n.bounds.width > n.bounds.height * 2
+                val orientationBonus = if (looksHorizontal == wantsHorizontal) 1_000_000L else 0L
+                area + orientationBonus
+            }
+    }
+
+    /** Returns true when a high-level user request needs 1 crisp clarifying question before acting. */
+    fun evaluateSlotFillingRequirement(goal: String): String? {
+        val g = goal.trim().lowercase(Locale.ROOT)
+        val isRide = Regex("\\b(cab|ride|uber|ola|rapido|auto\\s*book|book\\s+a\\s+ride|gaadi\\s+book)\\b").containsMatchIn(g)
+        val hasVehicle = Regex("\\b(bike|auto|cab|car|mini|sedan|suv|xl|premier|erickshaw|scooty)\\b").containsMatchIn(g)
+        if (isRide && !hasVehicle && Regex("\\b(book|bulao|karo|order)\\b").containsMatchIn(g)) {
+            return "Bike, Auto ya Cab — kaunsa book karna hai?"
+        }
+        val isSendMsg = Regex("\\b(send\\s+(?:a\\s+)?message|message\\s+bhej|msg\\s+kar)\\b").containsMatchIn(g)
+        val hasBody = g.contains(":") || Regex("\\b(bol\\s+do|likho|saying|ki)\\b").containsMatchIn(g)
+        if (isSendMsg && !hasBody) {
+            return "Message mein kya likhna hai?"
+        }
+        return null
+    }
+
+    /** Builds a voice-first pre-commit confirmation prompt reading actual on-screen option + fare/recipient. */
+    fun buildPreCommitVoiceConfirmation(
+        actionLabel: String,
+        screenElements: List<GroundedUiElement>
+    ): String {
+        val texts = screenElements
+            .filter { !it.isPassword && it.label.isNotBlank() }
+            .map { it.label.replace('\n', ' ').trim() }
+        val fareMatch = texts.firstNotNullOfOrNull { t ->
+            Regex("(?:₹|rs\\.?|inr)\\s*\\d[\\d,]*(?:\\.\\d{1,2})?", RegexOption.IGNORE_CASE).find(t)?.value
+        }
+        val recipientMatch = texts.firstOrNull { t ->
+            Regex("\\b(to|recipient|for)\\s+[:\\-]?\\s*[A-Za-z]", RegexOption.IGNORE_CASE).containsMatchIn(t)
+        }?.take(36)
+        val detailParts = buildList {
+            if (actionLabel.isNotBlank()) add(actionLabel.take(36))
+            if (!fareMatch.isNullOrBlank()) add("Fare: $fareMatch")
+            if (!recipientMatch.isNullOrBlank()) add(recipientMatch)
+        }
+        val summary = if (detailParts.isNotEmpty()) detailParts.joinToString(", ") else "ye action"
+        return "Confirm kar dijiye: '$summary'. Haan kar doon ya ruko?"
+    }
+
+    /** Detects unexpected off-task redirects (e.g. ad opening Play Store / unrelated app). */
+    fun detectOffTaskDrift(expectedPackage: String, actualPackage: String): Boolean {
+        val exp = expectedPackage.trim()
+        val act = actualPackage.trim()
+        if (exp.isEmpty() || act.isEmpty()) return false
+        return !exp.equals(act, ignoreCase = true)
     }
 
     /**
@@ -620,7 +736,10 @@ object AndroidOodaRuntime {
         performPaste: () -> Boolean
     ): Boolean {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
-        val clip = ClipData.newPlainText("jarvis_temp", text).apply {
+        val previousClip = runCatching {
+            if (cm.hasPrimaryClip()) cm.primaryClip else null
+        }.getOrNull()
+        val clip = ClipData.newPlainText("jovin_temp", text).apply {
             description.extras = PersistableBundle().apply {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
@@ -636,7 +755,9 @@ object AndroidOodaRuntime {
             false
         } finally {
             runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                if (previousClip != null) {
+                    cm.setPrimaryClip(previousClip)
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     cm.clearPrimaryClip()
                 } else {
                     cm.setPrimaryClip(ClipData.newPlainText("", ""))
@@ -769,11 +890,11 @@ object AndroidOodaRuntime {
         RegexOption.IGNORE_CASE
     )
     private val POPUP_CONTEXT_REGEX = Regex(
-        "\\b(?:cookie|cookies|consent|rate\\s+us|enjoying\\s+the\\s+app|update\\s+available|special\\s+offer|sponsored|advertisement|subscribe\\s+now|turn\\s+on\\s+notifications|later|not\\s+now|skip\\s+ad)\\b",
+        "\\b(?:cookie|cookies|consent|rate\\s+us|enjoying\\s+the\\s+app|update\\s+available|update\\s+later|special\\s+offer|offer|sponsored|advertisement|subscribe\\s+now|turn\\s+on\\s+notifications|later|not\\s+now|skip\\s+ad|promo|discount)\\b",
         RegexOption.IGNORE_CASE
     )
     private val DISMISS_BUTTON_REGEX = Regex(
-        "^\\s*(?:close|dismiss|skip|skip\\s+ad|not\\s+now|no\\s+thanks|later|maybe\\s+later|reject\\s+all|decline|accept\\s+cookies|got\\s+it|x)\\s*$",
+        "^\\s*(?:close|dismiss|skip|skip\\s+ad|not\\s+now|no\\s+thanks|later|update\\s+later|maybe\\s+later|reject\\s+all|decline|accept\\s+cookies|got\\s+it|x|×)\\s*$",
         RegexOption.IGNORE_CASE
     )
     private val DANGEROUS_ACTION_REGEX = Regex(
@@ -903,3 +1024,127 @@ class ScrollEndDetector(
         unchangedCount = 0
     }
 }
+
+/** Live mid-task steering directives injected from voice barge-in / user utterance / cancellation. */
+sealed interface SteeringDirective {
+    data class CourseCorrect(val newInstruction: String) : SteeringDirective
+    data class SwitchGoal(val newGoal: String) : SteeringDirective
+    data class HardStop(val reason: String = "user_stop") : SteeringDirective
+}
+
+/** Outcome of resolving a live voice utterance when a confirmation gate may be active. */
+sealed interface SteeringUtteranceResult {
+    data object ApprovePending : SteeringUtteranceResult
+    data class DenyAndCourseCorrect(val correction: String) : SteeringUtteranceResult
+    data object DenyOnly : SteeringUtteranceResult
+    data class Enqueued(val directive: SteeringDirective) : SteeringUtteranceResult
+    data object Ignored : SteeringUtteranceResult
+}
+
+/**
+ * Thread-safe mailbox enabling smooth mid-task steering ("tokne se raasta khud badal le")
+ * with strict Pending Confirmation precedence.
+ */
+object AgentSteeringMailbox {
+    private val queue = java.util.concurrent.ConcurrentLinkedQueue<SteeringDirective>()
+
+    fun post(directive: SteeringDirective) {
+        queue.offer(directive)
+    }
+
+    fun poll(): SteeringDirective? = queue.poll()
+
+    fun clear() {
+        queue.clear()
+    }
+
+    fun hasPending(): Boolean = queue.isNotEmpty()
+
+    /**
+     * Strict confirmation precedence:
+     * - While confirmation is pending:
+     *   - `"haan kar do"` / `"yes"` -> [SteeringUtteranceResult.ApprovePending]
+     *   - `"nahi, bike karo"` -> [SteeringUtteranceResult.DenyAndCourseCorrect]
+     *   - `"nahi"` / `"cancel"` -> [SteeringUtteranceResult.DenyOnly]
+     * - Otherwise routes `"stop/ruko"` -> `HardStop`, `"switch/instead..."` -> `CourseCorrect`/`SwitchGoal`.
+     */
+    fun classifyAndRoute(
+        utterance: String,
+        confirmationPending: Boolean,
+        enqueueIfSteering: Boolean = true
+    ): SteeringUtteranceResult {
+        val clean = utterance.trim()
+        if (clean.isEmpty()) return SteeringUtteranceResult.Ignored
+        val decision = MultiScriptConfirmationMatcher.classify(clean)
+        if (confirmationPending) {
+            return when (decision) {
+                UnifiedConfirmationDecision.APPROVE -> SteeringUtteranceResult.ApprovePending
+                UnifiedConfirmationDecision.DENY -> {
+                    val correction = extractCorrectionAfterNegation(clean)
+                    if (correction != null) {
+                        if (enqueueIfSteering) post(SteeringDirective.CourseCorrect(correction))
+                        SteeringUtteranceResult.DenyAndCourseCorrect(correction)
+                    } else {
+                        SteeringUtteranceResult.DenyOnly
+                    }
+                }
+                UnifiedConfirmationDecision.NONE -> {
+                    val correction = extractCourseCorrection(clean)
+                    if (correction != null) {
+                        if (enqueueIfSteering) post(SteeringDirective.CourseCorrect(correction))
+                        SteeringUtteranceResult.DenyAndCourseCorrect(correction)
+                    } else {
+                        SteeringUtteranceResult.Ignored
+                    }
+                }
+            }
+        }
+
+        if (HARD_STOP_REGEX.containsMatchIn(clean)) {
+            val d = SteeringDirective.HardStop("voice_stop")
+            if (enqueueIfSteering) post(d)
+            return SteeringUtteranceResult.Enqueued(d)
+        }
+        val switchMatch = SWITCH_GOAL_REGEX.find(clean)
+        if (switchMatch != null) {
+            val nextGoal = switchMatch.groupValues[1].trim()
+            if (nextGoal.isNotEmpty()) {
+                val d = SteeringDirective.SwitchGoal(nextGoal)
+                if (enqueueIfSteering) post(d)
+                return SteeringUtteranceResult.Enqueued(d)
+            }
+        }
+        val course = extractCourseCorrection(clean)
+        if (course != null) {
+            val d = SteeringDirective.CourseCorrect(course)
+            if (enqueueIfSteering) post(d)
+            return SteeringUtteranceResult.Enqueued(d)
+        }
+        return SteeringUtteranceResult.Ignored
+    }
+
+    private fun extractCorrectionAfterNegation(raw: String): String? {
+        val cleaned = raw.replace(
+            Regex("^\\s*(?:nahi|nahin|no|nope|na|mat|ruko|stop|cancel|naa)\\s*[,:-]?\\s*", RegexOption.IGNORE_CASE),
+            ""
+        ).trim()
+        val words = cleaned.split(Regex("\\s+")).filter { it.isNotBlank() }
+        val genericOnly = setOf("karo", "do", "mat", "rehne", "chhodo", "band", "cancel", "stop", "please", "bhai", "sir")
+        return cleaned.takeIf { words.size >= 2 || (words.size == 1 && words[0].lowercase(Locale.ROOT) !in genericOnly) }
+    }
+
+    private fun extractCourseCorrection(raw: String): String? {
+        val m = Regex("(?:instead|uski\\s+jagah|pehle|nahi\\s*,?\\s*|change\\s+to)\\s+(.+)", RegexOption.IGNORE_CASE).find(raw)
+        return m?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.length >= 3 }
+    }
+
+    private val HARD_STOP_REGEX = Regex(
+        "\\b(?:stop\\s+now|ruko|ruk\\s+jao|band\\s+karo|cancel\\s+task|chhod\\s+do|bas\\s+karo|tham\\s+jao|stop)\\b",
+        RegexOption.IGNORE_CASE
+    )
+    private val SWITCH_GOAL_REGEX = Regex(
+        "(?:switch\\s+to|leave\\s+that\\s+and|isko\\s+chhodo\\s+(?:aur\\s+)?)(.+)",
+        RegexOption.IGNORE_CASE
+    )
+}
+

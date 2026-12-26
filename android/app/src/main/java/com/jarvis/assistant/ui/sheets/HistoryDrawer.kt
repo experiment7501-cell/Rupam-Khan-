@@ -467,7 +467,7 @@ fun HistoryDrawerContent(
                             textAlign = TextAlign.Center
                         )
                         Text(
-                            text = "Start a chat, voice talk, or live camera session — JARVIS keeps your threads neatly organized right on this device.",
+                            text = "Start a chat, voice talk, or live camera session — Jovin keeps your threads neatly organized right on this device.",
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.inkMuted,
                             textAlign = TextAlign.Center
@@ -1236,7 +1236,7 @@ private fun MemorySafetyReassurancePill() {
             modifier = Modifier.size(16.dp)
         )
         Text(
-            text = "Your saved JARVIS memories will remain safe.",
+            text = "Your saved Jovin memories will remain safe.",
             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
             color = palette.successInk
         )

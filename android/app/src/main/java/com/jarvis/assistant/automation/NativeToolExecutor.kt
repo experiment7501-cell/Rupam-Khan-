@@ -61,7 +61,15 @@ class NativeToolExecutor(
             gestureEngine = sharedGestureEngine,
             planner = GeminiAgentActionPlanner(appContext = appContext),
             skillCache = ProceduralSkillCache(persistenceFile = skillFile),
-            proceduralMemory = AndroidSqliteProceduralMemoryDb.getInstance(appContext)
+            proceduralMemory = AndroidSqliteProceduralMemoryDb.getInstance(appContext),
+            isCallOrLockActive = {
+                val km = appContext.getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
+                val am = appContext.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+                val locked = runCatching { km?.isKeyguardLocked == true }.getOrDefault(false)
+                val mode = runCatching { am?.mode ?: android.media.AudioManager.MODE_NORMAL }
+                    .getOrDefault(android.media.AudioManager.MODE_NORMAL)
+                locked || mode == android.media.AudioManager.MODE_IN_CALL || mode == android.media.AudioManager.MODE_RINGTONE
+            }
         )
     }
 
@@ -977,6 +985,31 @@ class NativeToolExecutor(
                     .put("elementCount", snap.elements.size)
                     .put("privacyBlocked", snap.privacyBlocked)
                     .put("tree", snap.toPromptTree())
+            }
+
+            "describe_screen" -> {
+                val svc = com.jarvis.assistant.JarvisAccessibilityService.getInstance()
+                if (svc == null) {
+                    JSONObject()
+                        .put("ok", false)
+                        .put("status", "ACCESSIBILITY_OFFLINE")
+                        .put("message", com.jarvis.assistant.voice.HumanSpokenErrorFormatter.toPlainSpokenMessage("ACCESSIBILITY_OFFLINE", "hinglish"))
+                } else {
+                    val obs = withContext(automationDispatcher) {
+                        UniversalScreenGrounder.captureMultiWindowObservation(svc)
+                    }
+                    val desc = AndroidOodaRuntime.describeScreenForHuman(obs)
+                    val blocked = obs.activeAppWindow?.isDataSensitiveStripped == true ||
+                        obs.allNodes.any { it.isPassword } ||
+                        AndroidOodaRuntime.orientSituation(obs).type == SituationType.SENSITIVE_OR_SECURE_SCREEN
+                    JSONObject()
+                        .put("ok", !blocked)
+                        .put("verified", true)
+                        .put("privacyBlocked", blocked)
+                        .put("packageName", obs.activePackageName)
+                        .put("description", desc)
+                        .put("message", desc)
+                }
             }
 
             "handoff_teleport" -> {

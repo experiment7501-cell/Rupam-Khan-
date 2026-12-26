@@ -614,6 +614,7 @@ class JarvisV3UltraAffectiveTest {
         assertTrue(prompt.contains("ANTI-YES-MAN"))
         assertTrue(prompt.contains("ZERO ROBOTIC CLICHÉS"))
         assertTrue(prompt.contains("Sir"))
-        assertFalse("Clean-slate prompt must NEVER hardcode personal name Rupam", prompt.contains("Rupam"))
+        assertTrue("Creator lock must credit Rupam Khan", prompt.contains("creator: Rupam Khan"))
+        assertTrue("Clean-slate prompt must never assume user is Rupam", prompt.contains("never assume Sir is your creator"))
     }
 }

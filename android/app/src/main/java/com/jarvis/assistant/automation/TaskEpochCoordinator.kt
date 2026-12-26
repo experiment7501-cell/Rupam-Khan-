@@ -94,6 +94,11 @@ object TaskEpochCoordinator {
     }
 
     @JvmStatic
+    fun hasActiveGoal(): Boolean = synchronized(lock) {
+        activeGoalEpoch > 0L || partialSteps.isNotEmpty() || lastVerifiedState.isNotEmpty()
+    }
+
+    @JvmStatic
     fun abortAndPivot(
         reason: String = "USER_INTERRUPT",
         extraPartialSteps: List<String> = emptyList(),

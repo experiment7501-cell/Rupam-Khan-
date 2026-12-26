@@ -432,7 +432,7 @@ fun AutonomousCommSheet(
                                     color = palette.ink
                                 )
                                 Text(
-                                    text = "Auto-reply in background even when JARVIS is closed",
+                                    text = "Auto-reply in background even when Jovin is closed",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = palette.inkMuted
                                 )
@@ -507,7 +507,7 @@ fun AutonomousCommSheet(
                                     color = palette.ink
                                 )
                                 Text(
-                                    text = "JARVIS automatically briefs you about sent auto-replies when you start talking",
+                                    text = "Jovin automatically briefs you about sent auto-replies when you start talking",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = palette.inkMuted
                                 )
@@ -687,7 +687,7 @@ fun AutonomousCommSheet(
                         color = palette.ink
                     )
                     Text(
-                        text = "Grounds JARVIS replies with your current status and expected return time",
+                        text = "Grounds Jovin replies with your current status and expected return time",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.inkMuted
                     )
@@ -1296,7 +1296,7 @@ fun AutonomousCommSheet(
                         ClayTextField(
                             value = currentEdit,
                             onValueChange = { draftReplyEdits[draft.id] = it },
-                            placeholder = "Edit JARVIS reply before sending...",
+                            placeholder = "Edit Jovin reply before sending...",
                             singleLine = false,
                             maxLines = 3
                         )
@@ -1871,7 +1871,7 @@ fun AutonomousCommSheet(
                         )
                         if (chat.generatedReply.isNotBlank()) {
                             Text(
-                                text = "JARVIS: ${chat.generatedReply}",
+                                text = "Jovin: ${chat.generatedReply}",
                                 style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                                 color = palette.tealAccentText
                             )

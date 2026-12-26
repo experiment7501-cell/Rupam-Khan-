@@ -476,7 +476,7 @@ fun JarvisClayOrb(
     }
 
     val centerLabel = when {
-        isBootCalibrating -> "JARVIS"
+        isBootCalibrating -> "JOVIN"
         !isIntroActive && connectionState == LiveConnectionState.CONNECTING -> "Connecting"
         !isIntroActive && connectionState == LiveConnectionState.RECONNECTING -> "Reconnecting"
         isThinking -> "Thinking"
@@ -487,12 +487,12 @@ fun JarvisClayOrb(
     }
 
     val a11yDescription = when {
-        isBootCalibrating -> "JARVIS is calibrating"
+        isBootCalibrating -> "Jovin is calibrating"
         isMutedIdle -> "Microphone is muted. Tap to unmute."
-        isListening -> "JARVIS is listening. Tap to stop."
-        isSpeaking -> "JARVIS is speaking. Tap to interrupt."
-        isThinking -> "JARVIS is thinking."
-        else -> "Tap to speak to JARVIS"
+        isListening -> "Jovin is listening. Tap to stop."
+        isSpeaking -> "Jovin is speaking. Tap to interrupt."
+        isThinking -> "Jovin is thinking."
+        else -> "Tap to speak to Jovin"
     }
 
     val sonarStrokeColor = if (palette.isDark) Color(0xFFF38660) else Color(0xFFDC5537)
@@ -940,7 +940,7 @@ fun JarvisClayOrb(
                             style = MaterialTheme.typography.labelLarge.copy(
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                letterSpacing = if (labelText == "JARVIS") 1.1.sp else 0.1.sp
+                                letterSpacing = if (labelText == "JOVIN") 1.1.sp else 0.1.sp
                             ),
                             color = Color.White
                         )

@@ -176,6 +176,14 @@ class GeminiLiveClient(
     @Volatile
     var isWingmanActiveProvider: (() -> Boolean)? = null
 
+    /** Fired immediately when server sends `toolCallCancellation` so active Android/PC jobs abort cleanly. */
+    @Volatile
+    var onToolCallCancelledCallback: ((cancelledIds: List<String>) -> Unit)? = null
+
+    /** Fired once if any tool call runs >2.5s without returning so eyes-free/elderly users never hear dead silence. */
+    @Volatile
+    var onToolProgressHeartbeatCallback: ((toolName: String) -> Unit)? = null
+
     val isAffectiveDialogEnabled: Boolean
         get() = affectiveDialogEnabledForSession.get() &&
             !triedCompatOnCurrentCandidate.get() &&
@@ -774,10 +782,18 @@ class GeminiLiveClient(
             GeminiModelResolver.fallbackPrimaryLiveCandidate()
         }
         val selectedModel = candidate.modelId
+        val modelSupportsAffective = isAffectiveDialogSupportedModel(selectedModel) &&
+            !isAffectiveUnsupportedCached(selectedModel)
         val useAffective = affectiveDialogEnabledForSession.get() &&
+            modelSupportsAffective &&
             !triedCompatOnCurrentCandidate.get() &&
             !compatFallbackPassStarted.get()
-        val apiVersion = if (useAffective) LIVE_API_VERSION_AFFECTIVE else candidate.preferredCompatApiVersion
+        // Official Gemini Live wire spec: enable_affective_dialog works on v1beta for
+        // gemini-2.5-flash-native-audio* (with automatic v1alpha fallback on legacy endpoints).
+        val apiVersion = when {
+            useAffective -> LIVE_API_VERSION_COMPAT
+            else -> candidate.preferredCompatApiVersion
+        }
         val url = wsUrlOverride?.takeIf { it.isNotBlank() }
             ?: buildWebSocketUrlForVersion(apiKey = activeApiKey, apiVersion = apiVersion)
         val req = Request.Builder().url(url).build()
@@ -1178,9 +1194,10 @@ class GeminiLiveClient(
 
         if (triedCompatOnCurrentCandidate.compareAndSet(false, true)) {
             strippedOptionalSetupFields.add(OPT_FIELD_AFFECTIVE)
+            markAffectiveUnsupportedCached(selectedModel)
             com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
                 "GeminiLiveClient",
-                "Setup rejected on $selectedModel ($apiVersion, code=$code) — retrying ${candidate.preferredCompatApiVersion} without affective dialog"
+                "Setup rejected on $selectedModel ($apiVersion, code=$code) — cached & retrying ${candidate.preferredCompatApiVersion} without affective dialog"
             )
             runCatching { wsToClose?.close(1000, "Compat fallback") }
             openSocketInternal()
@@ -1484,6 +1501,7 @@ class GeminiLiveClient(
             }
             if (cancelIds.isNotEmpty()) {
                 cancelInFlightToolCalls(cancelIds)
+                runCatching { onToolCallCancelledCallback?.invoke(cancelIds) }
             }
             return
         }
@@ -1688,6 +1706,15 @@ class GeminiLiveClient(
                 val job = scope.launch {
                     var cancelledOrStale = false
                     var responseEntry: JSONObject? = null
+                    val heartbeatJob = scope.launch {
+                        delay(TOOL_PROGRESS_HEARTBEAT_MS)
+                        if (genSnapshot == socketGeneration.get() &&
+                            !intentionallyClosed.get() &&
+                            !(callId.isNotEmpty() && cancelledToolCallIds.contains(callId))
+                        ) {
+                            runCatching { onToolProgressHeartbeatCallback?.invoke(fnName) }
+                        }
+                    }
                     try {
                         val resultObj = try {
                             withTimeoutOrNull(TOOL_RESPONSE_MAX_TIMEOUT_MS) {
@@ -1743,6 +1770,7 @@ class GeminiLiveClient(
                             put("response", safeResultObj)
                         }
                     } finally {
+                        heartbeatJob.cancel()
                         if (callId.isNotEmpty()) {
                             activeToolJobs.computeIfPresent(callId) { _, cur ->
                                 if (cur.first == genSnapshot) null else cur
@@ -1801,13 +1829,78 @@ class GeminiLiveClient(
         const val MIN_GAP_FOR_SESSION_OPENER_MS = 10_000L
         const val DEFAULT_LIVE_TEMPERATURE = 0.9
         const val TOOL_RESPONSE_MAX_TIMEOUT_MS = 12_000L
+        const val TOOL_PROGRESS_HEARTBEAT_MS = 2_500L
         const val SILENT_TURN_WATCHDOG_MS = 6_500L
         const val POISONED_RECOVERY_WINDOW_MS = 60_000L
         const val MAX_POISONED_RECOVERIES_PER_WINDOW = 2
         const val LIVE_API_VERSION_AFFECTIVE = "v1alpha"
         const val LIVE_API_VERSION_COMPAT = "v1beta"
+        private const val DEV_LIVE_PREFS = "jarvis_dev_audio_prefs"
+        private const val KEY_AFFECTIVE_DIALOG_ENABLED = "affective_dialog_enabled"
         private val AUTH_CODE_REGEX = Regex("""(?<!\d)(?:401|403)(?!\d)""")
         private val QUOTA_CODE_REGEX = Regex("""(?<!\d)429(?!\d)""")
+        private val affectiveUnsupportedModels = ConcurrentHashMap.newKeySet<String>()
+
+        fun isAffectiveDialogUserEnabled(context: android.content.Context): Boolean = runCatching {
+            context.applicationContext
+                .getSharedPreferences(DEV_LIVE_PREFS, android.content.Context.MODE_PRIVATE)
+                .getBoolean(KEY_AFFECTIVE_DIALOG_ENABLED, true)
+        }.getOrDefault(true)
+
+        fun setAffectiveDialogUserEnabled(context: android.content.Context, enabled: Boolean) {
+            runCatching {
+                context.applicationContext
+                    .getSharedPreferences(DEV_LIVE_PREFS, android.content.Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(KEY_AFFECTIVE_DIALOG_ENABLED, enabled)
+                    .apply()
+            }
+        }
+
+        fun markAffectiveUnsupportedCached(modelId: String) {
+            val clean = modelId.removePrefix("models/").trim().lowercase(Locale.ROOT)
+            if (clean.isNotEmpty()) affectiveUnsupportedModels.add(clean)
+        }
+
+        fun isAffectiveUnsupportedCached(modelId: String): Boolean {
+            val clean = modelId.removePrefix("models/").trim().lowercase(Locale.ROOT)
+            return affectiveUnsupportedModels.contains(clean)
+        }
+
+        fun clearAffectiveUnsupportedCacheForTesting() {
+            affectiveUnsupportedModels.clear()
+        }
+
+        /** Calm 1-line spoken progress update for eyes-free / elderly users when a tool takes >2.5s. */
+        fun resolveToolProgressPhrase(
+            toolName: String,
+            language: com.jarvis.assistant.data.AssistantLanguage
+        ): String {
+            val name = toolName.trim().lowercase(Locale.ROOT)
+            return when (language) {
+                com.jarvis.assistant.data.AssistantLanguage.ENGLISH -> when {
+                    name.contains("screen") || name.contains("describe") -> "Looking at the screen now..."
+                    name.contains("search") -> "Checking that for you..."
+                    name.contains("map") || name.contains("nav") -> "Opening Maps..."
+                    name.contains("pc") -> "Working on your PC..."
+                    else -> "Working on that now..."
+                }
+                com.jarvis.assistant.data.AssistantLanguage.BENGLISH -> when {
+                    name.contains("screen") || name.contains("describe") -> "Screen-ta dekhchi..."
+                    name.contains("search") -> "Ektu check kore dekhchi..."
+                    name.contains("map") || name.contains("nav") -> "Maps khulchi..."
+                    name.contains("pc") -> "PC-te kajta korchi..."
+                    else -> "Ektu wait korun, korchi..."
+                }
+                com.jarvis.assistant.data.AssistantLanguage.HINGLISH -> when {
+                    name.contains("screen") || name.contains("describe") -> "Screen dekh raha hoon..."
+                    name.contains("search") -> "Check kar raha hoon..."
+                    name.contains("map") || name.contains("nav") -> "Maps khol raha hoon..."
+                    name.contains("pc") -> "PC par kaam kar raha hoon..."
+                    else -> "Bas ek second, kar raha hoon..."
+                }
+            }
+        }
 
         fun buildWebSocketUrl(apiKey: String, enableAffectiveDialog: Boolean = false): String {
             val apiVersion = if (enableAffectiveDialog) LIVE_API_VERSION_AFFECTIVE else LIVE_API_VERSION_COMPAT
@@ -1893,15 +1986,19 @@ class GeminiLiveClient(
         const val MAX_REPLAY_QUEUE_SIZE = 16
         const val RESUMPTION_HANDLE_MAX_AGE_MS = 55L * 60_000L
         const val DEFAULT_PREFIX_PADDING_MS = 300
-        const val DEFAULT_SILENCE_DURATION_MS = 850
+        const val DEFAULT_SILENCE_DURATION_MS = 1_100
         const val CONTEXT_COMPRESSION_TRIGGER_TOKENS = 24_000
         const val CONTEXT_COMPRESSION_TARGET_TOKENS = 12_000
         const val QUICK_RESUME_GAP_MS = 3L * 60_000L
 
-        /** enableAffectiveDialog is supported ONLY on gemini-2.5-flash-* Live models. */
+        /**
+         * Official Gemini Live API capability gate:
+         * `enableAffectiveDialog: true` is supported ONLY on `gemini-2.5-flash-native-audio*`
+         * (OMITTED completely on `gemini-live-1`, `gemini-4-live`, `gemini-3.8-live`, and `gemini-3.1-flash-live-preview`).
+         */
         fun isAffectiveDialogSupportedModel(modelId: String): Boolean {
             val clean = modelId.removePrefix("models/").trim().lowercase(Locale.ROOT)
-            return clean.startsWith("gemini-2.5-flash")
+            return clean.startsWith("gemini-2.5-flash-native-audio")
         }
 
         fun isGemini25Model(modelId: String): Boolean {

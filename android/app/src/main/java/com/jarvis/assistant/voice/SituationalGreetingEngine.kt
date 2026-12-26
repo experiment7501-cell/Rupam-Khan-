@@ -244,7 +244,7 @@ object SituationalGreetingEngine {
             (addressedUser.isBlank() ||
                 addressedUser.trim().equals("Sir", ignoreCase = true) ||
                 addressedUser.trim().equals("Dost", ignoreCase = true))
-        val cleanUser = DailyLiveMemoryManager.sanitizeForPrompt(addressedUser, 44).ifBlank { "Dost" }
+        val cleanUser = DailyLiveMemoryManager.sanitizeForPrompt(addressedUser, 44).ifBlank { "Sir" }
         val directive = buildReentryDirective(
             mode = mode,
             modality = modality,
@@ -415,7 +415,7 @@ object SituationalGreetingEngine {
     ): HomeBannerCopy {
         val zonedNow = Instant.ofEpochMilli(clock.nowMs()).atZone(clock.zoneId())
         val band = LocalTimeBand.fromHourOfDay(zonedNow.hour)
-        val name = displayUserName.trim().ifBlank { "Dost" }
+        val name = displayUserName.trim().ifBlank { "Sir" }
         val cleanLoop = openLoopHint.trim().take(48)
 
         val headline = when (language) {

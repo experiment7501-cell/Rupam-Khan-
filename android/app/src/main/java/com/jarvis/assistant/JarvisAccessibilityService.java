@@ -1120,6 +1120,13 @@ public class JarvisAccessibilityService extends AccessibilityService {
                                 callback.onResult(forceFresh ? null : cachedScreenshotBase64, sw, sh, "Failed to copy screen bitmap");
                                 return;
                             }
+                            if (com.jarvis.assistant.automation.AndroidVisionSomEngine.Companion.isBitmapLikelyRedactedOrBlack(softBitmap)) {
+                                com.jarvis.assistant.vision.VisionFrameArbitrator.reportSecureWindowBlackout(
+                                    "Redacted/black FLAG_SECURE frame detected"
+                                );
+                                callback.onResult(null, sw, sh, "PRIVACY_SHIELD_SECURE_WINDOW");
+                                return;
+                            }
 
                             int bw = softBitmap.getWidth();
                             int bh = softBitmap.getHeight();

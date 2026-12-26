@@ -23,11 +23,15 @@ import org.json.JSONObject
 object AssistantPersonality {
 
     object ModelConfig {
-        const val PRIMARY_MODEL = "gemini-4-hydrogen"
+        const val PRIMARY_MODEL = "gemini-helium"
         const val HYDROGEN_PRIMARY_MODEL = "gemini-4-hydrogen"
         const val FAST_FALLBACK_MODEL = "gemini-3.5-flash-lite"
+        const val FLASH_FALLBACK_MODEL = "gemini-3.8-flash"
         const val LITE_COMPAT_FALLBACK_MODEL = "gemini-3.1-flash-lite"
         const val LIVE_MODEL = "models/gemini-2.5-flash-native-audio-preview-12-2025"
+        const val LIVE_SUCCESSOR_MODEL = "models/gemini-live-1"
+        const val LIVE_4_FALLBACK_MODEL = "models/gemini-4-live"
+        const val LIVE_38_FALLBACK_MODEL = "models/gemini-3.8-live"
         const val LIVE_FALLBACK_MODEL = "models/gemini-2.5-flash-native-audio-latest"
         const val LIVE_PREVIEW_FALLBACK_MODEL = "models/gemini-live-2.5-flash-preview"
         const val TTS_LITE_MODEL = "gemini-2.5-flash-preview-tts"
@@ -37,6 +41,9 @@ object AssistantPersonality {
     const val LIVE_MODEL_ID = ModelConfig.LIVE_MODEL
     val LIVE_MODEL_CANDIDATES = listOf(
         ModelConfig.LIVE_MODEL,
+        ModelConfig.LIVE_SUCCESSOR_MODEL,
+        ModelConfig.LIVE_4_FALLBACK_MODEL,
+        ModelConfig.LIVE_38_FALLBACK_MODEL,
         ModelConfig.LIVE_FALLBACK_MODEL,
         ModelConfig.LIVE_PREVIEW_FALLBACK_MODEL
     )
@@ -50,7 +57,8 @@ object AssistantPersonality {
     val CHAT_MODEL_CANDIDATES = listOf(
         ModelConfig.PRIMARY_MODEL,
         ModelConfig.FAST_FALLBACK_MODEL,
-        ModelConfig.LITE_COMPAT_FALLBACK_MODEL
+        ModelConfig.FLASH_FALLBACK_MODEL,
+        ModelConfig.HYDROGEN_PRIMARY_MODEL
     )
     val AUTO_REPLY_MODEL_CANDIDATES = listOf(
         ModelConfig.PRIMARY_MODEL,
@@ -1055,6 +1063,14 @@ object AssistantPersonality {
         )
         arr.put(
             fn(
+                name = "describe_screen",
+                description = "Eyes-free on-demand screen narration: concisely reads aloud what is currently visible on the active screen for visually impaired or busy users. Immediately pauses on UPI, banking, password, or OTP screens.",
+                properties = emptyMap(),
+                required = emptyList()
+            )
+        )
+        arr.put(
+            fn(
                 name = "android_ui_act",
                 description = "Execute a real physical gesture or UI action on Android: scroll, swipe, next_reel, prev_reel, tap, double_tap, long_press, pinch_zoom, back, home, or clear_and_type.",
                 properties = mapOf(
@@ -1222,7 +1238,7 @@ object AssistantPersonality {
     )
 
     private val CHAT_SCREEN_AUTOMATION_TOOLS_ORDER = listOf(
-        "android_autonomous_goal", "screen_action", "android_ui_act", "android_scroll_and_find",
+        "android_autonomous_goal", "describe_screen", "screen_action", "android_ui_act", "android_scroll_and_find",
         "android_screen_inspect", "execute_macro_plan", "control_macro_execution",
         "android_visual_spotlight", "save_navigation_guide", "get_navigation_guides"
     )
@@ -1282,7 +1298,7 @@ object AssistantPersonality {
                 "make_phone_call", "send_message", "read_notifications", "reply_notification",
                 "get_autoreply_activity_report", "mark_autoreply_briefed", "get_jarvis_self_status",
                 "search_youtube", "control_youtube", "control_device", "screen_action",
-                "android_autonomous_goal", "android_ui_act", "android_scroll_and_find", "android_screen_inspect",
+                "android_autonomous_goal", "describe_screen", "android_ui_act", "android_scroll_and_find", "android_screen_inspect",
                 "execute_macro_plan", "control_macro_execution", "manage_memory",
                 "set_user_name", "get_device_status", "get_device_live_context"
             )

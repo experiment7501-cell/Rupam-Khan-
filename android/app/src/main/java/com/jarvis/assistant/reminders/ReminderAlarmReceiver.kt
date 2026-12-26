@@ -150,7 +150,7 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
         ReminderNotificationHelper.postMainReminderNotification(
             context = context,
             reminder = current,
-            subtitleOverride = if (!startedFgs) "Tap to hear JARVIS announce this reminder" else null,
+            subtitleOverride = if (!startedFgs) "Tap to hear Jovin announce this reminder" else null,
             includeTapToHearAction = !startedFgs
         )
     }

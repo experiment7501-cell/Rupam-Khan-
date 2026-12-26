@@ -60,7 +60,7 @@ class JarvisV75SkyFinalParityTest {
         assertEquals("START_SENSITIVITY_LOW", vad.getString("startOfSpeechSensitivity"))
         assertEquals("END_SENSITIVITY_LOW", vad.getString("endOfSpeechSensitivity"))
         assertEquals(300, vad.getInt("prefixPaddingMs"))
-        assertEquals(850, vad.getInt("silenceDurationMs"))
+        assertEquals(1100, vad.getInt("silenceDurationMs"))
         assertTrue(JarvisPipelineDiagnostics.lastTurnSnapshot.value.contextCompressionActive)
 
         // Delta-only whisper dedup

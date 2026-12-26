@@ -402,9 +402,9 @@ fun ChatScreen(
 
     val isReadyOnline = isOnline && hasGeminiApiKey
     val statusText = when {
-        !isOnline -> "JARVIS is offline"
+        !isOnline -> "Jovin is offline"
         !hasGeminiApiKey -> "API key required — tap to configure"
-        else -> "JARVIS is online"
+        else -> "Jovin is online"
     }
 
     Column(
@@ -765,7 +765,7 @@ fun ChatScreen(
                         )
                         if (chatErrorState.retryable) {
                             Text(
-                                text = "JARVIS Engine · Tap Retry to try again",
+                                text = "Jovin Engine · Tap Retry to try again",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontSize = 10.sp
@@ -940,7 +940,7 @@ fun ChatScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Ready to analyze with JARVIS",
+                            text = "Ready to analyze with Jovin",
                             style = MaterialTheme.typography.labelSmall,
                             color = palette.inkMuted,
                             maxLines = 1,

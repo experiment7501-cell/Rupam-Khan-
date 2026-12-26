@@ -248,7 +248,7 @@ object AutoReplyBriefingCoordinator {
 
             if (totalAutoSent == 1) {
                 val item = autoSentItems.first()
-                title = "JARVIS replied on ${item.appLabel}"
+                title = "Jovin replied on ${item.appLabel}"
                 val maskedLine = "Replied to ${item.senderName} on ${item.appLabel} · Tap to view"
                 val clearSnippet = item.sentReplyText.trim().take(120)
                 contentText = if (hideText || clearSnippet.isEmpty()) {
@@ -262,7 +262,7 @@ object AutoReplyBriefingCoordinator {
                     .setContentText(contentText)
                     .setStyle(NotificationCompat.BigTextStyle().bigText(contentText))
             } else {
-                title = "JARVIS handled $totalAutoSent messages"
+                title = "Jovin handled $totalAutoSent messages"
                 val distinctApps = autoSentItems.map { it.appLabel }.distinct().take(3).joinToString(", ")
                 publicText = "Handled $totalAutoSent replies on $distinctApps · Tap to view"
                 contentText = if (hideText) {
@@ -318,7 +318,7 @@ object AutoReplyBriefingCoordinator {
                 "Auto-Reply Reply Alerts",
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = "Silent grouped summary of messages JARVIS auto-replied to while you were away"
+                description = "Silent grouped summary of messages Jovin auto-replied to while you were away"
                 setSound(null, null)
                 enableVibration(false)
                 setShowBadge(true)

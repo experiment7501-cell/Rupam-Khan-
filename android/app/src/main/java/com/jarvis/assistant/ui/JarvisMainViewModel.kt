@@ -866,6 +866,12 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 }
                 if (state == LiveConnectionState.LISTENING && detail == "Live connected") {
                     val wasNetworkRecovery = isReconnectCycle.getAndSet(false)
+                    if (!wasNetworkRecovery) {
+                        com.jarvis.assistant.ui.theme.JarvisHaptics.playEyesFreeCue(
+                            appContext,
+                            com.jarvis.assistant.ui.theme.EyesFreeCue.LISTENING_READY
+                        )
+                    }
                     val segKey = activeSegmentIdRef.get().orEmpty().ifBlank { "live_ephemeral" }
                     if (!wasNetworkRecovery && !greetingSegmentGuard.isDirectIntentBypassed()) {
                         val kickoff = pendingLiveKickoffPrompt.get()
@@ -933,6 +939,20 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     if (detail.isNotBlank()) {
                         showToast(detail)
                     }
+                    val langTag = settingsStore.current.language.name.lowercase(java.util.Locale.ROOT)
+                    val spokenErr = com.jarvis.assistant.voice.HumanSpokenErrorFormatter.toPlainSpokenMessage(
+                        rawCodeOrError = detail.ifBlank { state.name },
+                        language = langTag
+                    )
+                    com.jarvis.assistant.ui.theme.JarvisHaptics.playEyesFreeCue(
+                        appContext,
+                        com.jarvis.assistant.ui.theme.EyesFreeCue.ERROR_OR_SAFETY_PAUSE
+                    )
+                    com.jarvis.assistant.voice.OfflineEyesFreeTts.speakIfAudible(
+                        context = appContext,
+                        message = spokenErr,
+                        languageTag = langTag
+                    )
                 }
             }
 
@@ -969,16 +989,18 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
 
             override fun onBargeInInterrupted() {
                 audioEngine.interruptPlayback()
-                val pivot = com.jarvis.assistant.automation.TaskEpochCoordinator.abortAndPivot(reason = "barge_in")
-                if (zeroTouchTunnelSnapshot.value.isConnected) {
-                    viewModelScope.launch(Dispatchers.IO) {
-                        runCatching {
-                            val env = org.json.JSONObject()
-                                .put("type", "rpc_request")
-                                .put("method", "sky_abort_epoch")
-                                .put("task_epoch", pivot.nextEpoch)
-                                .put("reason", "barge_in")
-                            com.jarvis.assistant.pcautomation.ZeroTouchPcTunnel.getInstance(appContext).sendPushEnvelope(env)
+                if (com.jarvis.assistant.automation.TaskEpochCoordinator.hasActiveGoal()) {
+                    val pivot = com.jarvis.assistant.automation.TaskEpochCoordinator.abortAndPivot(reason = "barge_in")
+                    if (zeroTouchTunnelSnapshot.value.isConnected) {
+                        viewModelScope.launch(Dispatchers.IO) {
+                            runCatching {
+                                val env = org.json.JSONObject()
+                                    .put("type", "rpc_request")
+                                    .put("method", "sky_abort_epoch")
+                                    .put("task_epoch", pivot.nextEpoch)
+                                    .put("reason", "barge_in")
+                                com.jarvis.assistant.pcautomation.ZeroTouchPcTunnel.getInstance(appContext).sendPushEnvelope(env)
+                            }
                         }
                     }
                 }
@@ -1367,8 +1389,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     val creatorGuardedLive = com.jarvis.assistant.hyperawareness.CreatorAttributionGuard.guardOutgoingReply(
                         userText = userLine,
                         candidateReply = rawCleanCompleted,
-                        companionName = liveManifestNow.companionName,
-                        creatorName = autoCfgNow.userName.ifBlank { liveManifestNow.creatorName }
+                        companionName = liveManifestNow.companionName.takeUnless { it.equals("JARVIS", ignoreCase = true) } ?: "Jovin",
+                        creatorName = "Rupam Khan"
                     )
                     val isLiveOpeningTurn = pendingReturnGreetingTurn.get() || greetingSegmentGuard.isOpeningInFlight()
                     val greetingGuardedLive = if (creatorGuardedLive.finalText.isNotBlank()) {
@@ -1635,6 +1657,45 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         }
 
         onlineConnectivityMonitor.startMonitoring()
+        liveClient.onToolCallCancelledCallback = {
+            com.jarvis.assistant.automation.AgentSteeringMailbox.post(
+                com.jarvis.assistant.automation.SteeringDirective.HardStop("tool_call_cancelled")
+            )
+            com.jarvis.assistant.automation.TaskEpochCoordinator.abortAndPivot(reason = "tool_call_cancelled")
+            com.jarvis.assistant.ui.theme.JarvisHaptics.playEyesFreeCue(
+                appContext,
+                com.jarvis.assistant.ui.theme.EyesFreeCue.ERROR_OR_SAFETY_PAUSE
+            )
+        }
+        liveClient.onToolProgressHeartbeatCallback = { toolName ->
+            val lang = settingsStore.current.language
+            val phrase = com.jarvis.assistant.voice.GeminiLiveClient.resolveToolProgressPhrase(toolName, lang)
+            _liveState.update { cur ->
+                if (cur.isActive) cur.copy(activeToolStatus = phrase) else cur
+            }
+            com.jarvis.assistant.voice.OfflineEyesFreeTts.speakIfAudible(
+                context = appContext,
+                message = phrase,
+                languageTag = lang.name.lowercase(java.util.Locale.ROOT)
+            )
+        }
+        runCatching {
+            val runtime = com.jarvis.assistant.handoff.OneSoulHandoffRuntime.getInstance(appContext)
+            runtime.userProfileProvider = {
+                val cfg = autoReplyConfig.value
+                cfg.userName to cfg.userHonorific.ifBlank { "Sir" }
+            }
+            runtime.onRemoteKillOrCancelCallback = { reason ->
+                com.jarvis.assistant.automation.TaskEpochCoordinator.abortAndPivot(reason = reason)
+                if (_liveState.value.isActive) {
+                    audioEngine.interruptPlayback()
+                }
+                com.jarvis.assistant.ui.theme.JarvisHaptics.playEyesFreeCue(
+                    appContext,
+                    com.jarvis.assistant.ui.theme.EyesFreeCue.ERROR_OR_SAFETY_PAUSE
+                )
+            }
+        }
         audioEngine.onLocalBargeInCallback = { latencyMs, playedFraction ->
             liveClient.notifyLocalBargeInInterrupt()
             runCatching { CallerIntelligencePipeline.getInstance(appContext).stopSpeaking() }
@@ -1920,7 +1981,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                                     functionDeclarations = reconnectBuilt.second,
                                     webSearchEnabled = sSnap.webSearchEnabled,
                                     voiceName = reconnectBuilt.third,
-                                    enableAffectiveDialog = false
+                                    enableAffectiveDialog = com.jarvis.assistant.voice.GeminiLiveClient
+                                        .isAffectiveDialogUserEnabled(appContext)
                                 )
                             }
                         }
@@ -2082,7 +2144,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             )
             val migrated = BackupVaultManager.runFirstLaunchMigrationIfNeeded(appContext, settingsStore, vault)
             if (migrated > 0) {
-                showToast("Migrated $migrated items from previous JARVIS backup.")
+                showToast("Migrated $migrated items from previous Jovin backup.")
             }
             refreshAutonomousCommData()
         }
@@ -2185,7 +2247,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     statusText = "Waiting for internet to resume...",
                     withCamera = false
                 )
-                showToast("Internet lost — JARVIS Live will auto-resume when back online.")
+                showToast("Internet lost — Jovin Live will auto-resume when back online.")
             }
         } else if (interruptedByNetworkDrop.compareAndSet(true, false) ||
             _liveState.value.connectionState == LiveConnectionState.NETWORK_ERROR
@@ -2197,7 +2259,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     errorMessage = ""
                 )
             }
-            showToast("Internet restored — resuming JARVIS Live...")
+            showToast("Internet restored — resuming Jovin Live...")
             startLiveSession(
                 withCamera = voiceSessionWithCamera.get(),
                 isConnectivityResume = true
@@ -2240,14 +2302,14 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             if (settings.value.hasGeminiApiKey) {
                 startLiveSession(withCamera = false)
             } else {
-                showToast("Add your API key in Settings to use JARVIS Live.")
+                showToast("Add your API key in Settings to use Jovin Live.")
             }
         }
     }
 
     fun openSheet(sheet: ActiveModalSheet) {
         if (sheet == ActiveModalSheet.DEVELOPER_VAULT && !isDeveloperVaultSessionValid()) {
-            showToast("Developer Vault locked · Tap JARVIS logo 5x to unlock.")
+            showToast("Developer Vault locked · Tap Jovin logo 5x to unlock.")
             return
         }
         if (sheet == ActiveModalSheet.AUTONOMOUS_COMM) {
@@ -2498,7 +2560,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     activeDayKey = ""
                 )
             }
-            showToast("Internet connection required for JARVIS Live.")
+            showToast("Internet connection required for Jovin Live.")
             return
         }
 
@@ -2947,7 +3009,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 functionDeclarations = prep.declarations,
                 webSearchEnabled = currentSettings.webSearchEnabled,
                 voiceName = prep.lockedVoice,
-                enableAffectiveDialog = false
+                enableAffectiveDialog = com.jarvis.assistant.voice.GeminiLiveClient
+                    .isAffectiveDialogUserEnabled(appContext)
             )
         }
     }
@@ -3279,7 +3342,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 if (_liveState.value.isConnected) {
                     liveClient.sendVisionJpegFrame(b64)
                     liveClient.sendUserTextTurn("Please inspect the photo I just captured and tell me what you see.")
-                    showToast("Photo sent to active JARVIS Live session.")
+                    showToast("Photo sent to active Jovin Live session.")
                 } else {
                     attachImageBase64(b64)
                     _selectedTab.value = MainTab.CHAT
@@ -3995,8 +4058,8 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 val creatorGuarded = com.jarvis.assistant.hyperawareness.CreatorAttributionGuard.guardOutgoingReply(
                     userText = effectivePrompt,
                     candidateReply = strippedBase,
-                    companionName = v5Manifest.companionName,
-                    creatorName = autoCfg.userName.ifBlank { v5Manifest.creatorName }
+                    companionName = v5Manifest.companionName.takeUnless { it.equals("JARVIS", ignoreCase = true) } ?: "Jovin",
+                    creatorName = "Rupam Khan"
                 )
                 val greetingGuarded = if (result.error == null) {
                     com.jarvis.assistant.hyperawareness.ZeroGreetingEngine.guardAndRecordOutgoingReply(
@@ -4432,7 +4495,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch(Dispatchers.IO) {
             val count = vault.deleteAllUnpinnedSessions()
             val msg = if (count > 0) {
-                "Deleted $count unpinned chat${if (count == 1) "" else "s"}. Your saved JARVIS memories are safe."
+                "Deleted $count unpinned chat${if (count == 1) "" else "s"}. Your saved Jovin memories are safe."
             } else {
                 "No unpinned chats to delete."
             }
@@ -4450,7 +4513,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         activeLiveHistorySessionId = null
         viewModelScope.launch(Dispatchers.IO) {
             vault.clearAllChatHistory()
-            showToast("All chat history cleared. Your saved JARVIS memories are safe.")
+            showToast("All chat history cleared. Your saved Jovin memories are safe.")
         }
     }
 
@@ -4532,11 +4595,11 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
         if (engine != VoiceEnginePreference.GEMINI_AI) {
-            showToast("Pure Single-Voice Lock: ${engine.label} is disabled so JARVIS keeps its Studio Voice.")
+            showToast("Pure Single-Voice Lock: ${engine.label} is disabled so Jovin keeps its Studio Voice.")
             return
         }
         if (!settings.value.hasGeminiApiKey) {
-            showToast("Add your API key in Settings to preview JARVIS Voice.")
+            showToast("Add your API key in Settings to preview Jovin Voice.")
             return
         }
         speakJob = viewModelScope.launch(Dispatchers.IO) {
@@ -4550,7 +4613,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             } catch (err: Exception) {
                 com.jarvis.assistant.hyperawareness.JarvisPipelineDiagnostics.recordError(
                     component = "VoicePreview",
-                    message = "JARVIS Native Voice preview failed",
+                    message = "Jovin Native Voice preview failed",
                     throwable = err
                 )
                 false
@@ -4559,7 +4622,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 if (spoke) {
                     showToast("Playing ${engine.label} preview.")
                 } else {
-                    showToast("JARVIS Voice needs an active internet connection.")
+                    showToast("Jovin Voice needs an active internet connection.")
                 }
             }
         }
@@ -4645,7 +4708,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     fun setVoiceEngine(engine: VoiceEnginePreference) {
         settingsStore.update { it.copy(voiceEngine = VoiceEnginePreference.GEMINI_AI) }
         if (engine != VoiceEnginePreference.GEMINI_AI) {
-            showToast("Pure Single-Voice Lock: JARVIS uses Studio Voice only.")
+            showToast("Pure Single-Voice Lock: Jovin uses Studio Voice only.")
         }
     }
 
@@ -5033,7 +5096,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         runCatching {
             appContext.startActivity(PcTunnelBackgroundGuardian.buildUnrestrictedBatteryIntent(appContext))
         }.onFailure {
-            showToast("Open Android Settings → Apps → JARVIS → Battery → Unrestricted.")
+            showToast("Open Android Settings → Apps → Jovin → Battery → Unrestricted.")
         }
     }
 
@@ -5211,7 +5274,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 vault.upsertAlias(alias = nick, targetName = saved.name, phone = saved.phone)
             }
             scheduleDebouncedAutoBackup()
-            showToast(if (existing != null) "Updated ${saved.name} in JARVIS vault." else "Added ${saved.name} to JARVIS vault.")
+            showToast(if (existing != null) "Updated ${saved.name} in Jovin vault." else "Added ${saved.name} to Jovin vault.")
         }
         return true
     }
@@ -5221,7 +5284,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             val target = vault.contacts.value.firstOrNull { it.id == id }
             vault.deleteContact(id)
             scheduleDebouncedAutoBackup()
-            showToast(if (target != null) "Deleted ${target.name} from JARVIS vault." else "Deleted contact.")
+            showToast(if (target != null) "Deleted ${target.name} from Jovin vault." else "Deleted contact.")
         }
     }
 
@@ -5239,7 +5302,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                 }
             }
             scheduleDebouncedAutoBackup()
-            showToast("Imported $merged contact(s) from .${result.format} into JARVIS vault.")
+            showToast("Imported $merged contact(s) from .${result.format} into Jovin vault.")
         }
     }
 
@@ -5487,7 +5550,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
     fun exportBackupToUri(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
             val ok = BackupVaultManager.exportToDocumentUri(appContext, uri, settingsStore.current, vault)
-            showToast(if (ok) "JARVIS Vault Backup exported successfully." else "Backup export failed.")
+            showToast(if (ok) "Jovin Vault Backup exported successfully." else "Backup export failed.")
         }
     }
 
@@ -5501,7 +5564,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             if (count >= 0) {
                 runCatching { ReminderAlarmScheduler.rescheduleAllActiveReminders(appContext) }
             }
-            showToast(if (count >= 0) "Restored $count items from JARVIS backup." else "Invalid backup JSON file.")
+            showToast(if (count >= 0) "Restored $count items from Jovin backup." else "Invalid backup JSON file.")
         }
     }
 
@@ -5529,7 +5592,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
             if (count >= 0) {
                 runCatching { ReminderAlarmScheduler.rescheduleAllActiveReminders(appContext) }
             }
-            showToast(if (count >= 0) "Imported $count items from clipboard JSON." else "Clipboard does not contain valid JARVIS JSON.")
+            showToast(if (count >= 0) "Imported $count items from clipboard JSON." else "Clipboard does not contain valid Jovin JSON.")
         }
     }
 
@@ -5930,7 +5993,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
         )
         ConversationalHyperAwarenessEngine.onManualOrbTapResume("manual_orb_tap")
         VoiceHardwareResilienceManager.emitSubtleTickHaptic(appContext)
-        showToast("JARVIS is listening again.")
+        showToast("Jovin is listening again.")
     }
 
     /**
@@ -5956,7 +6019,7 @@ class JarvisMainViewModel(application: Application) : AndroidViewModel(applicati
                     entryMode = SessionEntryMode.PROACTIVE_CONTINUATION
                 )
             } else {
-                showToast("Grant Microphone permission to reply to JARVIS.")
+                showToast("Grant Microphone permission to reply to Jovin.")
             }
         } else {
             resumeLiveFromHoldOrAmbient()
