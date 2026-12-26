@@ -1,6 +1,7 @@
 package com.jarvis.assistant.automation
 
 import android.content.Context
+import com.jarvis.assistant.JarvisAccessibilityService
 import com.jarvis.assistant.autoreply.AutoReplyBriefingCoordinator
 import com.jarvis.assistant.autoreply.JarvisNotificationListenerService
 import com.jarvis.assistant.context.JarvisContextEngine
