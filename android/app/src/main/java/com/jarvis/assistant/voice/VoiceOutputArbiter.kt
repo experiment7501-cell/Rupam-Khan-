@@ -79,6 +79,7 @@ object VoiceOutputArbiter {
                 reconnectGraceUntilMs.set(now + RECONNECT_GRACE_WINDOW_MS)
                 stopLocalTtsImmediately()
             }
+            LiveConnectionState.CONNECTED,
             LiveConnectionState.LISTENING -> {
                 currentState.set(LiveVoiceArbiterState.LISTENING)
                 reconnectGraceUntilMs.set(0L)
