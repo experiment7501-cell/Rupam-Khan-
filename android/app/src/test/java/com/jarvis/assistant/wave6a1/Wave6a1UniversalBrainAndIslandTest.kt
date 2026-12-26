@@ -184,7 +184,8 @@ class Wave6a1UniversalBrainAndIslandTest {
         // Context compression + sessionResumption enabled in setup payload
         val setup = GeminiLiveClient.buildSetupPayload(
             systemInstruction = "test",
-            functionDeclarations = JSONArray()
+            functionDeclarations = JSONArray(),
+            webSearchEnabled = false
         ).getJSONObject("setup")
         assertTrue(setup.has("sessionResumption"))
         assertTrue(setup.has("contextWindowCompression"))
@@ -200,7 +201,7 @@ class Wave6a1UniversalBrainAndIslandTest {
     @Test
     fun module2_shared180s429Cooldown_visionSomDownscale92PctBlack_andActiveGoalSession() {
         val t0 = 2_000_000L
-        assertEquals(180_000L, ModelHealthAndQuotaTracker.DEFAULT_429_COOLDOWN_MS)
+        assertEquals(180_000L, ModelHealthAndQuotaTracker.SHARED_429_COOLDOWN_PIN_MS)
         ModelHealthAndQuotaTracker.recordFailure(
             lane = ModelLane.BACKGROUND,
             failedModelId = "gemini-3.5-flash-lite",

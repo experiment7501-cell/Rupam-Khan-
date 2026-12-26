@@ -191,9 +191,11 @@ data class ResolvedModelsSnapshot(
  */
 object ModelHealthAndQuotaTracker {
 
-    const val MIN_TRANSIENT_429_COOLDOWN_MS: Long = 180_000L
-    const val MAX_TRANSIENT_429_COOLDOWN_MS: Long = 600_000L
-    const val DEFAULT_429_COOLDOWN_MS: Long = 180_000L
+    const val MIN_TRANSIENT_429_COOLDOWN_MS: Long = 15_000L
+    const val MAX_TRANSIENT_429_COOLDOWN_MS: Long = 60_000L
+    const val DEFAULT_429_COOLDOWN_MS: Long = 30_000L
+    const val SHARED_429_COOLDOWN_PIN_MS: Long = 180_000L
+    const val MAX_SHARED_429_COOLDOWN_MS: Long = 600_000L
     const val TIER_UNAVAILABLE_TTL_MS: Long = 24L * 60L * 60_000L
     const val DEFAULT_403_COOLDOWN_MS: Long = 15L * 60_000L
     const val DEFAULT_404_COOLDOWN_MS: Long = 15L * 60_000L
@@ -284,14 +286,14 @@ object ModelHealthAndQuotaTracker {
     ): ModelHealthRecord {
         val cleanFailed = failedModelId.removePrefix("models/").trim()
         val (status, defaultDuration) = when (httpOrWsCode) {
-            429 -> ModelHealthStatus.COOLDOWN_429 to DEFAULT_429_COOLDOWN_MS
+            429 -> ModelHealthStatus.COOLDOWN_429 to SHARED_429_COOLDOWN_PIN_MS
             403 -> ModelHealthStatus.RESTRICTED_403 to DEFAULT_403_COOLDOWN_MS
             404 -> ModelHealthStatus.UNAVAILABLE_404 to DEFAULT_404_COOLDOWN_MS
             else -> ModelHealthStatus.REJECTED_SETUP to DEFAULT_SETUP_COOLDOWN_MS
         }
         val rawDuration = cooldownMsOverride ?: defaultDuration
-        val duration = if (httpOrWsCode == 429 && cooldownMsOverride == null) {
-            rawDuration.coerceIn(MIN_TRANSIENT_429_COOLDOWN_MS, MAX_TRANSIENT_429_COOLDOWN_MS)
+        val duration = if (httpOrWsCode == 429) {
+            rawDuration.coerceIn(SHARED_429_COOLDOWN_PIN_MS, MAX_SHARED_429_COOLDOWN_MS)
         } else {
             rawDuration.coerceAtLeast(1_000L)
         }
