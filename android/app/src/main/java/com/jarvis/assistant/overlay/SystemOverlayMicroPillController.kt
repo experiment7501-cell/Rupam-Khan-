@@ -43,7 +43,7 @@ import kotlin.math.max
  *   icon, or click target ever collides with the physical lens.
  * - Automatically collapses to a sleek top-center jet-black pill (no dead-zone spacer) in landscape
  *   or on corner/no-cutout displays, re-measuring live on `onConfigurationChanged`.
- * - Pure lightweight native Android Views (ZERO `ComposeView`), explicitly canceling pulsing
+ * - Pure lightweight native Android Views (no Compose UI views), explicitly canceling pulsing
  *   animators on hide/detach, and TalkBack-safe with zero per-tick `announceForAccessibility` spam.
  */
 object SystemOverlayMicroPillController {
